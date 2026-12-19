@@ -1,4 +1,4 @@
-# Water molecule and dimer: force field, spectrum and hydrogen bond
+# Water molecules and clusters
 
 [Scenario documentation](README.md) · [Documentation index](../README.md)
 
@@ -15,9 +15,10 @@ The run measures the molecule's vibrations two ways and grades both against meas
 - **quasi-classical trajectories** (since 2026-12-09), whose spectrum gives the fundamentals,
   the frequencies a spectrometer actually measures, for H₂O and for heavy water D₂O.
 
-Since 2026-12-19 a last stage adds a second molecule and measures the
+A second stage adds a second molecule and measures the
 [hydrogen-bonded water dimer](#the-hydrogen-bonded-dimer): its structure, how strongly it binds,
-and how the hydrogen bond shifts the vibrations.
+and how the hydrogen bond shifts the vibrations. The final two records test the
+[cyclic trimer](#the-cyclic-trimer) and [water with one deuterium](#mixed-isotope-water).
 
 ## The force field
 
@@ -136,7 +137,7 @@ The anharmonic shifts the surface produces show where it still falls short:
   needs stretch–stretch cubic terms the field does not have.
 
 Both are queued in the [north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue),
-together with more atoms beyond the dimer and a water operator trained from Geant4 particle data. The surface is
+together with more atoms beyond the trimer and a water operator trained from Geant4 particle data. The surface is
 still an authored literature force field, the scenario's purity grade stays E (authored forward
 law), and the force loop remains a residual authored law in the
 [migration ledger](../../AGENTS/scenarios/migrations/ROADMAP.md).
@@ -219,7 +220,7 @@ O–H 3701, acceptor symmetric 3587 and antisymmetric 3705, donor bend 1643, acc
 1615 cm⁻¹. The harmonic intermolecular modes lie between 114 and 701 cm⁻¹. In every trajectory
 the dimer stays bound (R(O···O) between 2.54 and 3.03 Å).
 
-The same suite case, `h2o_molecule_bonds_stable`, gates eight dimer checks (18 checks in all):
+The same suite case, `h2o_molecule_bonds_stable`, gates eight dimer checks:
 
 - **Implementation:** the analytic forces equal the energy's gradient (central difference,
   relative error 5·10⁻⁹, gated at 10⁻⁶); the minimum is converged (rigid-body modes below
@@ -246,13 +247,62 @@ north-star direction is meant to fix: an intermolecular response learned from pa
 rather than fitted to one phase. It is queued in the
 [north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue).
 
+## The cyclic trimer
+
+Three water molecules can form a ring in which each donates and accepts one hydrogen bond.
+The run starts the oxygens 2.9 Å apart with two free hydrogens above their plane and one
+below. The dimer minimizer relaxes all 27 coordinates without restraints. Each molecule
+interacts with both neighbours through the same TIP4P terms. The companion checks that the
+interaction energy equals the sum over three separately evaluated pairs and that the forces
+match a numerical energy gradient.
+
+At this local minimum the three O–H···O angles span 154.8° to 157.9°. The donated bonds
+are longer than the free ones. The mass-weighted Hessian gives six nearly zero rigid motions
+and 21 positive vibrational frequencies for both light and heavy water. Subtracting the
+change in harmonic zero-point energy gives two distinct separation energies.
+
+| Products | (H₂O)₃ D₀, cm⁻¹ | (D₂O)₃ D₀, cm⁻¹ |
+| --- | ---: | ---: |
+| Three free molecules | 4,411 | 4,799 |
+| Dimer and one free molecule | 2,901 | 3,115 |
+
+These are harmonic estimates. The second row subtracts the matching dimer's binding energy.
+After displacing each coordinate by up to 0.02 Å, the run follows each isotope for 5,000
+steps of 0.2 fs. All three links survive. The energy range stays below 0.41% of the initial
+excitation above the minimum.
+
+**The model misses the observed contraction.** The ring's mean oxygen spacing is 2.738 Å,
+0.005 Å longer than the model dimer. The [spectroscopic average](https://pmc.ncbi.nlm.nih.gov/articles/PMC58500/)
+is 2.85 Å, 0.126 Å shorter than the measured dimer. A minimum and a vibrational average
+differ, and the model has no explicit three-body interaction. The electronic well depth
+of 73.31 kJ/mol also exceeds the [CCSD(T) quantum calculation](https://doi.org/10.1063/1.4922262)
+of 15.8 kcal/mol (66.11 kJ/mol) by 10.9%. The suite reports both gaps separately from
+its six checks on the calculation and ring stability.
+
+## Mixed-isotope water
+
+Replacing one H with D leaves the force field unchanged. For HDO the two stretches
+mainly move individual bonds. The run names each stretch by the bond with the larger
+extension in its normal mode and measures that bond's spectrum using the same four
+random-phase trajectories per mode as for H₂O.
+
+| Mode | Run, cm⁻¹ | [Gas infrared spectrum](https://webbook.nist.gov/cgi/cbook.cgi?ID=C14940637&Mask=800), cm⁻¹ | Gap |
+| --- | ---: | ---: | ---: |
+| O–D stretch | 2721.55 | 2726.73 | −0.19% |
+| Bend | 1423.87 | 1402.20 | +1.55% |
+| O–H stretch | 3674.09 | 3707.47 | −0.90% |
+
+Three checks cover the 2% frequency tolerance, energy conservation and invariance of
+the harmonic frequencies when H and D exchange positions.
+
 ## Run it
 
 ```bash
 trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js --events 2000 --output build/dev/out_h2o_molecule
 ```
 
-The run takes about eight seconds on a release build (about 35 s on an unoptimised debug build).
+The full 2,000 ticks are required for all 27 checks of `h2o_molecule_bonds_stable`.
 `trech_hook_emits.jsonl` carries `molecule_summary`, `molecule_spectrum`,
-`molecule_fundamentals`, `dimer_structure` and `dimer_fundamentals`, each with its `validation`
+`molecule_fundamentals`, `dimer_structure`, `dimer_fundamentals`, `trimer_structure` and
+`hdo_fundamentals`, each with its `validation`
 block.

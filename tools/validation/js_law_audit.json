@@ -135,7 +135,7 @@
     "examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js": {
       "status": "reference_only",
       "operators": [],
-      "residual": "flexible-water bond and angle force laws; TIP4P intermolecular charges and O-O Lennard-Jones in the dimer stage",
+      "residual": "flexible-water bond and angle force laws; TIP4P intermolecular charges and O-O Lennard-Jones in the dimer and trimer stages",
       "authored_laws": ["h2o_molecule_stability.computeForces"]
     },
     "examples/scenarios/hello_world/hello_world.js": {

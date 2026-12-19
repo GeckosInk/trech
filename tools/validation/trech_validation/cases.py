@@ -3763,7 +3763,9 @@ class H2oMoleculeBondsStable(ValidationCase):
         "The hydrogen-bonded dimer (same surface per molecule, TIP4P intermolecular "
         "terms) must reproduce the published rigid TIP4P dimer, form a near-linear "
         "hydrogen bond, bind heavy water more strongly and red-shift the donated O-H "
-        "stretch; its gaps to the measured D0, R(O...O) and red shift are reported."
+        "stretch; its gaps to the measured D0, R(O...O) and red shift are reported. "
+        "Check the trimer minimum, fragmentation channels and ring stability for both isotopes, "
+        "plus the HDO fundamentals and invariance to exchanging isotope positions."
     )
     category = "molecule"
 
@@ -3819,6 +3821,18 @@ class H2oMoleculeBondsStable(ValidationCase):
                               f"{dfval.get('donor_bonded_shift_from_monomer_nu1_cm1', 0):+.0f} cm-1 (measured -56)")
         else:
             spectrum_text += " (no dimer_structure emit)"
+        trimer = _last_emit_payload(run, "trimer_structure") or {}
+        tval = trimer.get("validation") or {}
+        hdo = _last_emit_payload(run, "hdo_fundamentals") or {}
+        if trimer:
+            spectrum_text += (f"; trimer mean R(O...O) {trimer.get('mean_r_oo_A', 0):.3f} A "
+                              f"(measured average {tval.get('measured_mean_r_oo_A', 0):.2f}), "
+                              f"De {trimer.get('De_kj_mol', 0):.2f} kJ/mol "
+                              f"({100 * tval.get('relative_gap_De_to_quantum', 0):+.1f}% vs CCSD(T))")
+        if hdo:
+            spectrum_text += "; HDO OD/bend/OH " + "/".join(
+                f"{hdo.get('fundamentals_cm1', {}).get(m, 0):.0f}" for m in
+                ("od_stretch", "bend", "oh_stretch")) + " cm-1"
         return CaseResult(
             name=self.name, description=self.description, category=self.category,
             status="pass" if ok else "fail",
@@ -3848,13 +3862,23 @@ class H2oMoleculeBondsStable(ValidationCase):
                       "dimer_D0_gap_to_measured": dval.get("relative_gap_D0_to_measured"),
                       "dimer_donor_bonded_oh_cm1": ((dimer_fund.get("isotopologues") or {}).get("H2O") or {})
                       .get("fundamentals_cm1", {}).get("donor_bonded_oh"),
-                      "dimer_donor_bonded_shift_cm1": dfval.get("donor_bonded_shift_from_monomer_nu1_cm1")},
+                      "dimer_donor_bonded_shift_cm1": dfval.get("donor_bonded_shift_from_monomer_nu1_cm1"),
+                      "trimer_mean_r_oo_A": trimer.get("mean_r_oo_A"),
+                      "trimer_r_oo_gap_A": tval.get("mean_r_oo_gap_to_measured_A"),
+                      "trimer_De_kj_mol": trimer.get("De_kj_mol"),
+                      "trimer_De_gap_to_quantum": tval.get("relative_gap_De_to_quantum"),
+                      "trimer_D0_to_dimer_harmonic_cm1": {
+                          iso: result.get("D0_to_dimer_harmonic_cm1")
+                          for iso, result in trimer.get("isotopologues", {}).items()},
+                      "hdo_fundamentals_cm1": hdo.get("fundamentals_cm1"),
+                      "hdo_gap_to_measured": hdo.get("validation", {}).get("relative_gap_to_measured")},
             expected="stable_without_exploding (bonds bounded near r0, energy drift <2%); "
                      "thermal spectrum within 1% of the force field's harmonic modes and of measured "
                      "harmonic constants, measured mode order; H2O and D2O quasi-classical "
                      "fundamentals within 2% of measured; dimer forces consistent, converged minimum "
                      "matching the published rigid TIP4P dimer, near-linear hydrogen bond, D0(D2O)2 > "
-                     "D0(H2O)2, donated O-H red-shifted, bound and energy-conserving trajectories",
+                     "D0(H2O)2, donated O-H red-shifted, bound and energy-conserving trajectories; "
+                     "stable cyclic trimer, HDO within 2% with isotope-swap symmetry",
             references=["Measured H2O fundamentals 3657/1595/3756 cm-1 and D2O 2672/1178/2788 cm-1 "
                         "(Shimanouchi, NIST CCCBDB)",
                         "Measured harmonic constants (Benedict, Gailar & Plyler 1956)",
@@ -3866,7 +3890,10 @@ class H2oMoleculeBondsStable(ValidationCase):
                         "1244 +/- 10 cm-1 (Ch'ng et al. 2012); R(O...O) 2.976 A (Dyke, Mack & Muenter 1977); "
                         "donated O-H stretch 3601 cm-1 (Huang & Miller 1989)",
                         "CCSD(T) dimer minimum, De 21.0 kJ/mol at 2.912 A (Klopper et al. 2000; quantum "
-                        "comparison, not a measurement)"])
+                        "comparison, not a measurement)",
+                        "Water trimer mean O...O 2.85 A (Keutsch & Saykally 2001), CCSD(T)/CBS "
+                        "De 15.8 kcal/mol (Miliordos & Xantheas 2015)",
+                        "HDO gas IR (NIST Chemistry WebBook, Water-d, Shimanouchi 1972)"])
 
 
 class H2oClusterFluidStable(ValidationCase):

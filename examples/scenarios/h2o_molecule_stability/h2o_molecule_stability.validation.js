@@ -21,7 +21,7 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     }
   ],
   "family_case": "h2o_molecule_bonds_stable",
-  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated.",
+  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated. The cyclic trimer must be a mechanically stable minimum with three hydrogen bonds and remain bound in both isotope runs. HDO must reproduce gas-phase fundamentals within 2% and preserve harmonic modes when the isotope positions swap.",
   "family_checks": [
     {"id": "stable_without_exploding", "tag": "molecule_summary", "field": "validation.stable_without_exploding", "op": "eq", "expected": true},
     {"id": "md_matches_force_field_modes", "tag": "molecule_spectrum", "field": "validation.md_matches_force_field_modes", "op": "eq", "expected": true},
@@ -40,10 +40,19 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     {"id": "dimer_isotope_order_as_measured", "tag": "dimer_structure", "field": "validation.isotope_order_as_measured", "op": "eq", "expected": true},
     {"id": "dimer_donor_oh_red_shifted", "tag": "dimer_fundamentals", "field": "validation.donor_oh_red_shifted", "op": "eq", "expected": true},
     {"id": "dimer_stays_bound", "tag": "dimer_fundamentals", "field": "validation.stays_bound", "op": "eq", "expected": true},
-    {"id": "dimer_replicas_energy_conserved", "tag": "dimer_fundamentals", "field": "validation.replicas_energy_conserved", "op": "eq", "expected": true}
+    {"id": "dimer_replicas_energy_conserved", "tag": "dimer_fundamentals", "field": "validation.replicas_energy_conserved", "op": "eq", "expected": true},
+    {"id": "trimer_forces_consistent", "tag": "trimer_structure", "field": "validation.forces_consistent", "op": "eq", "expected": true},
+    {"id": "trimer_minimum_converged", "tag": "trimer_structure", "field": "validation.minimum_converged", "op": "eq", "expected": true},
+    {"id": "trimer_cyclic_hydrogen_bonds", "tag": "trimer_structure", "field": "validation.cyclic_hydrogen_bonds", "op": "eq", "expected": true},
+    {"id": "trimer_bound_against_fragmentation", "tag": "trimer_structure", "field": "validation.bound_against_fragmentation", "op": "eq", "expected": true},
+    {"id": "trimer_ring_survives", "tag": "trimer_structure", "field": "validation.ring_survives", "op": "eq", "expected": true},
+    {"id": "trimer_energy_conserved", "tag": "trimer_structure", "field": "validation.energy_conserved", "op": "eq", "expected": true},
+    {"id": "hdo_within_2pct", "tag": "hdo_fundamentals", "field": "validation.within_2pct", "op": "eq", "expected": true},
+    {"id": "hdo_isotope_swap_invariant", "tag": "hdo_fundamentals", "field": "validation.isotope_swap_invariant", "op": "eq", "expected": true},
+    {"id": "hdo_energy_conserved", "tag": "hdo_fundamentals", "field": "validation.energy_conserved", "op": "eq", "expected": true}
   ],
   "physics_status": "reference_only",
-  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms; the dimer's intermolecular terms are TIP4P, fitted to the liquid, so the gas-phase dimer overbinds (D0 +37%) and its hydrogen bond is 0.24 A short",
+  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms; the dimer and trimer intermolecular terms are TIP4P, fitted to the liquid, so the gas-phase dimer overbinds (D0 +37%) and its hydrogen bond is 0.24 A short",
   "reference": "tools/validation/trech_validation/cases.py"
 };
 
@@ -163,6 +172,46 @@ TRECH_CHECKS["h2o_molecule_stability"] = Object.assign(TRECH_CHECKS["h2o_molecul
     replicas_energy_conserved: qc.isotopologues.H2O.worst_energy_drift_fraction < 0.02 &&
                                qc.isotopologues.D2O.worst_energy_drift_fraction < 0.02
   });
+},
+// NIST Chemistry WebBook, Water-d, gas IR (Shimanouchi 1972, CAS 14940-63-7).
+"hdo0": function(hdo, swapped, ff) {
+  const self = TRECH_CHECKS["h2o_molecule_stability"];
+  const measured = { od_stretch: 2726.73, bend: 1402.20, oh_stretch: 3707.47 };
+  const gaps = self.relativeGaps(hdo.fundamentals_cm1, measured);
+  const reverse = {};
+  for (const mode of swapped) reverse[mode.name] = mode.omega / (2 * Math.PI * ff.cCmPerFs);
+  const swapGaps = self.relativeGaps(reverse, hdo.harmonic_cm1);
+  return {
+    measured_fundamentals_cm1: measured, relative_gap_to_measured: gaps,
+    swapped_harmonic_cm1: reverse, relative_gap_to_swapped: swapGaps,
+    within_2pct: self.worstGap(gaps) <= 0.02,
+    isotope_swap_invariant: Object.keys(reverse).length === 3 && self.worstGap(swapGaps) < 1e-6,
+    energy_conserved: hdo.worst_energy_drift_fraction < 0.02
+  };
+},
+// Gas-phase vibrational average (Keutsch & Saykally, PNAS 2001), and independent
+// electronic well depth (Miliordos & Xantheas, JCP 142, 234303, 2015, CCSD(T)/CBS).
+"trimer0": function(t, dimer) {
+  const measured = 2.85, quantum = 15.8 * 4.184;
+  const iso = [t.isotopologues.H2O, t.isotopologues.D2O];
+  return {
+    measured_mean_r_oo_A: measured, mean_r_oo_gap_to_measured_A: t.mean_r_oo_A - measured,
+    quantum_De_kj_mol: quantum, relative_gap_De_to_quantum: t.De_kj_mol / quantum - 1,
+    mean_r_oo_change_from_dimer_A: t.mean_r_oo_A - dimer.minimum.r_oo_A,
+    measured_change_from_dimer_A: measured - this.dimerMeasured.r_oo_vibrationally_averaged_A,
+    forces_consistent: t.force_check_max_relative_error < 1e-6 &&
+      Math.abs(t.pair_interactions_kj_mol.reduce((a, b) => a + b, 0) - t.interaction_kj_mol) < 1e-9,
+    minimum_converged: t.residual_force_kj_mol_A < 1e-6 && iso.every((i) =>
+      i.rigid_body_max_abs_cm1 < 5 && i.harmonic_cm1.length === 21 &&
+      i.harmonic_cm1.every((w) => Number.isFinite(w) && w > 0)),
+    cyclic_hydrogen_bonds: t.links.length === 3 && t.links.every((l) =>
+      l.hbond_angle_deg > 135 && l.r_h_o_A < 2.2 && l.donated_oh_A > l.free_oh_A),
+    bound_against_fragmentation: iso.every((i) =>
+      i.D0_to_monomers_harmonic_cm1 > 0 && i.D0_to_dimer_harmonic_cm1 > 0),
+    ring_survives: iso.every((i) => i.trajectory.max_r_oo_A < 3.5 &&
+      i.trajectory.max_r_h_o_A < 2.5 && i.trajectory.min_hbond_angle_deg > 120),
+    energy_conserved: iso.every((i) => i.trajectory.energy_drift_fraction < 0.02)
+  };
 },
 // Measured gas-phase water dimer. D0, the energy to separate the dimer from its ground state into two
 // ground-state molecules, from velocity-map imaging of state-selected predissociation: (H2O)2
