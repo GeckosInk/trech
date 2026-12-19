@@ -3759,7 +3759,11 @@ class H2oMoleculeBondsStable(ValidationCase):
         "match the force field's harmonic normal modes and measured harmonic constants "
         "within 1% and keep measured water's mode order. Quasi-classical trajectories "
         "(one quantum in the excited mode, zero-point in the others) give H2O and D2O "
-        "fundamentals that must lie within 2% of measured gas-phase fundamentals."
+        "fundamentals that must lie within 2% of measured gas-phase fundamentals. "
+        "The hydrogen-bonded dimer (same surface per molecule, TIP4P intermolecular "
+        "terms) must reproduce the published rigid TIP4P dimer, form a near-linear "
+        "hydrogen bond, bind heavy water more strongly and red-shift the donated O-H "
+        "stretch; its gaps to the measured D0, R(O...O) and red shift are reported."
     )
     category = "molecule"
 
@@ -3800,6 +3804,21 @@ class H2oMoleculeBondsStable(ValidationCase):
                                                          ("symmetric_stretch", "bend", "antisymmetric_stretch")) + ")")
         if not fundamentals:
             spectrum_text += " (no molecule_fundamentals emit)"
+        dimer = _last_emit_payload(run, "dimer_structure") or {}
+        dval = dimer.get("validation") or {}
+        dimer_fund = _last_emit_payload(run, "dimer_fundamentals") or {}
+        dfval = dimer_fund.get("validation") or {}
+        dimer_d0 = {iso: ((dimer.get("isotopologues") or {}).get(iso) or {}).get("D0_harmonic_cm1")
+                    for iso in ("H2O", "D2O")}
+        if dimer:
+            d0_gaps = dval.get("relative_gap_D0_to_measured") or {}
+            spectrum_text += (f"; dimer R(O...O) {(dimer.get('minimum') or {}).get('r_oo_A', 0):.3f} A "
+                              f"(measured 2.976), D0 " + "/".join(f"{dimer_d0.get(i) or 0:.0f}" for i in ("H2O", "D2O"))
+                              + " cm-1 (" + "/".join(f"{100 * d0_gaps.get(i, 0):+.0f}%" for i in ("H2O", "D2O"))
+                              + f" against 1105/1244), donated O-H shift "
+                              f"{dfval.get('donor_bonded_shift_from_monomer_nu1_cm1', 0):+.0f} cm-1 (measured -56)")
+        else:
+            spectrum_text += " (no dimer_structure emit)"
         return CaseResult(
             name=self.name, description=self.description, category=self.category,
             status="pass" if ok else "fail",
@@ -3822,16 +3841,32 @@ class H2oMoleculeBondsStable(ValidationCase):
                       "fundamentals_cm1": {iso: ((fundamentals.get("isotopologues") or {}).get(iso) or {})
                                            .get("fundamentals_cm1") for iso in ("H2O", "D2O")},
                       "fundamentals_gap_to_measured": {iso: (fval.get(iso) or {}).get("max_abs_gap_to_measured")
-                                                       for iso in ("H2O", "D2O")}},
+                                                       for iso in ("H2O", "D2O")},
+                      "dimer_r_oo_A": (dimer.get("minimum") or {}).get("r_oo_A"),
+                      "dimer_De_kj_mol": (dimer.get("binding") or {}).get("De_kj_mol"),
+                      "dimer_D0_harmonic_cm1": dimer_d0,
+                      "dimer_D0_gap_to_measured": dval.get("relative_gap_D0_to_measured"),
+                      "dimer_donor_bonded_oh_cm1": ((dimer_fund.get("isotopologues") or {}).get("H2O") or {})
+                      .get("fundamentals_cm1", {}).get("donor_bonded_oh"),
+                      "dimer_donor_bonded_shift_cm1": dfval.get("donor_bonded_shift_from_monomer_nu1_cm1")},
             expected="stable_without_exploding (bonds bounded near r0, energy drift <2%); "
                      "thermal spectrum within 1% of the force field's harmonic modes and of measured "
                      "harmonic constants, measured mode order; H2O and D2O quasi-classical "
-                     "fundamentals within 2% of measured",
+                     "fundamentals within 2% of measured; dimer forces consistent, converged minimum "
+                     "matching the published rigid TIP4P dimer, near-linear hydrogen bond, D0(D2O)2 > "
+                     "D0(H2O)2, donated O-H red-shifted, bound and energy-conserving trajectories",
             references=["Measured H2O fundamentals 3657/1595/3756 cm-1 and D2O 2672/1178/2788 cm-1 "
                         "(Shimanouchi, NIST CCCBDB)",
                         "Measured harmonic constants (Benedict, Gailar & Plyler 1956)",
                         "Harmonic valence force field (Hoy, Mills & Strey 1972)",
-                        "Wilson GF normal-mode analysis of a bent XY2 molecule"])
+                        "Wilson GF normal-mode analysis of a bent XY2 molecule",
+                        "TIP4P intermolecular potential and its rigid dimer, 26.1 kJ/mol at 2.75 A "
+                        "(Jorgensen et al. 1983)",
+                        "Measured dimer D0 1105 +/- 10 cm-1 (Rocher-Casterline et al. 2011) and (D2O)2 "
+                        "1244 +/- 10 cm-1 (Ch'ng et al. 2012); R(O...O) 2.976 A (Dyke, Mack & Muenter 1977); "
+                        "donated O-H stretch 3601 cm-1 (Huang & Miller 1989)",
+                        "CCSD(T) dimer minimum, De 21.0 kJ/mol at 2.912 A (Klopper et al. 2000; quantum "
+                        "comparison, not a measurement)"])
 
 
 class H2oClusterFluidStable(ValidationCase):

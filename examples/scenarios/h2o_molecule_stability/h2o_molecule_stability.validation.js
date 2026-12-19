@@ -21,7 +21,7 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     }
   ],
   "family_case": "h2o_molecule_bonds_stable",
-  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%.",
+  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated.",
   "family_checks": [
     {"id": "stable_without_exploding", "tag": "molecule_summary", "field": "validation.stable_without_exploding", "op": "eq", "expected": true},
     {"id": "md_matches_force_field_modes", "tag": "molecule_spectrum", "field": "validation.md_matches_force_field_modes", "op": "eq", "expected": true},
@@ -32,10 +32,18 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     {"id": "fundamentals_within_2pct", "tag": "molecule_fundamentals", "field": "validation.fundamentals_within_2pct", "op": "eq", "expected": true},
     {"id": "fundamentals_mode_order_as_measured", "tag": "molecule_fundamentals", "field": "validation.mode_order_as_measured", "op": "eq", "expected": true},
     {"id": "hessian_matches_gf", "tag": "molecule_fundamentals", "field": "validation.hessian_matches_gf", "op": "eq", "expected": true},
-    {"id": "fundamentals_replicas_energy_conserved", "tag": "molecule_fundamentals", "field": "validation.replicas_energy_conserved", "op": "eq", "expected": true}
+    {"id": "fundamentals_replicas_energy_conserved", "tag": "molecule_fundamentals", "field": "validation.replicas_energy_conserved", "op": "eq", "expected": true},
+    {"id": "dimer_forces_consistent", "tag": "dimer_structure", "field": "validation.forces_consistent", "op": "eq", "expected": true},
+    {"id": "dimer_minimum_converged", "tag": "dimer_structure", "field": "validation.minimum_converged", "op": "eq", "expected": true},
+    {"id": "dimer_matches_published_tip4p", "tag": "dimer_structure", "field": "validation.matches_published_tip4p", "op": "eq", "expected": true},
+    {"id": "dimer_hydrogen_bond_formed", "tag": "dimer_structure", "field": "validation.hydrogen_bond_formed", "op": "eq", "expected": true},
+    {"id": "dimer_isotope_order_as_measured", "tag": "dimer_structure", "field": "validation.isotope_order_as_measured", "op": "eq", "expected": true},
+    {"id": "dimer_donor_oh_red_shifted", "tag": "dimer_fundamentals", "field": "validation.donor_oh_red_shifted", "op": "eq", "expected": true},
+    {"id": "dimer_stays_bound", "tag": "dimer_fundamentals", "field": "validation.stays_bound", "op": "eq", "expected": true},
+    {"id": "dimer_replicas_energy_conserved", "tag": "dimer_fundamentals", "field": "validation.replicas_energy_conserved", "op": "eq", "expected": true}
   ],
   "physics_status": "reference_only",
-  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms",
+  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms; the dimer's intermolecular terms are TIP4P, fitted to the liquid, so the gas-phase dimer overbinds (D0 +37%) and its hydrogen bond is 0.24 A short",
   "reference": "tools/validation/trech_validation/cases.py"
 };
 
@@ -155,5 +163,84 @@ TRECH_CHECKS["h2o_molecule_stability"] = Object.assign(TRECH_CHECKS["h2o_molecul
     replicas_energy_conserved: qc.isotopologues.H2O.worst_energy_drift_fraction < 0.02 &&
                                qc.isotopologues.D2O.worst_energy_drift_fraction < 0.02
   });
+},
+// Measured gas-phase water dimer. D0, the energy to separate the dimer from its ground state into two
+// ground-state molecules, from velocity-map imaging of state-selected predissociation: (H2O)2
+// 1105 +/- 10 cm^-1 (Rocher-Casterline, Ch'ng, Mollner & Reisler, J. Chem. Phys. 134, 211101, 2011),
+// (D2O)2 1244 +/- 10 cm^-1 (Ch'ng, Samanta, Czako, Bowman & Reisler, J. Am. Chem. Soc. 134, 15430,
+// 2012). The vibrationally averaged O...O distance 2.976 A from molecular-beam electric resonance
+// (Dyke, Mack & Muenter, J. Chem. Phys. 66, 498, 1977). The donor's hydrogen-bonded O-H stretch
+// fundamental, 3601 cm^-1 in jet-cooled infrared spectra (Huang & Miller, J. Chem. Phys. 91, 6613,
+// 1989); measured H2O nu1 is 3657.05, so the hydrogen bond shifts it by -56 cm^-1.
+"dimerMeasured": {
+  D0_cm1: { H2O: 1105, D2O: 1244 }, D0_uncertainty_cm1: 10,
+  r_oo_vibrationally_averaged_A: 2.976,
+  donor_bonded_oh_fundamental_cm1: 3601
+},
+// An independent quantum comparison, not a measurement: the CCSD(T) basis-set-limit minimum
+// (Klopper, van Duijneveldt-van de Rijdt & van Duijneveldt, Phys. Chem. Chem. Phys. 2, 2227, 2000).
+"dimerQuantum": { De_kj_mol: 21.0, r_oo_equilibrium_A: 2.912 },
+// The published TIP4P dimer minimum with rigid monomers (Jorgensen et al., J. Chem. Phys. 79, 926,
+// 1983): checks this scenario's intermolecular terms against an independent calculation.
+"dimerTip4pRigid": { De_kj_mol: 26.1, r_oo_A: 2.75 },
+// Validation only: grades the dimer's minimum and its zero-point-corrected binding. None feeds back.
+"dimer0": function(d) {
+  const self = TRECH_CHECKS["h2o_molecule_stability"];
+  const ref = self.dimerMeasured, quantum = self.dimerQuantum, rigid = self.dimerTip4pRigid;
+  const iso = d.isotopologues, min = d.minimum;
+  const gapD0 = {}, rigidModes = [];
+  for (const name of ["H2O", "D2O"]) {
+    gapD0[name] = (iso[name].D0_harmonic_cm1 - ref.D0_cm1[name]) / ref.D0_cm1[name];
+    rigidModes.push(iso[name].rigid_body_max_abs_cm1);
+  }
+  const softest = Math.min(...["H2O", "D2O"].map((n) => iso[n].harmonic_intermolecular_cm1[0]));
+  return {
+    measured_D0_cm1: ref.D0_cm1,
+    measured_r_oo_vibrationally_averaged_A: ref.r_oo_vibrationally_averaged_A,
+    quantum_comparison: quantum,
+    published_tip4p_rigid: rigid,
+    relative_gap_D0_to_measured: gapD0,
+    D0_isotope_difference_cm1: iso.D2O.D0_harmonic_cm1 - iso.H2O.D0_harmonic_cm1,
+    measured_D0_isotope_difference_cm1: ref.D0_cm1.D2O - ref.D0_cm1.H2O,
+    r_oo_gap_to_measured_A: min.r_oo_A - ref.r_oo_vibrationally_averaged_A,
+    r_oo_gap_to_quantum_equilibrium_A: min.r_oo_A - quantum.r_oo_equilibrium_A,
+    relative_gap_De_to_quantum: (d.binding.De_kj_mol - quantum.De_kj_mol) / quantum.De_kj_mol,
+    relative_gap_De_to_published_tip4p: (d.binding.De_kj_mol - rigid.De_kj_mol) / rigid.De_kj_mol,
+    r_oo_gap_to_published_tip4p_A: min.r_oo_A - rigid.r_oo_A,
+    // The analytic forces are the energy's gradient (central difference, relative 1e-6).
+    forces_consistent: d.force_check_max_relative_error < 1e-6,
+    // A converged minimum: the six rigid-body modes stay below 5 cm^-1 and all 12 vibrations are real.
+    minimum_converged: Math.max(...rigidModes) < 5 && softest > 0,
+    // The scenario's intermolecular terms reproduce the published TIP4P dimer: De within 5 % and
+    // R(O...O) within 0.03 A. Flexible monomers relax a little in the bond, so this is not exact.
+    matches_published_tip4p: Math.abs(d.binding.De_kj_mol - rigid.De_kj_mol) / rigid.De_kj_mol <= 0.05 &&
+                             Math.abs(min.r_oo_A - rigid.r_oo_A) <= 0.03,
+    // A hydrogen bond formed: near-linear O-H...O, H...O well inside van der Waals contact (2.7 A),
+    // and the donated O-H bond stretched beyond the donor's free one.
+    hydrogen_bond_formed: min.hbond_angle_deg > 160 && min.r_h_o_A < 2.2 &&
+                          min.donor_bonded_oh_A > min.donor_free_oh_A,
+    // Heavy water binds more strongly (it loses less zero-point energy on binding), as measured.
+    isotope_order_as_measured: iso.D2O.D0_harmonic_cm1 > iso.H2O.D0_harmonic_cm1
+  };
+},
+// Validation only: grades the dimer's quasi-classical intramolecular fundamentals. None feeds back.
+"dimerFundamentals0": function(qc) {
+  const self = TRECH_CHECKS["h2o_molecule_stability"];
+  const run = qc.isotopologues.H2O, f = run.fundamentals_cm1, mono = qc.monomer_fundamentals_cm1;
+  const measuredBonded = self.dimerMeasured.donor_bonded_oh_fundamental_cm1;
+  const measuredShift = measuredBonded - self.measured.H2O.fundamental.symmetric_stretch;
+  const shift = f.donor_bonded_oh - mono.symmetric_stretch;
+  return {
+    measured_donor_bonded_oh_cm1: measuredBonded,
+    relative_gap_donor_bonded_oh_to_measured: (f.donor_bonded_oh - measuredBonded) / measuredBonded,
+    donor_bonded_shift_from_monomer_nu1_cm1: shift,
+    measured_donor_bonded_shift_cm1: measuredShift,
+    // The hydrogen bond lowers the donated O-H stretch below the monomer's nu1 and below the
+    // donor's free O-H, as measured.
+    donor_oh_red_shifted: shift < 0 && f.donor_bonded_oh < f.donor_free_oh,
+    // The dimer stays bound in every trajectory: R(O...O) never beyond 3.5 A.
+    stays_bound: run.r_oo_range_A[1] < 3.5,
+    replicas_energy_conserved: run.worst_energy_drift_fraction < 0.02
+  };
 }
 });

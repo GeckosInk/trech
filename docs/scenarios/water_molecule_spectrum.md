@@ -1,4 +1,4 @@
-# Single water molecule: force field, thermal ensemble and vibrational spectrum
+# Water molecule and dimer: force field, spectrum and hydrogen bond
 
 [Scenario documentation](README.md) · [Documentation index](../README.md)
 
@@ -14,6 +14,10 @@ The run measures the molecule's vibrations two ways and grades both against meas
   frequencies;
 - **quasi-classical trajectories** (since 2026-12-09), whose spectrum gives the fundamentals,
   the frequencies a spectrometer actually measures, for H₂O and for heavy water D₂O.
+
+Since 2026-12-19 a last stage adds a second molecule and measures the
+[hydrogen-bonded water dimer](#the-hydrogen-bonded-dimer): its structure, how strongly it binds,
+and how the hydrogen bond shifts the vibrations.
 
 ## The force field
 
@@ -132,10 +136,115 @@ The anharmonic shifts the surface produces show where it still falls short:
   needs stretch–stretch cubic terms the field does not have.
 
 Both are queued in the [north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue),
-together with more atoms and a water operator trained from Geant4 particle data. The surface is
+together with more atoms beyond the dimer and a water operator trained from Geant4 particle data. The surface is
 still an authored literature force field, the scenario's purity grade stays E (authored forward
 law), and the force loop remains a residual authored law in the
 [migration ledger](../../AGENTS/scenarios/migrations/ROADMAP.md).
+
+## The hydrogen-bonded dimer
+
+A **hydrogen bond** forms when one molecule (the **donor**) points one of its hydrogens at an
+oxygen lone pair of another (the **acceptor**). The water dimer, (H₂O)₂, is the smallest
+system that has one, so it is the first step from one molecule towards liquid water.
+
+### The surface
+
+Each molecule keeps the valence force field above. Between the molecules the scenario uses the
+**TIP4P** intermolecular potential (Jorgensen et al., J. Chem. Phys. 79, 926, 1983):
+
+| Term | Constant |
+| --- | --- |
+| Charge on each H | +0.52 e |
+| Charge on a massless site M, 0.15 Å from O along the H–O–H bisector | −1.04 e |
+| O–O Lennard-Jones A/r¹² − C/r⁶ | A = 600 000 kcal Å¹² mol⁻¹, C = 610 kcal Å⁶ mol⁻¹ |
+
+TIP4P was chosen for two reasons. Its monomer geometry (0.9572 Å, 104.52°) is the measured one
+the valence surface already uses. And its constants were fitted to liquid water at 298 K
+(density and heat of vaporization), not to the gas-phase dimer graded below, so the grading
+is a real test. On a flexible molecule the M site is the fixed mix
+O + g_M((H₁ − O) + (H₂ − O)) with g_M = 0.128. That puts it 0.15 Å along the bisector at
+equilibrium, and its force is shared out to O, H₁ and H₂ with the same weights. Charges within
+one molecule do not interact, because the valence surface already describes the molecule.
+
+### What the stage measures
+
+1. **The minimum.** A FIRE descent (a damped-dynamics minimiser) followed by Newton steps on
+   the numerical Hessian finds the lowest-energy arrangement. The residual force is below
+   10⁻¹² kJ mol⁻¹ Å⁻¹.
+2. **The binding energy.** D_e is the energy released when two molecules at rest at their own
+   minima form the dimer at its minimum.
+3. **The normal modes.** The mass-weighted Hessian of the six nuclei gives six rigid-body modes
+   (near zero) and twelve vibrations: six intramolecular modes, each named by the bond or angle
+   it moves most, and six soft intermolecular modes. This is done for (H₂O)₂ and (D₂O)₂.
+4. **D₀, the measurable binding energy.** A molecule never rests at its minimum: it keeps a
+   zero-point energy of half a quantum in every mode. Binding adds six intermolecular modes and
+   shifts the others, so the measured dissociation energy is D₀ = D_e − ΔZPE, where ΔZPE is the
+   dimer's zero-point energy minus that of two free molecules. The stage uses harmonic
+   zero-point energies.
+5. **Fundamentals.** Quasi-classical trajectories as for the monomer: one quantum in the excited
+   intramolecular mode and half a quantum in the five others. The intermolecular modes start at
+   rest, because a classical zero-point energy there (about half the well depth) would leak into
+   the dissociation coordinate, a known failure of classical zero-point energy in weakly bound
+   complexes.
+
+The results are emitted as `dimer_structure` (minimum, binding, harmonic modes and D₀ per
+isotopologue) and `dimer_fundamentals`, each with its `validation` block.
+
+### How it compares
+
+| Quantity | This surface | Reference | Gap |
+| --- | --- | --- | --- |
+| D_e against the published rigid TIP4P dimer | 26.9 kJ/mol | 26.1 kJ/mol | +3.2 % |
+| R(O···O) against the published rigid TIP4P dimer | 2.733 Å | 2.75 Å | −0.017 Å |
+| R(O···O), measured (vibrationally averaged) | 2.733 Å | 2.976 Å | −0.24 Å |
+| R(O···O), CCSD(T) equilibrium (quantum comparison) | 2.733 Å | 2.912 Å | −0.18 Å |
+| D_e, CCSD(T) (quantum comparison) | 26.9 kJ/mol | 21.0 kJ/mol | +28 % |
+| D₀ (H₂O)₂, measured | 1510 cm⁻¹ | 1105 ± 10 cm⁻¹ | +37 % |
+| D₀ (D₂O)₂, measured | 1684 cm⁻¹ | 1244 ± 10 cm⁻¹ | +35 % |
+| D₀(D₂O)₂ − D₀(H₂O)₂ | 174 cm⁻¹ | 139 cm⁻¹ | +25 % |
+| Donated O–H stretch fundamental | 3465 cm⁻¹ | 3601 cm⁻¹ | −3.8 % |
+| Its shift from the monomer's ν₁ | −159 cm⁻¹ | −56 cm⁻¹ | 2.8× too large |
+
+Sources: D₀ from velocity-map imaging of the dimer's predissociation (Rocher-Casterline et al.,
+J. Chem. Phys. 134, 211101, 2011; Ch'ng et al., J. Am. Chem. Soc. 134, 15430, 2012); R(O···O)
+from molecular-beam electric resonance (Dyke, Mack & Muenter, J. Chem. Phys. 66, 498, 1977); the
+donated O–H stretch from jet-cooled infrared spectra (Huang & Miller, J. Chem. Phys. 91, 6613,
+1989). The CCSD(T) values (Klopper et al., Phys. Chem. Chem. Phys. 2, 2227, 2000) are an
+independent quantum calculation, not a measurement, and are labelled so.
+
+The hydrogen bond is nearly linear (O–H···O 178°, H···O 1.76 Å) and stretches the donated O–H
+bond to 0.975 Å, 0.018 Å longer than the donor's free O–H. The other quasi-classical
+fundamentals are reported, not graded, because no single measured set covers them: donor free
+O–H 3701, acceptor symmetric 3587 and antisymmetric 3705, donor bend 1643, acceptor bend
+1615 cm⁻¹. The harmonic intermolecular modes lie between 114 and 701 cm⁻¹. In every trajectory
+the dimer stays bound (R(O···O) between 2.54 and 3.03 Å).
+
+The same suite case, `h2o_molecule_bonds_stable`, gates eight dimer checks (18 checks in all):
+
+- **Implementation:** the analytic forces equal the energy's gradient (central difference,
+  relative error 5·10⁻⁹, gated at 10⁻⁶); the minimum is converged (rigid-body modes below
+  5 cm⁻¹, all twelve vibrations real); and it reproduces the published rigid TIP4P dimer (D_e
+  within 5 %, R(O···O) within 0.03 Å; the flexible molecules relax a little into the bond).
+- **Physics a hydrogen bond must show:** a near-linear bond (above 160°) with H···O under 2.2 Å
+  that stretches the donated O–H; heavy water binding more strongly than light water, as
+  measured; the donated O–H stretch below both the monomer's ν₁ and the donor's free O–H.
+- **Trajectories:** they stay bound (R(O···O) under 3.5 Å) and conserve energy within 2 %.
+
+The gaps to the measured D₀, R(O···O) and red shift are reported, not gated.
+
+### What the dimer's gap says
+
+TIP4P gives each molecule a dipole of 2.18 D, against 1.85 D for a free water molecule. Its
+charges are enlarged on purpose: in the liquid every molecule is polarized by its neighbours,
+and a fixed-charge model can only include that by building it in. An isolated pair has no such
+neighbours, so the model overbinds the dimer by about a third and pulls the two molecules about
+0.2 Å too close. The shorter, stronger hydrogen bond then pulls the donated O–H harder, which
+is why its red shift is nearly three times too large.
+
+This is the expected failure of a liquid-fitted fixed-charge potential, and it is what the
+north-star direction is meant to fix: an intermolecular response learned from particle data
+rather than fitted to one phase. It is queued in the
+[north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue).
 
 ## Run it
 
@@ -143,5 +252,7 @@ law), and the force loop remains a residual authored law in the
 trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js --events 2000 --output build/dev/out_h2o_molecule
 ```
 
-The run takes about ten seconds. `trech_hook_emits.jsonl` carries `molecule_summary`,
-`molecule_spectrum` and `molecule_fundamentals`, each with its `validation` block.
+The run takes about eight seconds on a release build (about 35 s on an unoptimised debug build).
+`trech_hook_emits.jsonl` carries `molecule_summary`, `molecule_spectrum`,
+`molecule_fundamentals`, `dimer_structure` and `dimer_fundamentals`, each with its `validation`
+block.

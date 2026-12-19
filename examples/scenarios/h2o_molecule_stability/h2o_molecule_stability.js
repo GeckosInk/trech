@@ -25,6 +25,9 @@
 //     H2(16)O and D2(16)O); length A, time fs, energy amu*A^2/fs^2
 // Until 2026-12-09 the bonds and angle were uncoupled harmonic springs, whose spectrum sat 1.3 %,
 // 9.5 % and 2.6 % below measured water (docs/scenarios/water_molecule_spectrum.md).
+// Since 2026-12-19 a last stage puts two molecules on this surface, bound by TIP4P intermolecular
+// terms, and measures the hydrogen-bonded dimer: its minimum, binding energy, normal modes and
+// quasi-classical fundamentals (`dimer_structure`, `dimer_fundamentals`).
 // Run:
 //   trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js \
 //        --events 2000 --output build/dev/out_h2o_molecule
@@ -410,6 +413,401 @@ function quasiClassicalFundamentals(rng, mass) {
   return { harmonic_cm1: harmonic, fundamentals_cm1: fundamentals, worst_energy_drift_fraction: worstDrift };
 }
 
+// ---- hydrogen-bonded dimer (since 2026-12-19) ------------------------------------------------
+// Two molecules, each on the valence surface above, held together by the TIP4P intermolecular
+// potential (Jorgensen, Chandrasekhar, Madura, Impey & Klein, J. Chem. Phys. 79, 926, 1983):
+// +0.52 e on each H, -1.04 e on a massless site M 0.15 A from O along the H-O-H bisector, and a
+// Lennard-Jones O-O term A/r^12 - C/r^6 (A = 600e3 kcal A^12/mol, C = 610 kcal A^6/mol). TIP4P
+// uses the measured monomer geometry (0.9572 A, 104.52 deg) this surface already has, and its
+// constants were fitted to liquid water at 298 K (density, enthalpy of vaporization), not to the
+// gas-phase dimer the validation companion grades. On a flexible molecule M is the fixed linear
+// combination O + gM ((H1 - O) + (H2 - O)), gM = 0.15 / (2 r0 cos(theta0 / 2)): 0.15 A along
+// the bisector at equilibrium, and its force is shared out with the same weights. Charges inside
+// one molecule do not interact: there the valence surface is the whole interaction.
+const KCAL = 4.184e-4;                   // kcal/mol -> amu*A^2/fs^2
+const COULOMB = 14.3996454784 * EV;      // e^2 / (4 pi eps0) in amu*A^3/fs^2
+const TIP4P = { qH: 0.52, qM: -1.04, rOM: 0.15, A: 600e3 * KCAL, C: 610 * KCAL };
+const GAMMA_M = TIP4P.rOM / (2 * R0 * Math.cos(THETA0 / 2));
+const CM1 = 2 * Math.PI * HBAR * C_CM_PER_FS;  // one wavenumber as an energy (amu*A^2/fs^2)
+const KJ_PER_MOL = 1e4;                  // amu*A^2/fs^2 -> kJ/mol
+// Flat layout: molecule A (the donor) is atoms 0-2 (O, H1, H2), molecule B (the acceptor) 3-5.
+// A's H1 is the donated hydrogen.
+const DIMER_COORDS = 18;
+const atomAt = (x, i) => v(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+const monomerOf = (x, k) => ({ O: atomAt(x, 3 * k), H1: atomAt(x, 3 * k + 1), H2: atomAt(x, 3 * k + 2) });
+const dimerMasses = (mass) => [mass.O, mass.H1, mass.H2, mass.O, mass.H1, mass.H2];
+
+function addForce(f, atom, F) {
+  f[3 * atom] += F.x; f[3 * atom + 1] += F.y; f[3 * atom + 2] += F.z;
+}
+
+// Forces (flat, -dV/dx), the total potential and its intra-/intermolecular parts. Each molecule's
+// valence terms come from computeForces; the intermolecular sum runs on flat scalars (it is the
+// inner loop of the dimer's trajectories).
+const SITE_CHARGE = [TIP4P.qH, TIP4P.qH, TIP4P.qM];
+function dimerForces(x) {
+  const f = new Array(DIMER_COORDS).fill(0);
+  let peIntra = 0;
+  for (let k = 0; k < 2; k += 1) {
+    const m = computeForces(monomerOf(x, k));
+    peIntra += m.pe;
+    addForce(f, 3 * k, m.fO); addForce(f, 3 * k + 1, m.fH1); addForce(f, 3 * k + 2, m.fH2);
+  }
+  // Charge sites per molecule: H1, H2, M (M = O + gM ((H1 - O) + (H2 - O))).
+  const site = [new Float64Array(9), new Float64Array(9)], sf = [new Float64Array(9), new Float64Array(9)];
+  for (let k = 0; k < 2; k += 1) {
+    const b = 9 * k;
+    for (let c = 0; c < 3; c += 1) {
+      const o = x[b + c], h1 = x[b + 3 + c], h2 = x[b + 6 + c];
+      site[k][c] = h1; site[k][3 + c] = h2;
+      site[k][6 + c] = o + GAMMA_M * ((h1 - o) + (h2 - o));
+    }
+  }
+  let peInter = 0;
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      const dx = site[0][3 * i] - site[1][3 * j], dy = site[0][3 * i + 1] - site[1][3 * j + 1];
+      const dz = site[0][3 * i + 2] - site[1][3 * j + 2];
+      const r2 = dx * dx + dy * dy + dz * dz, r = Math.sqrt(r2);
+      const e = COULOMB * SITE_CHARGE[i] * SITE_CHARGE[j] / r;
+      peInter += e;
+      const s = e / r2;                            // force on i: k qi qj d / r^3
+      sf[0][3 * i] += s * dx; sf[0][3 * i + 1] += s * dy; sf[0][3 * i + 2] += s * dz;
+      sf[1][3 * j] -= s * dx; sf[1][3 * j + 1] -= s * dy; sf[1][3 * j + 2] -= s * dz;
+    }
+  }
+  // The massless M site's force goes to O, H1 and H2 with the weights that place it.
+  for (let k = 0; k < 2; k += 1) {
+    const b = 9 * k;
+    for (let c = 0; c < 3; c += 1) {
+      const fm = sf[k][6 + c];
+      f[b + c] += (1 - 2 * GAMMA_M) * fm;
+      f[b + 3 + c] += sf[k][c] + GAMMA_M * fm;
+      f[b + 6 + c] += sf[k][3 + c] + GAMMA_M * fm;
+    }
+  }
+  const dx = x[0] - x[9], dy = x[1] - x[10], dz = x[2] - x[11];
+  const r2 = dx * dx + dy * dy + dz * dz, ir6 = 1 / (r2 * r2 * r2);
+  peInter += TIP4P.A * ir6 * ir6 - TIP4P.C * ir6;
+  const s = (12 * TIP4P.A * ir6 * ir6 - 6 * TIP4P.C * ir6) / r2;
+  f[0] += s * dx; f[1] += s * dy; f[2] += s * dz;
+  f[9] -= s * dx; f[10] -= s * dy; f[11] -= s * dz;
+  return { f, pe: peIntra + peInter, peIntra, peInter };
+}
+
+const angleAt = (a, o, b) => Math.acos(Math.max(-1, Math.min(1, dot(unit(sub(a, o)), unit(sub(b, o))))));
+
+// Internal coordinates of the dimer: the donor's bonded and free O-H, both angles, the acceptor's
+// bonds, the O...O distance, the O-H...O angle at the donated H and the acceptor's flap (its
+// bisector against the O...O axis).
+function dimerGeometry(x) {
+  const A = monomerOf(x, 0), B = monomerOf(x, 1);
+  const bisector = unit(add(unit(sub(B.H1, B.O)), unit(sub(B.H2, B.O))));
+  return {
+    r_oo: norm(sub(B.O, A.O)),
+    r_h_o: norm(sub(B.O, A.H1)),
+    donor_bonded_oh: norm(sub(A.H1, A.O)),
+    donor_free_oh: norm(sub(A.H2, A.O)),
+    donor_angle: angleAt(A.H1, A.O, A.H2),
+    acceptor_oh1: norm(sub(B.H1, B.O)),
+    acceptor_oh2: norm(sub(B.H2, B.O)),
+    acceptor_angle: angleAt(B.H1, B.O, B.H2),
+    hbond_angle: angleAt(A.O, A.H1, B.O),
+    acceptor_flap: Math.acos(Math.max(-1, Math.min(1, dot(bisector, unit(sub(B.O, A.O))))))
+  };
+}
+
+// Start: the donor in the xy plane with H1 along +x towards the acceptor's O at 2.9 A, the
+// acceptor's hydrogens symmetric about that plane, its bisector tilted 50 deg away from the
+// donor's free H (the trans, Cs arrangement). The minimiser decides the rest.
+function dimerStart() {
+  const x = new Array(DIMER_COORDS).fill(0);
+  const put = (i, p) => { x[3 * i] = p.x; x[3 * i + 1] = p.y; x[3 * i + 2] = p.z; };
+  put(0, v(0, 0, 0));
+  put(1, v(R0, 0, 0));
+  put(2, v(R0 * Math.cos(THETA0), R0 * Math.sin(THETA0), 0));
+  const oB = v(2.9, 0, 0), tilt = 50 * DEG;
+  const bis = v(Math.cos(tilt), -Math.sin(tilt), 0), up = v(0, 0, 1);
+  put(3, oB);
+  put(4, add(oB, scale(add(scale(bis, Math.cos(THETA0 / 2)), scale(up, Math.sin(THETA0 / 2))), R0)));
+  put(5, add(oB, scale(sub(scale(bis, Math.cos(THETA0 / 2)), scale(up, Math.sin(THETA0 / 2))), R0)));
+  return x;
+}
+
+// Central-difference Hessian (d2V/dx dx) of any flat force function.
+function numericalHessian(forceOf, x0, h = 1e-4) {
+  const n = x0.length;
+  const H = x0.map(() => new Array(n).fill(0));
+  for (let j = 0; j < n; j += 1) {
+    const xp = x0.slice(), xm = x0.slice();
+    xp[j] += h; xm[j] -= h;
+    const fp = forceOf(xp), fm = forceOf(xm);
+    for (let i = 0; i < n; i += 1) H[i][j] = -(fp[i] - fm[i]) / (2 * h);
+  }
+  return H.map((row, i) => row.map((_, j) => 0.5 * (H[i][j] + H[j][i])));
+}
+
+const maxAbs = (a) => a.reduce((m, e) => Math.max(m, Math.abs(e)), 0);
+
+// Minimum-energy dimer: FIRE descent (Bitzek et al., Phys. Rev. Lett. 97, 170201, 2006) with unit
+// masses, then Newton steps on the numerical Hessian, skipping its six rigid-body directions.
+function minimizeDimer() {
+  const x = dimerStart();
+  const vel = new Array(DIMER_COORDS).fill(0);
+  let f = dimerForces(x).f, dt = 0.05, alpha = 0.1, uphill = 0, steps = 0;
+  for (; steps < 40000 && maxAbs(f) > 1e-8; steps += 1) {
+    let power = 0, vv = 0, ff = 0;
+    for (let i = 0; i < DIMER_COORDS; i += 1) { power += f[i] * vel[i]; vv += vel[i] * vel[i]; ff += f[i] * f[i]; }
+    if (power > 0) {
+      const mix = alpha * Math.sqrt(vv / ff);
+      for (let i = 0; i < DIMER_COORDS; i += 1) vel[i] = (1 - alpha) * vel[i] + mix * f[i];
+      uphill += 1;
+      if (uphill > 5) { dt = Math.min(1.1 * dt, 0.5); alpha *= 0.99; }
+    } else {
+      vel.fill(0); dt *= 0.5; alpha = 0.1; uphill = 0;
+    }
+    for (let i = 0; i < DIMER_COORDS; i += 1) { vel[i] += dt * f[i]; x[i] += dt * vel[i]; }
+    f = dimerForces(x).f;
+  }
+  for (let it = 0; it < 4; it += 1) {
+    const eig = jacobiEigen(numericalHessian((y) => dimerForces(y).f, x));
+    const step = new Array(DIMER_COORDS).fill(0);
+    eig.values.forEach((lambda, k) => {
+      if (lambda < 1e-6) return;                   // rigid-body directions (eigenvalue ~ 0)
+      let proj = 0;
+      for (let i = 0; i < DIMER_COORDS; i += 1) proj += eig.vectors[i][k] * f[i];
+      for (let i = 0; i < DIMER_COORDS; i += 1) step[i] += proj / lambda * eig.vectors[i][k];
+    });
+    for (let i = 0; i < DIMER_COORDS; i += 1) x[i] += step[i];
+    f = dimerForces(x).f;
+  }
+  return { x, fireSteps: steps, residualForce: maxAbs(f) };
+}
+
+// The largest relative gap between the analytic forces and a central difference of the energy,
+// at the minimum displaced by a fixed, asymmetric pattern (so every term is off its rest value).
+function dimerForceCheck(x0) {
+  const x = x0.map((e, i) => e + 0.03 * Math.sin(1.7 * i + 0.4));
+  const f = dimerForces(x).f, h = 1e-5;
+  let worst = 0;
+  for (let i = 0; i < DIMER_COORDS; i += 1) {
+    const xp = x.slice(), xm = x.slice();
+    xp[i] += h; xm[i] -= h;
+    const numeric = -(dimerForces(xp).pe - dimerForces(xm).pe) / (2 * h);
+    worst = Math.max(worst, Math.abs(numeric - f[i]));
+  }
+  return worst / maxAbs(f);
+}
+
+// Normal modes of the dimer for one isotopologue: the 12 vibrations (and the largest |frequency|
+// among the six rigid-body modes, which a converged minimum leaves near zero). Each intramolecular
+// mode is named by the internal coordinate it moves most; the six soft ones are intermolecular.
+const INTRA_NAMES = ["donor_bonded_oh", "donor_free_oh", "acceptor_symmetric", "acceptor_antisymmetric"];
+function dimerModes(x0, mass) {
+  const m = dimerMasses(mass).flatMap((e) => [e, e, e]);
+  const H = numericalHessian((y) => dimerForces(y).f, x0);
+  const eig = jacobiEigen(H.map((row, i) => row.map((e, j) => e / Math.sqrt(m[i] * m[j]))));
+  const order = eig.values.map((_, k) => k).sort((p, q) => eig.values[q] - eig.values[p]);
+  const toCm1 = (lambda) => Math.sign(lambda) * Math.sqrt(Math.abs(lambda)) / (2 * Math.PI * C_CM_PER_FS);
+  const modes = order.slice(0, 12).map((k) => {
+    const vector = eig.vectors.map((row) => row[k]);
+    const disp = vector.map((e, i) => e / Math.sqrt(m[i]));
+    const eps = 1e-4;
+    const gp = dimerGeometry(x0.map((e, i) => e + eps * disp[i]));
+    const gm = dimerGeometry(x0.map((e, i) => e - eps * disp[i]));
+    const rate = (key) => (gp[key] - gm[key]) / (2 * eps);
+    return {
+      omega: Math.sqrt(eig.values[k]), cm1: toCm1(eig.values[k]), vector,
+      moves: {
+        donor_bonded_oh: Math.abs(rate("donor_bonded_oh")),
+        donor_free_oh: Math.abs(rate("donor_free_oh")),
+        acceptor_symmetric: Math.abs(rate("acceptor_oh1") + rate("acceptor_oh2")) / Math.SQRT2,
+        acceptor_antisymmetric: Math.abs(rate("acceptor_oh1") - rate("acceptor_oh2")) / Math.SQRT2,
+        donor_bend: Math.abs(rate("donor_angle")) * R0,
+        acceptor_bend: Math.abs(rate("acceptor_angle")) * R0
+      }
+    };
+  });
+  const stretches = modes.slice(0, 4), bends = modes.slice(4, 6), inter = modes.slice(6);
+  // Greedy assignment: the strongest (mode, coordinate) pair first.
+  const pairs = [];
+  for (const mode of stretches) for (const name of INTRA_NAMES) pairs.push([mode.moves[name], mode, name]);
+  pairs.sort((p, q) => q[0] - p[0]);
+  const named = {};
+  for (const [, mode, name] of pairs) {
+    if (mode.name || named[name]) continue;
+    mode.name = name; named[name] = mode;
+  }
+  const donorShare = (mode) => mode.moves.donor_bend / (mode.moves.donor_bend + mode.moves.acceptor_bend);
+  const [db, ab] = donorShare(bends[0]) >= donorShare(bends[1]) ? [bends[0], bends[1]] : [bends[1], bends[0]];
+  db.name = "donor_bend"; ab.name = "acceptor_bend";
+  named.donor_bend = db; named.acceptor_bend = ab;
+  const rigid = order.slice(12).map((k) => Math.abs(toCm1(eig.values[k])));
+  return { named, intermolecular: inter, rigidMaxCm1: Math.max(...rigid), m };
+}
+
+// Remove the centre-of-mass velocity and rigid rotation of any flat set of atoms.
+function removeRigidMotionFlat(x, xv, m3) {
+  const n = x.length / 3;
+  let total = 0, com = v(0, 0, 0), p = v(0, 0, 0);
+  for (let a = 0; a < n; a += 1) total += m3[3 * a];
+  for (let a = 0; a < n; a += 1) {
+    com = add(com, scale(atomAt(x, a), m3[3 * a] / total));
+    p = add(p, scale(atomAt(xv, a), m3[3 * a]));
+  }
+  for (let a = 0; a < n; a += 1) {
+    for (const [c, key] of [[0, "x"], [1, "y"], [2, "z"]]) xv[3 * a + c] -= p[key] / total;
+  }
+  let L = v(0, 0, 0);
+  const I = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let a = 0; a < n; a += 1) {
+    const r = sub(atomAt(x, a), com), ma = m3[3 * a];
+    L = add(L, scale(cross(r, atomAt(xv, a)), ma));
+    const rr = dot(r, r), c = [r.x, r.y, r.z];
+    for (let i = 0; i < 3; i += 1) for (let j = 0; j < 3; j += 1) I[i][j] += ma * ((i === j ? rr : 0) - c[i] * c[j]);
+  }
+  const det3 = (M) => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) -
+                      M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) +
+                      M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  const det = det3(I), l = [L.x, L.y, L.z];
+  const solve = (col) => det3(I.map((row, i) => row.map((e, j) => (j === col ? l[i] : e)))) / det;
+  const omega = v(solve(0), solve(1), solve(2));
+  for (let a = 0; a < n; a += 1) {
+    const w = cross(omega, sub(atomAt(x, a), com));
+    xv[3 * a] -= w.x; xv[3 * a + 1] -= w.y; xv[3 * a + 2] -= w.z;
+  }
+}
+
+// Distances and angles straight from the flat coordinates (atoms: 0-2 donor O, H1, H2; 3-5 acceptor).
+function bondLength(x, a, b) {
+  const dx = x[3 * b] - x[3 * a], dy = x[3 * b + 1] - x[3 * a + 1], dz = x[3 * b + 2] - x[3 * a + 2];
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+function bondAngle(x, a, o, b) {
+  const ax = x[3 * a] - x[3 * o], ay = x[3 * a + 1] - x[3 * o + 1], az = x[3 * a + 2] - x[3 * o + 2];
+  const bx = x[3 * b] - x[3 * o], by = x[3 * b + 1] - x[3 * o + 1], bz = x[3 * b + 2] - x[3 * o + 2];
+  const c = (ax * bx + ay * by + az * bz) / Math.sqrt((ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz));
+  return Math.acos(Math.max(-1, Math.min(1, c)));
+}
+
+// The internal coordinate whose spectrum gives each intramolecular fundamental.
+const DIMER_COORDINATE = {
+  donor_bonded_oh: (x) => bondLength(x, 0, 1),
+  donor_free_oh: (x) => bondLength(x, 0, 2),
+  acceptor_symmetric: (x) => 0.5 * (bondLength(x, 3, 4) + bondLength(x, 3, 5)),
+  acceptor_antisymmetric: (x) => 0.5 * (bondLength(x, 3, 4) - bondLength(x, 3, 5)),
+  donor_bend: (x) => bondAngle(x, 1, 0, 2),
+  acceptor_bend: (x) => bondAngle(x, 4, 3, 5)
+};
+
+// Quasi-classical intramolecular fundamentals of the dimer, as for the monomer: one quantum of
+// action in the excited intramolecular mode and the zero-point half quantum in the five others.
+// The six intermolecular modes start at rest: a classical zero-point energy there (about half
+// the well depth) would leak into the dissociation coordinate, the known failure of classical
+// zero-point energy in weakly bound complexes. Velocity Verlet on the flat dimer, same step.
+function dimerFundamentals(rng, x0, mass, modes) {
+  const m = modes.m;
+  const intra = Object.keys(DIMER_COORDINATE).map((name) => modes.named[name]);
+  const fundamentals = {}, harmonic = {};
+  let worstDrift = 0, rooMin = Infinity, rooMax = -Infinity, hbondMin = Infinity;
+  for (const target of intra) {
+    harmonic[target.name] = target.cm1;
+    const coordinate = DIMER_COORDINATE[target.name];
+    const power = new Float64Array(SPECTRUM_STEPS / 2 + 1);
+    for (let rep = 0; rep < QC_REPLICAS; rep += 1) {
+      const x = x0.slice(), xv = new Array(DIMER_COORDS).fill(0);
+      let evib = 0;
+      for (const mode of intra) {
+        const energy = HBAR * mode.omega * (mode === target ? 1.0 : 0.5);
+        const phase = 2 * Math.PI * rng.uniform();
+        const amp = Math.sqrt(2 * energy) / mode.omega;
+        for (let i = 0; i < DIMER_COORDS; i += 1) {
+          const e = mode.vector[i] / Math.sqrt(m[i]);
+          x[i] += amp * Math.cos(phase) * e;
+          xv[i] -= amp * mode.omega * Math.sin(phase) * e;
+        }
+        evib += energy;
+      }
+      removeRigidMotionFlat(x, xv, m);
+      let force = dimerForces(x);
+      const series = new Float64Array(SPECTRUM_STEPS);
+      let eMin = Infinity, eMax = -Infinity;
+      for (let s = 0; s < SPECTRUM_STEPS; s += 1) {
+        for (let i = 0; i < DIMER_COORDS; i += 1) x[i] += DT * xv[i] + 0.5 * DT * DT * force.f[i] / m[i];
+        const next = dimerForces(x);
+        let ke = 0;
+        for (let i = 0; i < DIMER_COORDS; i += 1) {
+          xv[i] += 0.5 * DT * (force.f[i] + next.f[i]) / m[i];
+          ke += 0.5 * m[i] * xv[i] * xv[i];
+        }
+        force = next;
+        series[s] = coordinate(x);
+        const roo = bondLength(x, 0, 3);
+        rooMin = Math.min(rooMin, roo); rooMax = Math.max(rooMax, roo);
+        hbondMin = Math.min(hbondMin, bondAngle(x, 0, 1, 3));
+        eMin = Math.min(eMin, next.pe + ke); eMax = Math.max(eMax, next.pe + ke);
+      }
+      worstDrift = Math.max(worstDrift, (eMax - eMin) / evib);
+      accumulatePower(series, power);
+    }
+    const binCm1 = 1 / (SPECTRUM_STEPS * DT * C_CM_PER_FS);
+    fundamentals[target.name] = peakCm1(power, [0.9 * target.cm1, 1.05 * target.cm1], binCm1);
+  }
+  return { harmonic_cm1: harmonic, fundamentals_cm1: fundamentals, worst_energy_drift_fraction: worstDrift,
+           r_oo_range_A: [rooMin, rooMax], hbond_angle_min_deg: hbondMin / DEG };
+}
+
+// The dimer stage: the minimum, its binding energy, harmonic modes and zero-point-corrected
+// dissociation energy for (H2O)2 and (D2O)2, and the quasi-classical fundamentals of (H2O)2.
+function waterDimer(rng) {
+  const min = minimizeDimer();
+  const x0 = min.x;
+  const energy = dimerForces(x0);
+  const geo = dimerGeometry(x0);
+  const out = {
+    model: "anharmonic valence surface per molecule + TIP4P intermolecular charges and O-O Lennard-Jones",
+    intermolecular: { q_h_e: TIP4P.qH, q_m_e: TIP4P.qM, r_om_A: TIP4P.rOM, m_site_weight: GAMMA_M,
+                      lj_a_kcal_A12_per_mol: TIP4P.A / KCAL, lj_c_kcal_A6_per_mol: TIP4P.C / KCAL,
+                      source: "Jorgensen et al., J. Chem. Phys. 79, 926 (1983); fitted to liquid water at 298 K" },
+    minimizer: { fire_steps: min.fireSteps, newton_steps: 4, residual_force_kj_mol_A: min.residualForce * KJ_PER_MOL },
+    minimum: {
+      r_oo_A: geo.r_oo, r_h_o_A: geo.r_h_o, hbond_angle_deg: geo.hbond_angle / DEG,
+      acceptor_flap_deg: geo.acceptor_flap / DEG,
+      donor_bonded_oh_A: geo.donor_bonded_oh, donor_free_oh_A: geo.donor_free_oh,
+      acceptor_oh_A: 0.5 * (geo.acceptor_oh1 + geo.acceptor_oh2),
+      donor_angle_deg: geo.donor_angle / DEG, acceptor_angle_deg: geo.acceptor_angle / DEG
+    },
+    // The monomer minimum is the valence surface's zero, so De is minus the dimer's energy.
+    binding: {
+      De_kj_mol: -energy.pe * KJ_PER_MOL, De_cm1: -energy.pe / CM1,
+      interaction_kj_mol: energy.peInter * KJ_PER_MOL, deformation_kj_mol: energy.peIntra * KJ_PER_MOL
+    },
+    force_check_max_relative_error: dimerForceCheck(x0),
+    isotopologues: {}
+  };
+  let h2oModes = null;
+  for (const [name, mass] of [["H2O", H2O], ["D2O", D2O]]) {
+    const modes = dimerModes(x0, mass);
+    if (name === "H2O") h2oModes = modes;
+    const monomerZpe = normalModes(mass).modes.reduce((s, mode) => s + 0.5 * mode.omega, 0) / (2 * Math.PI * C_CM_PER_FS);
+    const intramolecular = {};
+    for (const key of Object.keys(DIMER_COORDINATE)) intramolecular[key] = modes.named[key].cm1;
+    const intermolecular = modes.intermolecular.map((mode) => mode.cm1).sort((p, q) => p - q);
+    const zpe = 0.5 * (Object.values(intramolecular).reduce((s, e) => s + e, 0) +
+                       intermolecular.reduce((s, e) => s + e, 0));
+    out.isotopologues[name] = {
+      harmonic_intramolecular_cm1: intramolecular,
+      harmonic_intermolecular_cm1: intermolecular,
+      rigid_body_max_abs_cm1: modes.rigidMaxCm1,
+      zero_point_dimer_cm1: zpe, zero_point_monomer_cm1: monomerZpe,
+      zero_point_change_cm1: zpe - 2 * monomerZpe,
+      D0_harmonic_cm1: out.binding.De_cm1 - (zpe - 2 * monomerZpe)
+    };
+  }
+  const fundamentals = dimerFundamentals(rng, x0, H2O, h2oModes);
+  return { structure: out, fundamentals };
+}
+
 function initState() {
   const pos = equilibriumPositions();
   // Deliberate kick: stretch the H1 bond +0.20 A and bend H2 by +6 deg so both
@@ -516,6 +914,21 @@ globalThis.TRECH_HOOKS = {
       };
       fundamentals.validation = TRECH_CHECKS["h2o_molecule_stability"]["fundamentals0"](fundamentals, forceField);
       ctx.emit("molecule_fundamentals", fundamentals);
+      // More atoms: the hydrogen-bonded dimer on the same surface (since 2026-12-19). It runs last
+      // and draws from ctx.rng after the monomer stages, so their emits are unchanged.
+      const dimer = waterDimer(ctx.rng);
+      dimer.structure.validation = TRECH_CHECKS["h2o_molecule_stability"]["dimer0"](dimer.structure);
+      ctx.emit("dimer_structure", dimer.structure);
+      const dimerFundamentals = {
+        method: "quasi-classical correspondence on the dimer: one quantum of action in the excited " +
+                "intramolecular mode, zero-point half quanta in the other five, intermolecular modes at rest",
+        action_quanta: { excited: 1.0, other_intramolecular: 0.5, intermolecular: 0.0 },
+        replicas_per_mode: QC_REPLICAS, steps_per_replica: SPECTRUM_STEPS, dt_fs: DT,
+        isotopologues: { H2O: dimer.fundamentals },
+        monomer_fundamentals_cm1: fundamentals.isotopologues.H2O.fundamentals_cm1
+      };
+      dimerFundamentals.validation = TRECH_CHECKS["h2o_molecule_stability"]["dimerFundamentals0"](dimerFundamentals);
+      ctx.emit("dimer_fundamentals", dimerFundamentals);
     }
   }
 };

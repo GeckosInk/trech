@@ -91,7 +91,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | [h2o_cluster_fluid](#h2o_cluster_fluid) | **E** | `reference_only` | — | 0 / 0 | 2.3 | — | — | 1 pass |
 | [h2o_diffusion_temperature](#h2o_diffusion_temperature) | **E** | `reference_only` | 0% | 0 / 3 | 4.7 | — | — | 1 pass |
 | [h2o_fluid](#h2o_fluid) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 1 pass |
-| [h2o_molecule_stability](#h2o_molecule_stability) | **E** | `reference_only` | 0% | 0 / 5 | 1.8 | — | — | 1 pass |
+| [h2o_molecule_stability](#h2o_molecule_stability) | **E** | `reference_only` | 0% | 0 / 5 | 2.7 | — | — | 1 pass |
 | [h2o_optics_beam](#h2o_optics_beam) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | none recorded |
 | [h2o_single_molecule](#h2o_single_molecule) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | none recorded |
 | [hello_world](#hello_world) | **G** | `no_active_material_law` | — | 0 / 0 | 0.0 | — | — | none recorded |
@@ -1026,10 +1026,10 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 **Purity**
 
 - Status: ledger `reference_only`, companion `reference_only`.
-- Authored residual still forcing behaviour: flexible-water bond and angle force laws
+- Authored residual still forcing behaviour: flexible-water bond and angle force laws; TIP4P intermolecular charges and O-O Lennard-Jones in the dimer stage
 - Inference sites: 0 · law-shaped math: 5 · inference share: 0%
-- Embedded coefficients: 7 in 392 code lines (1.8/100) · top-level literals: 17 · geometry math: 20
-- Geant4 fact reads: 0 · seeded RNG draws: 3 · hooks: yes
+- Embedded coefficients: 20 in 740 code lines (2.7/100) · top-level literals: 25 · geometry math: 45
+- Geant4 fact reads: 0 · seeded RNG draws: 4 · hooks: yes
 - Comparison-only (excluded): functions `quasiClassicalFundamentals`
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
 
