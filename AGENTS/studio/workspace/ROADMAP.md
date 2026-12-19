@@ -22,7 +22,7 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R6 · Models dock: per-candidate search report (the model browser shows `trech arch` searches since 2026-12-02). ([detail](#models-dock-2026-11-10))
 - **P3** · R6 · Code editor ignored-key residuals: the line is matched by key name, so a key built at run time (computed name, spread, `Object.assign`) is listed without a line, and two equally near same-named keys under one parent take the first; an engine-reported source position would make it exact. ([detail](#ignored-config-keys-in-the-code-editor-2026-12-02))
 - **P3** · R4 · Free VRAM: WebGPU has no query, so the memory allowance stays RAM-based although Studio's own GPU use is measured (2026-12-19). A native query (Metal `recommendedMaxWorkingSetSize`, DXGI `QueryVideoMemoryInfo`, `VK_EXT_memory_budget`) needs a platform binding beside wgpu. ([detail](#adaptive-precision-and-resources))
-- **P3** · R4 · Out-of-core playback frames for runs below the 64 MB streaming threshold and for nuclear-ensemble and trajectory playbacks (GPU pass timestamps landed 2026-11-30; Studio's own GPU memory is measured and bounds the cached frames since 2026-12-19) (streamed fluid and material frames landed 2026-11-30, electronic probability frames 2026-12-04; background prefetch of the next frames 2026-12-08, and of their line segments, surface, density and material meshes 2026-12-10); surface extraction off the UI thread for distant jumps (in-memory playbacks derive ahead and every derivation runs in worker processes since 2026-12-14: 4,000-point surfaces at 24 fps wait 20–30 ms instead of 216–234 ms); derivations in flight share a memory budget since 2026-12-16 (`TRECH_STUDIO_DERIVE_BUDGET_MB`, default 256 MB); a budget under two frames falls back to building on show, because `claim` cancels a derivation that has not started and the one admitted frame is always the one just submitted (waiting for it when a worker is idle would keep one frame of lookahead); the budget counts arrays only, not the pickled copies in the pool's call queue or the workers' own memory; the workers' gain is measured on one M1 Pro only; GPU upload and alpha-sort setup stay on the UI thread; convergence control beyond the event-deposit precision target (other tallies and model-error targets, which need engine error estimates for them). ([detail](#adaptive-precision-and-resources))
+- **P3** · R4 · Out-of-core playback follow-up. Move surface extraction for distant jumps off the UI thread and bound temporary storage and sorting for large trajectories. The 2026-12-20 playback changes use temporary mappings for trajectory vertices and times. The stable sort still needs a segment index in RAM and the renderer uploads the whole admitted beam. Measure external sorting and chunked GPU uploads, and handle low scratch space. Reduce the extra decoding time measured on small fluid and nuclear scrubs. Distant jumps still build on show (in-memory playbacks derive ahead and every derivation runs in worker processes since 2026-12-14: 4,000-point surfaces at 24 fps wait 20–30 ms instead of 216–234 ms); derivations in flight share a memory budget since 2026-12-16 (`TRECH_STUDIO_DERIVE_BUDGET_MB`, default 256 MB); a budget under two frames falls back to building on show, because `claim` cancels a derivation that has not started and the one admitted frame is always the one just submitted (waiting for it when a worker is idle would keep one frame of lookahead); the budget counts arrays only, not the pickled copies in the pool's call queue or the workers' own memory; the workers' gain is measured on one M1 Pro only; GPU upload and alpha-sort setup stay on the UI thread; convergence control beyond the event-deposit precision target (other tallies and model-error targets, which need engine error estimates for them). ([detail](#adaptive-precision-and-resources))
 - **gated** · R6 · Native screenshots of the Models and Spectra docks (media gates). ([detail](#models-dock-2026-11-10))
 
 <a name="run-summary-row-filter-2026-12-04"></a>
@@ -138,13 +138,24 @@ dated record below, and queue its residuals in the same change.
   keep up; 1,000-point surfaces (≈0.1 s each) at 24 fps went from 129 ms to 38 ms. Tests: `test_frame_derivation.py` (12 checks, including a real offscreen scrub whose
   image and precision info equal the in-memory playback's). Studio pytest 476/476, also with
   streaming forced on every file.
-- [ ] Residual: nuclear-ensemble and trajectory playbacks still build in memory, as do runs
-  below the streaming threshold; a distant jump still rebuilds the frame and its surfaces on
+- [x] (2026-12-20) Playback tags select streaming below 64 MiB by default. Nuclear
+  configurations share the eight-frame cache. Desktop and capture iterate trajectories
+  once and pack time-sorted ribbons into temporary mappings. Tests cover track and segment
+  limits, simultaneous times across chunks, prefetch-compatible random access, eviction,
+  component filters, diagnostics and reverse GPU scrubbing. Studio pytest passed all 503
+  tests on host Metal.
+  Synthetic opens and full scrubs in fresh Studio Python processes on this Mac, comparing
+  7e66361 with this change (peak RSS includes the interpreter, excludes the UI and GPU).
+  The trajectory vertex/time, nuclear position/guide and fluid position hashes match.
+  - 1,200 tracks × 200 segments, 28.75 MiB. 251.4 → 63.2 MiB, 1.85 → 1.71 s.
+  - 5,000 deuterium configurations, 0.76 MiB. 84.8 → 40.8 MiB, 0.73 → 0.90 s.
+  - 120 fluid frames × 6,000 points, 16.91 MiB. 159.0 → 32.5 MiB, 0.54 → 0.74 s.
+- [ ] Residual: a distant jump still rebuilds the frame and its surfaces on
   the UI thread, as did in-memory playbacks and slow surfaces at 24 fps until 2026-12-14
   (record below); GPU upload and alpha-sort setup
   stay on the UI thread; surface neck construction can still require quadratic temporary
   memory. Prefetch shares the GIL with the UI thread, so it helps most when playback idles
-  between ticks. Trajectory budget changes apply on reopening output.
+  between ticks. Trajectory budget changes apply on reopening output or reselecting the default stream.
 - [x] (2026-12-14) Derivation in worker processes; in-memory playbacks derive ahead. Threads
   cannot help (two to four derived 0.5–1.0× as fast as one: the work holds the GIL), so
   `render/derivation_pool.py` runs `derive_frame` in a `spawn` process pool

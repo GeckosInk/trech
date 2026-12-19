@@ -558,7 +558,6 @@ class StudioWindow(QMainWindow):
         self._loaded_run = None
         self._sync_model_browser()
         self.inspector.set_editing(False, "Load an exportable transport run to edit its scene.")
-        self._loaded_trajectories = []
         self.processes.set_streams([])
         self.processes.set_recipe_reports([])
         self.processes.set_playback(None)
@@ -682,9 +681,7 @@ class StudioWindow(QMainWindow):
         # Build the animation preview (trajectories, or a particle family like fluid_frame) and
         # hand it to the viewport + timeline. Everything here is engine output on the engine clock.
         tracks, segments = self.adaptive_controls.render_budget().trajectory_limits()
-        trajectories = result.load_trajectories(limit=tracks)
-        self._loaded_trajectories = trajectories
-        playback = build_playback(trajectories, result.emits, max_segments=segments)
+        playback = build_playback(result.iter_trajectories(limit=tracks), result.emits, max_segments=segments)
         views = probability_views(result.emits)
         default_view = next((key for key, _ in views if key.startswith("density:")), "structure")
         self.chemistry.set_views(views, default_view)
@@ -716,9 +713,9 @@ class StudioWindow(QMainWindow):
         if result is None:
             return
         stream = self.processes.streams.itemData(index)
-        _, segments = self.adaptive_controls.render_budget().trajectory_limits()
+        tracks, segments = self.adaptive_controls.render_budget().trajectory_limits()
         playback = (build_material_frame_playback(result.emits, stream_name=stream) if stream is not None
-                    else build_playback(getattr(self, "_loaded_trajectories", []), result.emits, max_segments=segments))
+                    else build_playback(result.iter_trajectories(limit=tracks), result.emits, max_segments=segments))
         self.viewport.set_playback(playback)
         self.processes.set_playback(playback)
         self.timeline.set_playback(playback)

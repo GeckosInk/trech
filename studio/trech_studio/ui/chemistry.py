@@ -15,6 +15,19 @@ from .electron_levels import ElectronLevels
 from ..engine.chemistry import scene_text
 
 
+def _nuclear_summary(emit):
+    """Leave individual configurations to playback and the Emits inspector."""
+    payload = emit.read_payload(cache=False) if hasattr(emit, "read_payload") else emit.payload
+    ensembles = []
+    for ensemble in payload.get("ensembles", []):
+        data = dict(ensemble["data"])
+        samples = data.pop("configurations", None)
+        if samples is not None:
+            data["recorded_configurations"] = len(samples)
+        ensembles.append({**ensemble, "data": data})
+    return {**payload, "ensembles": ensembles}
+
+
 class ChemistryPanel(QWidget):
     open_requested = Signal()
     run_requested = Signal()
@@ -311,7 +324,8 @@ class ChemistryPanel(QWidget):
                   "geant4_material": state.get("geant4_material"),
                   "molecules": state.get("scene", {}).get("molecules"),
                   "probability_frames": sum(e.tag == "quantum_frame" for e in run.emits),
-                  "nuclear_ensembles": [e.payload for e in run.emits if e.tag == "chemistry_nuclear_ensemble"],
+                  "nuclear_ensembles": [_nuclear_summary(e) for e in run.emits
+                                        if e.tag == "chemistry_nuclear_ensemble"],
                   "reaction_steps_recorded": len(steps), "last_reaction_step": steps[-1] if steps else None}
         self.results.setPlainText(json.dumps(report, indent=2, ensure_ascii=False))
         self.status.setText("Showing engine-emitted results. The 3D view contains authored coordinates/bonds; "

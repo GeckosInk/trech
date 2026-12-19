@@ -267,3 +267,102 @@ def test_eviction_keeps_prefetched_frames_nobody_has_asked_for_yet():
         frames.wait_prefetch(timeout=10)
     assert sorted(built) == list(range(12)), "every frame built exactly once"
     assert frames.prefetch_hits == 9 and len(frames._cache) == 4
+
+
+def test_small_playback_files_stream_by_default_and_respect_overrides(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRECH_STUDIO_STREAM_EMITS_BYTES", raising=False)
+    result = load_run_result(_write(tmp_path))
+    assert result.emits_streamed and result.emits.payload_reads == 0
+    assert isinstance(build_playback(emits=result.emits).frames, FrameSequence)
+    # A panel scanning all payloads must not keep an extra copy of every recorded frame.
+    assert all(emit.payload for emit in result.emits)
+    assert not result.emits._cache
+    monkeypatch.setenv("TRECH_STUDIO_STREAM_EMITS_BYTES", "100000000")
+    assert not load_run_result(tmp_path).emits_streamed
+    assert load_run_result(tmp_path, stream_emits=True).emits_streamed
+    monkeypatch.setenv("TRECH_STUDIO_STREAM_EMITS_BYTES", "invalid")
+    assert load_run_result(tmp_path).emits_streamed
+    (tmp_path / EMITS_FILE).write_text(_line(0, {"summary": True}, "other"))
+    assert not load_run_result(tmp_path).emits_streamed
+
+
+@pytest.mark.parametrize("component", ["both", "protons", "neutrons"])
+def test_nuclear_configuration_index_survives_eviction(tmp_path, component, monkeypatch):
+    monkeypatch.delenv("TRECH_STUDIO_STREAM_EMITS_BYTES", raising=False)
+    stats = {"centre_fm": [0, 0, 0], "protons": {"max_radius_fm": 1},
+             "neutrons": {"max_radius_fm": 2}}
+    samples = [{"protons": [[i, 1, 0]], "neutrons": [[0, -i, 0]], "statistics": stats}
+               for i in range(19)]
+    data = {"a": 2, "z": 1, "available": True, "source": {"scope": "initial states"},
+            "radial_distribution": {"bins": [1, 2]}, "configurations": samples}
+    payload = {"ensembles": [{"element": "H", "data": data}]}
+    (tmp_path / EMITS_FILE).write_text(_line(0, payload, "chemistry_nuclear_ensemble"))
+    view = f"nuclear:H:2:{component}"
+    emits = load_run_result(tmp_path).emits
+    lazy = build_playback(emits=emits, quantum_view=view)
+    eager = build_playback(emits=load_run_result(tmp_path, stream_emits=False).emits, quantum_view=view)
+    assert lazy.unit == "ensemble sample" and lazy.length_unit == "fm" and lazy.physical_t_max is None
+    assert isinstance(lazy.frames, FrameSequence) and lazy.frames.loads == 0
+    assert frame_metas(lazy.frames) == frame_metas(eager.frames)
+    reads = emits.payload_reads
+    first = lazy.frames[0]
+    for i in reversed(range(1, len(samples))):
+        actual, expected = lazy.frames[i], eager.frames[i]
+        _same(actual, expected)
+        assert np.array_equal(actual.guides, expected.guides) and actual.details == expected.details
+    assert lazy.frames[0] is not first and len(lazy.frames._cache) == 8
+    _same(lazy.frames[0], first)
+    assert not emits._cache and emits.payload_reads == reads
+
+
+def test_file_backed_trajectory_chunks_preserve_ties_and_budget(tmp_path, monkeypatch):
+    from trech_studio.engine.outputs import VIZ_TRAJECTORIES_FILE
+    from trech_studio.render import playback
+
+    monkeypatch.setattr(playback, "_SEGMENT_CHUNK", 2)
+    records = [{"points": []}]
+    for i in range(6):
+        records.append({"particle": "opticalphoton" if i else "gamma", "track_id": i,
+                        "points": [{"x_mm": i, "material": "G4_AIR", "energy_ev": 2.2},
+                                   {"x_mm": i, "y_mm": 1, "time_ns": 2 if i % 2 else 1,
+                                    "energy_ev": 2.2, "interaction": "scatter"}]})
+    (tmp_path / VIZ_TRAJECTORIES_FILE).write_text("\n".join(map(json.dumps, records)))
+    result = load_run_result(tmp_path)
+    assert [t.track_id for t in result.iter_trajectories(2)] == [0, 1]
+    assert list(result.iter_trajectories(0)) == []
+    pb = build_playback(result.iter_trajectories(5), max_segments=4)
+    assert pb.segment_budget_reached and pb.segment_count == 4
+    assert (pb.source_track_count, pb.optical_track_count) == (5, 4)
+    assert pb.medium_interaction_counts == {"G4_AIR:scatter": 4}
+    assert pb.count_at(1) == 2 and pb.count_at(2) == 4 and pb.mean_step_length_mm == 1
+    assert isinstance(pb.segment_vertices, np.memmap) and pb.segment_vertices.flags.c_contiguous
+    assert isinstance(pb.segment_t_end, np.memmap) and pb.segment_t_end.dtype == np.float64
+    assert pb.segment_vertices[::2, 0].tolist() == [0, 2, 1, 3]
+    assert pb.segment_vertices[0, 6] == np.float32(pb.ribbon_width_scale * .58 * 1.18)
+    assert pb.segment_vertices[0, 7] == np.float32(pb.ribbon_opacity * .72 * 1.12)
+    full = build_playback(result.iter_trajectories(5), max_segments=5)
+    assert not full.segment_budget_reached and full.segment_count == 5
+    assert full.segment_vertices[::2, 0].tolist() == [0, 2, 4, 1, 3]
+
+
+def test_mapped_trajectory_upload_and_reverse_scrub():
+    from trech_studio.capture import _offscreen_renderer, _frame_rgb
+    from trech_studio.engine.outputs import Trajectory
+    from trech_studio.scene.model import SceneModel
+
+    canvas, renderer, reason = _offscreen_renderer(240, 160, "dark")
+    if renderer is None:
+        pytest.skip(reason)
+    tracks = (Trajectory(i, 1, "gamma", False, points=[(-5, i, 0), (5, i, 0)],
+                         times_ns=[0, 1]) for i in range(-4, 5))
+    pb = build_playback(tracks)
+    renderer.set_scene(SceneModel(world_size_mm=20))
+    renderer.set_playback(pb)
+    renderer.camera.fit_bounds(np.array([-6, -6, -6]), np.array([6, 6, 6]))
+    images = []
+    for t in (1, 0, 1):
+        renderer.set_playback_time(t)
+        images.append(_frame_rgb(canvas, 240, 160))
+    assert all(image is not None for image in images)
+    assert not np.array_equal(images[0], images[1])
+    assert np.array_equal(images[0], images[2])

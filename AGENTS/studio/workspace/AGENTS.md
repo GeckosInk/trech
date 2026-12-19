@@ -224,9 +224,10 @@ per-output error; `stage_summaries` is the flat form tests assert on),
   `StreamedHookEmit`, same attributes as `HookEmit`) indexes `trech_hook_emits.jsonl` by byte
   offset and header, reading the engine's sorted-key line layout from both ends (any other
   layout falls back to a full parse of that line) and parsing payloads on demand behind a
-  256-entry LRU and a lock. `load_run_result` streams files of at least
-  `STREAM_EMITS_BYTES` (64 MB; env `TRECH_STUDIO_STREAM_EMITS_BYTES`), or as forced by
-  `stream_emits=`; `RunResult.emits_streamed` and the summary's `emits_streamed` report it.
+  256-entry LRU and a lock. Playback tags bypass that cache even in panel scans.
+  `load_run_result` streams files with any playback tag or at least 64 MiB. An explicit
+  `TRECH_STUDIO_STREAM_EMITS_BYTES` selects by size alone and `stream_emits=` takes precedence.
+  `RunResult.emits_streamed` and the summary's `emits_streamed` report it.
   Every consumer only reads, so none changed; the whole Studio suite passes with streaming
   forced on every file. Tests: `studio/tests/test_emit_store.py`.
 - **Out-of-core particle playback (2026-11-30).** With streamed emits,
@@ -244,6 +245,14 @@ per-output error; `stage_summaries` is the flat form tests assert on),
   structure views use the same frame cache for streamed `quantum_frame` emits (2026-12-04).
   Availability scanning and frame rebuilds bypass the emit payload cache. Tests:
   `studio/tests/test_streamed_playback.py`.
+- **Nuclear and trajectory playback (2026-12-20).** A streamed nuclear emit contains a
+  whole ensemble. Index its configurations once per selected view in an anonymous temporary
+  file. `FrameSequence` reads individual byte ranges with no shared seek, retaining the
+  emitted statistics, units and sample index. For trajectories, desktop and capture pass
+  `RunResult.iter_trajectories` into `build_playback`. Keep the selected track count even
+  beyond the segment cap for optical strength. Process 8,192 segments at a time into
+  file-backed arrays sorted stably by float64 time. The GPU still receives one contiguous
+  ribbon buffer. [Measurements and limits](ROADMAP.md#adaptive-precision-and-resources).
 - **Background frame prefetch (2026-12-08).** `FrameSequence.prefetch(i, step)` schedules the
   next `prefetch_ahead` frames (default `PREFETCH_FRAMES` = 2, raised to processes + 1 since
   2026-12-14, env `TRECH_STUDIO_PREFETCH_FRAMES`, clamped to `cache_size - 1` so the shown frame is never

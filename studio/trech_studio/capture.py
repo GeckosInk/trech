@@ -301,7 +301,7 @@ def capture_run(
 
     # Parse the run (all engine-file reading stays in engine.outputs / scene.loader).
     result = load_run_result(run_dir)
-    playback = build_playback(result.load_trajectories(limit=trajectory_limit or None),
+    playback = build_playback(result.iter_trajectories(limit=trajectory_limit or None),
                               result.emits, max_segments=segment_budget, quantum_view=quantum_view)
     if material_stream is not None:
         playback = build_material_frame_playback(result.emits, stream_name=material_stream)

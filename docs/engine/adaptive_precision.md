@@ -216,9 +216,10 @@ its newest entry. That happens, for instance, when a large scene, trajectories o
 volume already occupy most of the allowance, which the per-frame estimate cannot see. The frame
 on screen always stays drawn. The panel's precision info reports `gpu_resource_bytes` (with
 buffer and texture parts), `gpu_cached_frame_entries` and `gpu_cache_evictions_measured`, the
-number of cached frames dropped this way. Emit files of 64 MB or more, and the particle playbacks built from them, are read
-from disk on demand (see the Studio README); smaller runs are loaded whole. Changing
-this allowance affects trajectory loading the next time output is opened. Truncation remains
+number of cached frames dropped this way. Studio streams playback records at any size
+and other emit files from 64 MiB by default. [Playback storage](../../studio/README.md#precision-and-resources)
+covers the frame cache and temporary disk use for trajectories. Changing the allowance
+affects trajectory loading the next time the recording is opened or its default stream reselected. Truncation remains
 visible in the precision report. Capture settings are fixed for reproducibility:
 
 ```sh

@@ -1,9 +1,12 @@
 """Recorded density/ensemble playback. No wavefunction, sampling or dynamics is computed here."""
 from __future__ import annotations
+import json
+import mmap
+import tempfile
 from dataclasses import dataclass
 from typing import Any, Sequence
 import numpy as np
-from .playback import (ParticleFrame, Playback, _collect_frames, _read_payload,
+from .playback import (FrameMeta, FrameSequence, ParticleFrame, Playback, _collect_frames, _read_payload,
                        _streamed, frame_metas)
 
 
@@ -94,6 +97,51 @@ def _nuclear_guides(statistics):
     return np.asarray(segments, np.float32)
 
 
+def _nuclear_frames(data, element, component, tag, streamed):
+    """One emit holds all configurations. Index each independently for random seeks."""
+    samples = data["configurations"]
+    count = len(samples)
+    a, z = data["a"], data["z"]
+    distribution = data.get("radial_distribution")
+
+    def build(i, sample):
+        protons = sample["protons"] if component != "neutrons" else []
+        neutrons = sample["neutrons"] if component != "protons" else []
+        positions = np.asarray(protons + neutrons, np.float32).reshape(-1, 3)
+        colors = np.asarray([[1, .3, .24, 1]] * len(protons) +
+                            [[.3, .65, 1, 1]] * len(neutrons), np.float32).reshape(-1, 4)
+        statistics = sample.get("statistics")
+        detail = {"kind": "nuclear", "element": element, "a": a, "z": z, "statistics": statistics,
+                  "radial_distribution": distribution, "configuration": i+1,
+                  "configuration_count": count, "component": component}
+        return ParticleFrame(time=float(i), positions=positions, colors=colors,
+            radii=np.full(len(positions), .48, np.float32), tag=tag, guides=_nuclear_guides(statistics),
+            details=detail, phase=f'ONE {element}-{a} nucleus · {z} protons (red) + {a-z} neutrons (blue) · '
+                                  f'configuration {i+1}/{count}; no physical time')
+
+    if not streamed or not count:
+        return [build(i, sample) for i, sample in enumerate(samples)]
+
+    # A private, anonymous mapping keeps worker and UI reads independent (no shared seek).
+    # Capture only the index and shared diagnostics, never the source configuration list.
+    offsets = [0]
+    metas = []
+    with tempfile.TemporaryFile() as spool:
+        for i, sample in enumerate(samples):
+            points = ((len(sample["protons"]) if component != "neutrons" else 0) +
+                      (len(sample["neutrons"]) if component != "protons" else 0))
+            metas.append(FrameMeta(float(i), None, 1.0, points, False, tag))
+            spool.write(json.dumps(sample, separators=(",", ":")).encode())
+            offsets.append(spool.tell())
+        spool.flush()
+        records = mmap.mmap(spool.fileno(), 0, access=mmap.ACCESS_READ)
+
+    def load(i):
+        return build(i, json.loads(records[offsets[i]:offsets[i+1]]))
+
+    return FrameSequence(metas, load)
+
+
 def build_probability_playback(emits: Sequence[Any], view: str | None = None) -> Playback:
     if view is None:
         view = next(("density:" + f["id"] for payload in _quantum(emits)
@@ -113,18 +161,7 @@ def build_probability_playback(emits: Sequence[Any], view: str | None = None) ->
                 data = ensemble["data"]
                 if ensemble["element"] != element or data["a"] != int(mass) or not data.get("available"):
                     continue
-                for i, sample in enumerate(data["configurations"]):
-                    protons = sample["protons"] if component != "neutrons" else []
-                    neutrons = sample["neutrons"] if component != "protons" else []
-                    positions = np.asarray(protons + neutrons, np.float32).reshape(-1, 3)
-                    colors = np.asarray([[1, .3, .24, 1]] * len(protons) + [[.3, .65, 1, 1]] * len(neutrons), np.float32).reshape(-1, 4)
-                    statistics = sample.get("statistics")
-                    detail = {"kind": "nuclear", "element": element, "a": data["a"], "z": data["z"],
-                        "statistics": statistics, "radial_distribution": data.get("radial_distribution"),
-                        "configuration": i+1, "configuration_count": len(data["configurations"]), "component": component}
-                    frames.append(ParticleFrame(time=float(i), positions=positions, colors=colors,
-                        radii=np.full(len(positions), .48, np.float32), tag=emit.tag, guides=_nuclear_guides(statistics), details=detail,
-                        phase=f'ONE {element}-{mass} nucleus · {data["z"]} protons (red) + {data["a"]-data["z"]} neutrons (blue) · configuration {i+1}/{len(data["configurations"])}; no physical time'))
+                frames = _nuclear_frames(data, element, component, emit.tag, streamed)
                 note = f'ONE {element}-{mass} nucleus · {data["z"]} protons (red) + {data["a"]-data["z"]} neutrons (blue). Glyph radii and extent guides are display choices. ' + data["source"]["scope"]
                 unit, clock, source_tag = "fm", "ensemble_index", emit.tag
                 break

@@ -335,3 +335,21 @@ if __name__ == "__main__":
         test()
         print("PASS", test.__name__)
     print(f"{len(tests)}/{len(tests)} passed")
+
+
+def test_results_summarise_nuclear_configurations_without_caching(tmp_path):
+    from trech_studio.engine.outputs import EMITS_FILE, load_run_result
+
+    data = {"available": True, "configurations": [{"protons": [[1, 0, 0]]}]}
+    payload = {"ensembles": [{"element": "H", "data": data}]}
+    records = [{"tag": "chemistry_state", "payload": {"mode": "reference"}},
+               {"tag": "chemistry_nuclear_ensemble", "payload": payload}]
+    (tmp_path / EMITS_FILE).write_text("\n".join(map(json.dumps, records)))
+    run = load_run_result(tmp_path, stream_emits=True)
+    panel = ChemistryPanel()
+    panel.show_run(run)
+    report = json.loads(panel.results.toPlainText())
+    assert report["nuclear_ensembles"][0]["ensembles"][0]["data"] == {
+        "available": True, "recorded_configurations": 1}
+    assert 1 not in run.emits._cache
+    assert run.emits[1].payload == payload

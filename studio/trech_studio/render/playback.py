@@ -20,10 +20,11 @@ test stand-ins both work without a cross-layer import.
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -416,7 +417,7 @@ def _radii_and_bonds(payload: dict, count: int):
 EMPTY = Playback(kind="empty")
 
 
-def build_trajectory_playback(trajectories: Sequence[Any], max_segments: int = 400_000) -> Playback:
+def build_trajectory_playback(trajectories: Iterable[Any], max_segments: int = 400_000) -> Playback:
     """Flatten sampled trajectories into time-sorted, medium-aware ribbon instances.
 
     Geant4 owns each segment's medium and the process ending it. Studio uses that metadata to
@@ -424,39 +425,45 @@ def build_trajectory_playback(trajectories: Sequence[Any], max_segments: int = 4
     boundary refraction. Ribbon width/opacity also follow sampled optical-track count: a weak
     beam is tight and transparent; many overlapping photons build a broader/brighter beam.
     """
-    source_tracks = len(trajectories)
-    optical_tracks = sum(
-        1 for tr in trajectories if "optical" in (getattr(tr, "particle", "") or "").lower()
-    )
-    strength_tracks = optical_tracks or source_tracks
-    # 192 is the shipped focused-optics budget. sqrt gives a gentle intensity response while
-    # preserving a visible single-photon trace. These are labelled rendering choices.
-    display_strength = float(np.clip(np.sqrt(strength_tracks / 192.0), 0.08, 1.0))
-    base_width_scale = 0.14 + 0.86 * display_strength
-    base_opacity = 0.055 + 0.34 * display_strength
+    with tempfile.TemporaryFile() as spool:
+        return _pack_trajectories(trajectories, max_segments, spool)
 
-    seg_verts: List[Tuple[float, ...]] = []
-    t_ends: List[float] = []
+
+# Store both endpoints only once until the source track count fixes the beam strength.
+# Keep the time key in float64 so a scrub never merges distinct engine timestamps.
+_SEGMENT = np.dtype([("time", "f8"), ("length", "f8"), ("points", "f4", (2, 3)),
+                     ("colour", "f4", 3), ("air", "?"), ("scatter", "?")])
+_SEGMENT_CHUNK = 8192
+
+
+def _pack_trajectories(trajectories, max_segments, spool) -> Playback:
+    chunk = np.empty(_SEGMENT_CHUNK, dtype=_SEGMENT)
+    source_tracks = optical_tracks = count = 0
     medium_counts: Dict[str, int] = {}
     interaction_counts: Dict[str, int] = {}
     medium_interactions: Dict[str, int] = {}
     labelled_materials = 0
     labelled_interactions = 0
-    step_lengths: List[float] = []
     segment_budget_reached = False
     for tr in trajectories:
-        pts = list(getattr(tr, "points", None) or [])
+        source_tracks += 1
+        particle = getattr(tr, "particle", "") or ""
+        optical = "optical" in particle.lower()
+        optical_tracks += int(optical)
+        pts = getattr(tr, "points", None) or []
         if len(pts) < 2:
             continue
-        times = list(getattr(tr, "times_ns", None) or [])
-        energies = list(getattr(tr, "energies_ev", None) or [])
-        particle = getattr(tr, "particle", "") or ""
-        materials = list(getattr(tr, "materials", None) or [])
-        interactions = list(getattr(tr, "interactions", None) or [])
-        optical = "optical" in particle.lower()
+        if max_segments > 0 and count >= max_segments:
+            # Tracks past the segment cut still contribute to the displayed beam strength.
+            segment_budget_reached = True
+            continue
+        times = getattr(tr, "times_ns", None) or []
+        energies = getattr(tr, "energies_ev", None) or []
+        materials = getattr(tr, "materials", None) or []
+        interactions = getattr(tr, "interactions", None) or []
         base = _particle_color(particle)
         for i in range(len(pts) - 1):
-            if max_segments > 0 and len(t_ends) >= max_segments:
+            if max_segments > 0 and count >= max_segments:
                 segment_budget_reached = True
                 break
             p0, p1 = pts[i], pts[i + 1]
@@ -476,53 +483,66 @@ def build_trajectory_playback(trajectories: Sequence[Any], max_segments: int = 4
             labelled_materials += int(bool(material))
             labelled_interactions += int(bool(interaction))
 
-            is_air = "air" in material.lower()
-            width_scale = base_width_scale * (0.58 if is_air else 1.0)
-            opacity = base_opacity * (0.72 if is_air else 1.0)
-            if interaction == "scatter":
-                # A modest halo on the outgoing vertex-adjacent segment, backed by the recorded
-                # Geant4 process. This does not invent scattering from a visual bend.
-                width_scale *= 1.18
-                opacity *= 1.12
-            opacity = min(opacity, 0.72)
             t_end = times[i + 1] if i + 1 < len(times) else float(i + 1)
-            seg_verts.append((p0[0], p0[1], p0[2], color[0], color[1], color[2],
-                              width_scale, opacity))
-            seg_verts.append((p1[0], p1[1], p1[2], color[0], color[1], color[2],
-                              width_scale, opacity))
-            t_ends.append(t_end)
-            step_lengths.append(float(np.linalg.norm(np.asarray(p1) - np.asarray(p0))))
-        if segment_budget_reached:
-            break
-    if not t_ends:
+            length = float(np.linalg.norm(np.asarray(p1) - np.asarray(p0)))
+            chunk[count % _SEGMENT_CHUNK] = (t_end, length, (p0, p1), color,
+                                              "air" in material.lower(), interaction == "scatter")
+            count += 1
+            if count % _SEGMENT_CHUNK == 0:
+                spool.write(chunk)
+    if not count:
         return Playback(kind="empty")
+    spool.write(chunk[:count % _SEGMENT_CHUNK])
+    spool.flush()
+    segments = np.memmap(spool, mode="r", dtype=_SEGMENT, shape=(count,))
 
-    t_arr = np.asarray(t_ends, dtype=np.float64)
-    order = np.argsort(t_arr, kind="stable")
-    verts = np.asarray(seg_verts, dtype=np.float32).reshape(-1, 2, 8)[order].reshape(-1, 8)
-    t_sorted = t_arr[order]
+    strength_tracks = optical_tracks or source_tracks
+    # 192 is the shipped focused-optics budget. sqrt gives a gentle intensity response while
+    # preserving a visible single-photon trace. These are labelled rendering choices.
+    display_strength = float(np.clip(np.sqrt(strength_tracks / 192.0), 0.08, 1.0))
+    base_width_scale = 0.14 + 0.86 * display_strength
+    base_opacity = 0.055 + 0.34 * display_strength
+
+    # Stable sorting keeps file order for simultaneous hits. Gather only a chunk at a time
+    # into contiguous, file-backed arrays that the GPU uploader and searchsorted can use as-is.
+    order = np.argsort(segments["time"], kind="stable")
+    with tempfile.TemporaryFile() as vertex_file, tempfile.TemporaryFile() as time_file:
+        verts = np.memmap(vertex_file, mode="w+", dtype=np.float32, shape=(count, 2, 8))
+        t_sorted = np.memmap(time_file, mode="w+", dtype=np.float64, shape=(count,))
+        for start in range(0, count, _SEGMENT_CHUNK):
+            block = slice(start, start + _SEGMENT_CHUNK)
+            rows = segments[order[block]]
+            t_sorted[block] = rows["time"]
+            verts[block, :, :3] = rows["points"]
+            verts[block, :, 3:6] = rows["colour"][:, None, :]
+            width = base_width_scale * np.where(rows["air"], 0.58, 1.0)
+            opacity = base_opacity * np.where(rows["air"], 0.72, 1.0)
+            width[rows["scatter"]] *= 1.18
+            opacity[rows["scatter"]] *= 1.12
+            verts[block, :, 6] = width[:, None]
+            verts[block, :, 7] = np.minimum(opacity, 0.72)[:, None]
     media_label = ", ".join(f"{k} {v}" for k, v in sorted(medium_counts.items()))
     return Playback(
         kind="trajectory",
         unit="ns",
         t_min=0.0,
         t_max=float(t_sorted[-1]) if t_sorted[-1] > 0.0 else float(len(t_sorted)),
-        segment_vertices=np.ascontiguousarray(verts),
-        segment_t_end=np.ascontiguousarray(t_sorted),
+        segment_vertices=verts.reshape(-1, 8),
+        segment_t_end=t_sorted,
         medium_counts=medium_counts,
         interaction_counts=interaction_counts,
         medium_interaction_counts=medium_interactions,
-        material_label_coverage=labelled_materials / len(t_ends),
-        interaction_label_coverage=labelled_interactions / len(t_ends),
+        material_label_coverage=labelled_materials / count,
+        interaction_label_coverage=labelled_interactions / count,
         source_track_count=source_tracks,
         optical_track_count=optical_tracks,
         display_strength=display_strength,
         ribbon_width_scale=base_width_scale,
         ribbon_opacity=base_opacity,
-        mean_step_length_mm=float(np.mean(step_lengths)) if step_lengths else 0.0,
+        mean_step_length_mm=float(np.mean(segments["length"])),
         segment_budget=max_segments,
         segment_budget_reached=segment_budget_reached,
-        label=(f"{len(t_ends)} trajectory segments · strength {display_strength:.0%} · "
+        label=(f"{count} trajectory segments · strength {display_strength:.0%} · "
                f"media {media_label}"),
         source_tag="trajectories",
     )
@@ -1042,7 +1062,7 @@ def build_material_frame_playback(emits: Sequence[Any], tag: str = "material_fra
     )
 
 
-def build_playback(trajectories: Optional[Sequence[Any]] = None,
+def build_playback(trajectories: Optional[Iterable[Any]] = None,
                    emits: Optional[Sequence[Any]] = None,
                    *, max_segments: int = 400_000, quantum_view: Optional[str] = None) -> Playback:
     """Pick the richest available preview for a run: trajectories first, then particle frames.
@@ -1055,14 +1075,14 @@ def build_playback(trajectories: Optional[Sequence[Any]] = None,
     pb = build_probability_playback(emits or (), quantum_view)
     if not pb.is_empty:
         return pb
-    pb = build_trajectory_playback(list(trajectories or []), max_segments=max_segments)
+    pb = build_trajectory_playback(trajectories if trajectories is not None else (), max_segments=max_segments)
     if not pb.is_empty:
         return pb
-    pb = build_material_frame_playback(list(emits or []))
+    pb = build_material_frame_playback(emits or ())
     if not pb.is_empty:
         return pb
     for tag, scale, up_axis in _PARTICLE_FAMILIES:
-        pb = build_particle_playback(list(emits or []), tag=tag, unit_scale_mm=scale, up_axis=up_axis)
+        pb = build_particle_playback(emits or (), tag=tag, unit_scale_mm=scale, up_axis=up_axis)
         if not pb.is_empty:
             return pb
     return EMPTY

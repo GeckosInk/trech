@@ -703,12 +703,14 @@ frames are dropped, oldest first, while it exceeds the allowance. Free video mem
 WebGPU query, and this is not a hard process-memory cap. Capture CLI overrides are fixed.
 See [adaptive precision](../docs/engine/adaptive_precision.md) for options and limits.
 
-**Large emit files stream from disk.** When a run's `trech_hook_emits.jsonl` is 64 MB or larger,
-Studio opens it out of core: one pass records each emit's position, hook, tag, event and step,
-and a payload is parsed only when a panel reads it (the last 256 stay cached). Panels that
+**Playback files stream from disk at any size.** Studio indexes `trech_hook_emits.jsonl`
+when it contains fluid, material, electronic or nuclear frames, or reaches 64 MiB. A single
+pass records each emit's location, hook, tag, event and step. Panels read payloads on demand.
+Studio caches the last 256 ordinary payloads and keeps playback frames separately. Panels that
 filter by tag first never load the payloads they skip. On a 459 MB glass-furnace run this opens
 in 0.6 s with a 24 MB peak, against 4.1 s and 1.1 GB when loaded whole, and the run summary is
-identical. Set `TRECH_STUDIO_STREAM_EMITS_BYTES` to change the threshold (0 streams every file).
+identical. Set `TRECH_STUDIO_STREAM_EMITS_BYTES` to select by file size alone. For example,
+`0` streams every file and `67108864` restores the previous 64 MiB rule.
 As before, emits appended after the output was opened appear when it is reopened.
 
 **Particle playbacks from a streamed run load frames on demand.** When the emits stream from
@@ -717,6 +719,19 @@ count and a few flags. Studio rebuilds the frame it shows from its emit and cach
 most recently used frames. Rebuilt frames have the same values as frames loaded in memory.
 For a fluid playback, a 285 MB run of 300 frames with 20,000 particles each peaks at
 90 MB instead of 2.7 GB; each newly shown frame takes about 21 ms to rebuild.
+
+**Nuclear configurations share the eight-frame cache.** Studio reads the selected ensemble
+record into memory once to index its configurations in a temporary file. Scrubbing then reads
+one sample at a time. The Chemistry report shows configuration counts. Use the Emits panel
+to inspect the full record. The timeline counts samples without assigning a physical time.
+
+**Trajectory playback reads one track at a time.** Studio and capture use temporary disk
+space for the ribbon vertices and times. Simultaneous hits stay in file order. The sort
+index uses memory and the GPU still holds the displayed segments, so the preview budget
+and the capture track and segment limits still apply. In a synthetic test with 240,000
+segments, peak memory for loading and reading the arrays fell from 251 to 63 MiB. Small
+particle runs may take longer to scrub because evicted frames need decoding again.
+See the [measurements](../AGENTS/studio/workspace/ROADMAP.md#adaptive-precision-and-resources).
 
 **Playback prefetches the next frames.** While a streamed frame is shown, a background thread
 rebuilds the next frames (at least two) in the direction you are scrubbing (backwards when you drag the

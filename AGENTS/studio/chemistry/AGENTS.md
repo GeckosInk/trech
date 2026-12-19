@@ -20,7 +20,9 @@ side docks and a scrollable atom table; source headers show filenames with full-
 **Probability/scene views:** `studio/trech_studio/engine/chemistry.py` owns JSON scene import/export and immutable
 large-argument staging; `studio/trech_studio/ui/chemistry.py` edits scene JSON and requests view changes. Pure
 `studio/trech_studio/render/probability.py` consumes `quantum_frame`/`chemistry_nuclear_ensemble` and preserves units,
-shared field owners, source and emitted clocks. Scalar grids feed `density_surface_mesh` directly,
+shared field owners, source and emitted clocks. Nuclear playback indexes configurations in
+temporary storage and caches eight frames. The Chemistry report keeps counts and shared
+diagnostics, with raw samples accessible through Emits. Scalar grids feed `density_surface_mesh` directly,
 never Gaussian orbital guesses; missing fields clear the last surface rather than silently hold
 stale density. With streamed `quantum_frame` emits the electronic views keep frame metadata
 and rebuild from disk through the bounded `FrameSequence` cache. Transparent density overlays use a display palette and threshold, not material

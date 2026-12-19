@@ -78,7 +78,8 @@ Geant4 events pace the hook-layer updates.
 
 [`h2o_bulk_water`](examples/scenarios/h2o_bulk_water/h2o_bulk_water.js) ·
 [Studio replay](studio/previews/h2o_bulk_water.gif) ·
-[Water structure and diffusion](docs/research/foundations.md#molecular-dynamics-and-water)
+[Water structure and diffusion](docs/research/foundations.md#molecular-dynamics-and-water) ·
+[Single molecules, dimers and cyclic trimers](docs/scenarios/water_molecule_spectrum.md)
 
 ### Shaken glass of water · From molecular data to sloshing
 
@@ -152,6 +153,8 @@ and checks how the foam behaves with gravity removed.
 ## TRECH Studio
 
 Studio lets you replay recorded runs, inspect their data and edit scenario inputs.
+[Playback](studio/README.md#precision-and-resources) loads frames on demand and uses
+temporary disk space for trajectory data.
 The Chemistry workspace captures below show the structure editor for water and
 deuterium and the Field Explorer displaying an independent quantum density reference.
 

@@ -117,14 +117,20 @@ _TAIL = re.compile(rb',"step_index":(-?\d+),"tag":(' + _JSON_STRING + rb')\}\s*$
 # Emit files at least this large are streamed instead of loaded whole
 # (environment TRECH_STUDIO_STREAM_EMITS_BYTES overrides; 0 streams every file).
 STREAM_EMITS_BYTES = 64 * 1024 * 1024
+_PLAYBACK_TAGS = frozenset({"material_frame", "fluid_frame", "quantum_frame", "chemistry_nuclear_ensemble"})
+
+
+def _explicit_threshold() -> Optional[int]:
+    value = os.environ.get("TRECH_STUDIO_STREAM_EMITS_BYTES")
+    try:
+        return max(0, int(value)) if value is not None else None
+    except ValueError:
+        return None
 
 
 def stream_emits_threshold() -> int:
-    value = os.environ.get("TRECH_STUDIO_STREAM_EMITS_BYTES")
-    try:
-        return max(0, int(value)) if value is not None else STREAM_EMITS_BYTES
-    except ValueError:
-        return STREAM_EMITS_BYTES
+    threshold = _explicit_threshold()
+    return STREAM_EMITS_BYTES if threshold is None else threshold
 
 
 class EmitStore(Sequence):
@@ -132,7 +138,8 @@ class EmitStore(Sequence):
 
     Opening it makes one pass over the file and keeps, per record, its byte offset and its
     header (hook, tag, event and step), not its payload. Payloads are parsed on demand and the
-    last ``cache_size`` are kept. Records match the in-memory loader: blank, ``#`` and
+    last ``cache_size`` non-playback payloads are kept. Playback caches frames separately.
+    Records match the in-memory loader: blank, ``#`` and
     unparseable lines are skipped, and a line appended after opening is not seen (reopen the
     output, as before). Safe to read from several threads.
     """
@@ -215,7 +222,8 @@ class EmitStore(Sequence):
             raw = json.loads(self._handle.readline())
             self.payload_reads += 1
             value = raw.get("payload") if isinstance(raw, dict) else None
-            if not cache:
+            # Panel scans (including the scale ladder) must not fill a second frame cache.
+            if not cache or self._headers[i][1] in _PLAYBACK_TAGS:
                 return value
             self._cache[i] = value
             if len(self._cache) > self.cache_size:
@@ -277,19 +285,23 @@ class Trajectory:
         return traj
 
 
-def load_trajectories(path: Path, limit: Optional[int] = None) -> List[Trajectory]:
-    """Parse a trech_viz_trajectories.jsonl into typed :class:`Trajectory` objects.
-
-    ``limit`` caps how many polylines are returned (a rendering budget for busy runs).
-    """
-    out: List[Trajectory] = []
+def iter_trajectories(path: Path, limit: Optional[int] = None) -> Iterator[Trajectory]:
+    """Read one nonempty polyline at a time, applying the track budget before playback."""
+    if limit is not None and limit <= 0:
+        return
     for raw in _iter_jsonl(Path(path)):
-        traj = Trajectory.from_raw(raw)
-        if traj.points:
-            out.append(traj)
-        if limit is not None and len(out) >= limit:
-            break
-    return out
+        if not raw.get("points"):
+            continue
+        yield Trajectory.from_raw(raw)
+        if limit is not None:
+            limit -= 1
+            if limit == 0:
+                return
+
+
+def load_trajectories(path: Path, limit: Optional[int] = None) -> List[Trajectory]:
+    """Materialize the requested tracks for callers that need random access."""
+    return list(iter_trajectories(path, limit))
 
 
 @dataclass
@@ -306,11 +318,13 @@ class RunResult:
 
     # --- convenience accessors -----------------------------------------------------------
 
+    def iter_trajectories(self, limit: Optional[int] = None) -> Iterator[Trajectory]:
+        if self.trajectories_path is not None:
+            yield from iter_trajectories(self.trajectories_path, limit)
+
     def load_trajectories(self, limit: Optional[int] = None) -> List[Trajectory]:
         """Read the sampled trajectories for this run (empty if the file is absent)."""
-        if self.trajectories_path is None:
-            return []
-        return load_trajectories(self.trajectories_path, limit=limit)
+        return list(self.iter_trajectories(limit))
 
 
     def run_end_scores(self) -> Optional[Dict[str, Any]]:
@@ -395,19 +409,25 @@ class RunResult:
 def load_run_result(output_dir: Path, stream_emits: Optional[bool] = None) -> RunResult:
     """Parse an output directory. Missing files are tolerated (partial runs still view).
 
-    ``stream_emits`` None streams the hook emits when the file is at least
-    :func:`stream_emits_threshold` bytes; True or False forces either way.
+    By default, stream playback records even in files below the byte threshold. An explicit
+    threshold selects by size alone. True or False forces streaming or eager loading.
     """
     output_dir = Path(output_dir)
     result = RunResult(output_dir=output_dir)
     result.provenance = list(_iter_jsonl(output_dir / PROVENANCE_FILE))
     result.scores = list(_iter_jsonl(output_dir / SCORES_FILE))
     emits_path = output_dir / EMITS_FILE
-    if stream_emits is None:
-        stream_emits = emits_path.is_file() and emits_path.stat().st_size >= stream_emits_threshold()
-    if stream_emits and emits_path.is_file():
-        result.emits = EmitStore(emits_path)
-    else:
+    threshold = _explicit_threshold()
+    if stream_emits is None and threshold is not None:
+        stream_emits = emits_path.is_file() and emits_path.stat().st_size >= threshold
+    if stream_emits is not False and emits_path.is_file():
+        # Inspect the index before decoding small files too. A single record may contain an
+        # entire ensemble, and even a short recording can expand into large frame arrays.
+        store = EmitStore(emits_path)
+        if stream_emits or store.bytes >= STREAM_EMITS_BYTES or not _PLAYBACK_TAGS.isdisjoint(store.tags()):
+            result.emits = store
+        del store
+    if not result.emits_streamed:
         result.emits = [HookEmit.from_raw(r) for r in _iter_jsonl(emits_path)]
 
     viz_scene = output_dir / VIZ_SCENE_FILE
