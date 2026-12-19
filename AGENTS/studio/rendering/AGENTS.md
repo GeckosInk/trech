@@ -160,8 +160,10 @@ overrides). Parsed by `scene.model.RenderHint`:
   `studio/trech_studio/render/adaptive.py` uses measured CPU preparation/submission time, the sampled GPU
   pass time (`render/gpu_timing.py`: `timestamp-query` on one frame in eight; the cost is the
   max of the two), viewport size, particle count and estimated memory allowance to adjust
-  representation tessellation/surface grid/cache lengths. Available VRAM is unmeasured (no
-  WebGPU query). Emitted state/time stay unchanged; fixed capture options can
+  representation tessellation/surface grid/cache lengths. Free VRAM has no WebGPU query;
+  Studio's own GPU use is measured (`render/gpu_memory.py`, wgpu-py's live buffer/texture
+  byte counts, process-wide) and `SceneRenderer._trim_gpu_caches` drops the oldest cached
+  frames while it exceeds the allowance (2026-12-19). Emitted state/time stay unchanged; fixed capture options can
   override track/segment caps and detail without timing adaptation. Actual detail and timing are
   visible in the dock; run summary/precision reports include completed/requested event counts.
   `cascade.py` displays engine `skipReason` badges for deliberately limited stages. Full contract:

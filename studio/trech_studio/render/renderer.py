@@ -32,6 +32,7 @@ from . import frame_derivation as derivation
 from .derivation_pool import DeriveAhead, Deriver
 from .adaptive import RenderBudget
 from .gpu_timing import GpuFrameTimer, device_features
+from . import gpu_memory
 from .materials import sorted_triangles
 
 _SHADER_DIR = Path(__file__).resolve().parent / "shaders"
@@ -117,6 +118,7 @@ class SceneRenderer:
         self._detail = 1.0
         self._render_budget = None
         self._cache_frames = 8
+        self._gpu_cache_evictions = 0  # cached frames dropped because measured GPU memory was over
         self._scene = None
         self._surface_spacing = None
         self._density_display = DensityDisplay()
@@ -675,6 +677,36 @@ class SceneRenderer:
             self._set_particle_frame(pb.frame_index_at(t))
 
     def _set_particle_frame(self, idx: int) -> None:
+        self._show_particle_frame(idx)
+        self._trim_gpu_caches()
+
+    def _frame_caches(self) -> tuple:
+        return (self._particle_frame_cache, self._bond_frame_cache, self._vector_frame_cache,
+                self._particle_surface_cache)
+
+    def _trim_gpu_caches(self) -> None:
+        """Bound the cached frames' GPU objects by Studio's measured GPU memory.
+
+        The count bound (``_cache_frames``) comes from an estimate of one frame's bytes. After it,
+        the oldest cached frames are dropped while Studio's live wgpu buffers and textures exceed
+        the memory allowance: a least-recently-used cache bounded by measured bytes. A dropped
+        entry frees its buffers once nothing else holds them; the frame on screen stays drawn,
+        because the renderer holds its objects, and each cache keeps its newest entry."""
+        budget = self._render_budget
+        if budget is None:
+            return
+        allowance = max(16, budget.memory_mib) * 2**20
+        measured = gpu_memory.measure()
+        while measured is not None and measured["total_bytes"] > allowance:
+            crowded = [cache for cache in self._frame_caches() if len(cache) > 1]
+            if not crowded:
+                break
+            for cache in crowded:
+                cache.popitem(last=False)
+                self._gpu_cache_evictions += 1
+            measured = gpu_memory.measure()
+
+    def _show_particle_frame(self, idx: int) -> None:
         pb = self._playback
         if pb is None or not pb.frames:
             return
@@ -914,7 +946,10 @@ class SceneRenderer:
             "merge_radius_scale": self._render_budget.merge_radius_scale if self._render_budget else 1.0,
             "authored_merge_parameters_preserved": not self._render_budget or self._render_budget.merge_radius_scale == 1,
             "gpu_cache_frame_limit": self._cache_frames,
+            "gpu_cached_frame_entries": sum(len(cache) for cache in self._frame_caches()),
+            "gpu_cache_evictions_measured": self._gpu_cache_evictions,
             **self._gpu_timer.info(),
+            **gpu_memory.info(gpu_memory.measure()),
         }
         if self._render_budget is not None:
             info.update(self._render_budget.to_dict())

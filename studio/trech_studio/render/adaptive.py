@@ -83,7 +83,9 @@ class RenderBudget:
             "render_timing_source": ("max(CPU preparation and submission, sampled GPU pass timestamps)"
                                      if self.gpu_observations else
                                      "CPU preparation and submission; GPU time unmeasured"),
-            "gpu_memory_source": "unmeasured: wgpu exposes no available-VRAM query; allowance is RAM-based",
+            # The renderer reports Studio's measured GPU use (gpu_memory_source); free VRAM has no
+            # WebGPU query, so the allowance itself stays a RAM-based choice.
+            "memory_allowance_source": "RAM-based (free VRAM has no WebGPU query); cached GPU frames are trimmed to it by measured use",
             "representation_only": True,
             "merge_radius_scale": self.merge_radius_scale,
             "merge_radius_scope": "display Gaussian width only; recorded membership and positions unchanged",

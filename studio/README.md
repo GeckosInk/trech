@@ -697,8 +697,10 @@ preview detail responds to measured frame cost (the slower of CPU submission and
 adapter supports timestamp queries, the sampled GPU pass time), viewport size and estimated
 resource budgets;
 geometry tessellation and surface grids change, while emitted coordinates/time stay fixed. The
-working allowance also controls preview trajectory loading and GPU cache lengths. Available
-video memory is unmeasured and this is not a hard process-memory cap. Capture CLI overrides are fixed.
+working allowance also controls preview trajectory loading and GPU cache lengths. Studio's own
+GPU memory (its live buffers and textures) is measured and shown in the dock; cached playback
+frames are dropped, oldest first, while it exceeds the allowance. Free video memory has no
+WebGPU query, and this is not a hard process-memory cap. Capture CLI overrides are fixed.
 See [adaptive precision](../docs/engine/adaptive_precision.md) for options and limits.
 
 **Large emit files stream from disk.** When a run's `trech_hook_emits.jsonl` is 64 MB or larger,

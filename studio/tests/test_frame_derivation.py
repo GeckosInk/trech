@@ -262,6 +262,16 @@ def test_in_memory_frames_derive_ahead_and_release_what_they_held(processes, mon
         derivation_pool.shutdown_pool()
 
 
+# Resource measurements, not representation: they depend on what each path cached and on every
+# GPU object alive in the process, so two paths that draw the same frame may differ in them.
+_RESOURCE_KEYS = {"gpu_resource_bytes", "gpu_buffer_bytes", "gpu_texture_bytes", "gpu_buffers",
+                  "gpu_textures", "gpu_cached_frame_entries", "gpu_cache_evictions_measured"}
+
+
+def _representation(info: dict) -> dict:
+    return {k: v for k, v in info.items() if k not in _RESOURCE_KEYS}
+
+
 def test_the_renderer_derives_in_memory_frames_ahead_and_draws_the_same_frame(two_processes, monkeypatch):
     from trech_studio.capture import _frame_rgb, _offscreen_renderer
     from trech_studio.render.adaptive import RenderBudget
@@ -300,7 +310,7 @@ def test_the_renderer_derives_in_memory_frames_ahead_and_draws_the_same_frame(tw
     assert stats["built"] == before["built"], "nothing rebuilt on the UI thread"
     assert not playback.frames[1].derived, "the frame shown before holds nothing"
     image, info = _frame_rgb(canvas, 160, 120), renderer.precision_info()
-    assert info == expected[1]
+    assert _representation(info) == _representation(expected[1])
     assert image is not None and expected[0] is not None
     np.testing.assert_array_equal(image, expected[0])
     renderer.set_playback(None)
@@ -343,7 +353,7 @@ def test_the_renderer_takes_prefetched_meshes_and_draws_the_same_frame():
     assert stats["built"] == before["built"], "nothing rebuilt on the UI thread"
     assert not streamed.frames[2].derived, "taken once, so the cached frame holds no copy"
     image, info = _frame_rgb(canvas, 160, 120), renderer.precision_info()
-    assert info == expected[1]
+    assert _representation(info) == _representation(expected[1])
     assert image is not None and expected[0] is not None
     np.testing.assert_array_equal(image, expected[0])
 

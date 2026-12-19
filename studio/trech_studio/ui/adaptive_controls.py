@@ -182,11 +182,14 @@ class AdaptiveControls(QWidget):
             gpu_note = f"GPU pass {gpu * 1000:.2f} ms (timestamps, 1 frame in {info.get('gpu_timing_interval_frames', 8)})"
         else:
             gpu_note = f"GPU time unmeasured: {info.get('gpu_timestamps_reason') or 'no sample yet'}"
+        gpu_bytes = info.get('gpu_resource_bytes')
+        memory_note = (f"GPU memory {gpu_bytes / 2**20:.1f} MiB measured (Studio's buffers and textures)"
+                       if gpu_bytes is not None else "GPU memory unmeasured")
         self.status.setText(
             f"Representation only · detail {info.get('render_detail_factor', 1):.3g} · "
             f"{info.get('recorded_particle_count', 0)} recorded particles · "
             f"{merge_note} · "
             f"{info.get('sphere_sectors', 16)} sphere sectors · "
             f"CPU frame {info.get('cpu_frame_seconds_ewma', 0) * 1000:.1f} ms · "
-            f"{gpu_note}. Positions and clock unchanged."
+            f"{gpu_note} · {memory_note}. Positions and clock unchanged."
         )

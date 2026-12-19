@@ -201,8 +201,22 @@ timed. The pass time covers the main pass only, not presentation or other passes
 
 The default working allowance uses physical RAM where available (portable fallback: 256 MiB).
 It determines trajectory loading/segment limits and GPU cache lengths. This is an estimate,
-not a hard RSS/VRAM cap (WebGPU exposes no query for available video memory, so VRAM stays
-unmeasured). Emit files of 64 MB or more, and the particle playbacks built from them, are read
+not a hard RSS/VRAM cap: WebGPU exposes no query for the video memory a device has free.
+
+**Studio's own GPU memory is measured** (since 2026-12-19). The graphics library Studio uses
+(wgpu-py) counts every live buffer and texture with its exact size, adding it when Studio creates
+one and subtracting it when Studio releases it. Studio sums them and the panel shows, for
+example, `GPU memory 12.4 MiB measured (Studio's buffers and textures)`. The figure covers every
+Studio renderer in the process (the viewport and any offscreen capture), not the driver's
+overhead or other programs. Studio also enforces the allowance with it. Recently shown playback
+frames stay on the GPU so that scrubbing back is instant. Their number is first bounded by an
+estimate of one frame's size. After each frame is shown, if the measured total still exceeds
+the allowance, Studio drops the oldest cached frames until it fits or each cache holds only
+its newest entry. That happens, for instance, when a large scene, trajectories or a density
+volume already occupy most of the allowance, which the per-frame estimate cannot see. The frame
+on screen always stays drawn. The panel's precision info reports `gpu_resource_bytes` (with
+buffer and texture parts), `gpu_cached_frame_entries` and `gpu_cache_evictions_measured`, the
+number of cached frames dropped this way. Emit files of 64 MB or more, and the particle playbacks built from them, are read
 from disk on demand (see the Studio README); smaller runs are loaded whole. Changing
 this allowance affects trajectory loading the next time output is opened. Truncation remains
 visible in the precision report. Capture settings are fixed for reproducibility:

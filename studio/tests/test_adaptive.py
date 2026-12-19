@@ -258,7 +258,9 @@ def test_gpu_time_bounds_the_scheduled_frame_cost():
     info = policy.to_dict()
     assert info["gpu_frame_observations"] == 4
     assert info["render_timing_source"].startswith("max(CPU")
-    assert info["gpu_memory_source"].startswith("unmeasured")
+    # The budget names its allowance; the renderer reports the measured use (gpu_memory_source).
+    assert info["memory_allowance_source"].startswith("RAM-based")
+    assert "gpu_memory_source" not in info
 
 
 class _FakeQueue:
@@ -346,3 +348,91 @@ def test_precision_status_names_the_gpu_measurement():
     controls.show_precision({"cpu_frame_seconds_ewma": 0.004, "gpu_frame_seconds_ewma": 0.0021,
                              "gpu_timing_interval_frames": 8})
     assert "GPU pass 2.10 ms (timestamps, 1 frame in 8)" in controls.status.text()
+    assert "GPU memory unmeasured" in controls.status.text()
+    controls.show_precision({"cpu_frame_seconds_ewma": 0.004, "gpu_resource_bytes": 3 * 2**20 + 2**19})
+    assert "GPU memory 3.5 MiB measured (Studio's buffers and textures)" in controls.status.text()
+
+
+def _device_or_skip():
+    import pytest
+    try:
+        import wgpu
+        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        return adapter.request_device_sync()
+    except Exception as exc:  # noqa: BLE001 - no adapter on this host
+        pytest.skip(f"no wgpu device: {exc}")
+
+
+def test_gpu_memory_counts_live_buffers_and_textures_exactly():
+    import gc
+    import pytest
+    import wgpu
+    from trech_studio.render import gpu_memory
+    device = _device_or_skip()
+    gc.collect()  # earlier tests' renderers sit in reference cycles until collected
+    before = gpu_memory.measure()
+    if before is None:
+        pytest.skip("this wgpu-py reports no resource sizes")
+    buffer = device.create_buffer(size=4 * 2**20, usage=wgpu.BufferUsage.VERTEX | wgpu.BufferUsage.COPY_DST)
+    texture = device.create_texture(size=(256, 256, 1), format=wgpu.TextureFormat.rgba8unorm,
+                                    usage=wgpu.TextureUsage.RENDER_ATTACHMENT)
+    during = gpu_memory.measure()
+    assert during["buffer_bytes"] - before["buffer_bytes"] == 4 * 2**20
+    assert during["texture_bytes"] - before["texture_bytes"] == 256 * 256 * 4
+    assert during["buffers"] == before["buffers"] + 1 and during["textures"] == before["textures"] + 1
+    del buffer, texture
+    gc.collect()
+    assert gpu_memory.measure()["total_bytes"] == before["total_bytes"], "a released object is no longer counted"
+    fields = gpu_memory.info(during)
+    assert fields["gpu_resource_bytes"] == during["total_bytes"] and fields["gpu_memory_source"].startswith("measured")
+    assert gpu_memory.info(None)["gpu_resource_bytes"] is None
+
+
+def test_renderer_trims_cached_frames_to_measured_gpu_memory():
+    """The count bound sees one frame's estimate; the measurement sees everything Studio holds.
+    With 18 MiB of other GPU resources resident, a 16 MiB allowance leaves no room for cached
+    frames, so they are dropped (the frame on screen still draws). Without it they are kept."""
+    import gc
+    import pytest
+    import wgpu
+    from types import SimpleNamespace
+    from trech_studio.capture import _offscreen_renderer, _frame_rgb
+    from trech_studio.render import gpu_memory
+    from trech_studio.render.playback import build_material_frame_playback
+    from trech_studio.scene.model import SceneModel
+    canvas, renderer, reason = _offscreen_renderer(160, 120, "dark")
+    if renderer is None:
+        pytest.skip(reason)
+    if gpu_memory.measure() is None:
+        pytest.skip("this wgpu-py reports no resource sizes")
+    rng = np.random.default_rng(7)
+    emits = [SimpleNamespace(tag="material_frame", payload={
+        "positions": rng.normal(size=(400, 3)).tolist(), "radii": [0.1] * 400,
+        "colors_rgba": [[1, 1, 1, 1]] * 400, "length_unit": "angstrom", "time_s": float(i)}) for i in range(6)]
+    pb = build_material_frame_playback(emits)
+    renderer.set_scene(SceneModel())
+    renderer.set_render_budget(RenderBudget(adaptive=False, memory_mib=16))
+    renderer.set_playback(pb)
+
+    def play():
+        for i in range(len(pb.frames)):
+            renderer.set_playback_time(pb.frames[i].time)
+        return renderer.precision_info()
+
+    info = play()
+    assert info["gpu_cache_frame_limit"] == 8, "the estimate alone allows every frame"
+    assert len(renderer._particle_frame_cache) == len(pb.frames)
+    assert info["gpu_cache_evictions_measured"] == 0
+    assert info["gpu_resource_bytes"] <= 16 * 2**20
+    ballast = renderer.device.create_buffer(size=18 * 2**20, usage=wgpu.BufferUsage.VERTEX)
+    info = play()
+    assert info["gpu_cache_evictions_measured"] > 0
+    assert all(len(cache) <= 1 for cache in renderer._frame_caches())
+    assert info["gpu_cached_frame_entries"] <= 4
+    assert _frame_rgb(canvas, 160, 120) is not None, "the frame on screen still draws"
+    del ballast
+    gc.collect()
+    evictions = renderer.precision_info()["gpu_cache_evictions_measured"]
+    info = play()
+    assert info["gpu_cache_evictions_measured"] == evictions, "with room again nothing is dropped"
+    assert len(renderer._particle_frame_cache) == len(pb.frames)
