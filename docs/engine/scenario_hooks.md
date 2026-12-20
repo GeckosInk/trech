@@ -226,7 +226,9 @@ methods are:
   and refuses a warm start exported with a different checkpoint. A scenario never names one.
 
 A method registered later (an algorithm or a learned model) joins with no change to the hook or
-to scenarios. Every candidate advances to `time_s` from the same observed state. The engine's
+to scenarios. Every candidate advances to `time_s` from the same observed state.
+The first call sets the time origin for the lattices and the convective twin, including when
+the first `time_s` is positive. The engine's
 `MethodArbiter` ([`MethodArbiter.hpp`](../../include/trech/ml/MethodArbiter.hpp)) then selects
 per cell, from:
 
@@ -240,7 +242,9 @@ One domain learner per method predicts that method's log error before the call i
 policies are scored on every graded call:
 
 - the learned per-domain selection, which leaves the leader only when the predicted advantage
-  exceeds the error learners' own uncertainty;
+  exceeds the combined standard errors of the two log-error estimates. Each uses local
+  [leverage](field_evolution.md#leverage-extrapolation-the-box-cannot-see) with a floor set
+  by the effective sample size of the fit;
 - the recent leader: the method with the lowest decayed log error.
 
 The learned policy is applied only while it is better on both the decayed log-ratio and the

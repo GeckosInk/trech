@@ -402,7 +402,8 @@ score must keep both or update the pair). The arbiter works as follows:
   element leaves the recent leader only when the advantage exceeds the error learners' own
   uncertainty: the margin √(v_best + v_leader), each v the squared standard error of the
   predicted mean log error at that element (`DomainLearner::predict`'s `meanStd`,
-  σ·√(min(1, p / n_eff)) of the law that predicted). `arbiterLeavesLeader` is the rule (Lean
+  σ·√max(h, min(1, p / n_eff)) of the law that predicted, with the local leverage h
+  uncapped and the average factor as a floor). `arbiterLeavesLeader` is the rule (Lean
   pair `Trech.Methods.Hysteresis`: never a method predicted worse than the leader, a zero margin
   is the lowest predicted error, a kept leader is at most the margin worse), and
   `MethodArbiterResult::errorVariance` reports the variances per element and method. Where a
@@ -507,10 +508,11 @@ operator produced as the teacher. It is model-based recursive partitioning, fit 
   the observed responses. A frozen learner grades with targets but never changes laws, choices or
   trend histories;
 - `predict` can also return each row's leverage φᵀA⁻¹φ under the fit of the law that predicted it
-  (the Gram inverse is kept from the last fit, not exported; NaN for a restored law until it
-  refits). Training rows have h ≤ 1; h > 1 is extrapolation along a direction no row pins down,
-  which the box and the joint support cannot see. Only `learned_operator` reads it (abstains
-  above 1, since 2026-12-08); `ctx.learnDomains` and the arbiter do not;
+  (the Gram inverse from the last fit). The field's `learned_operator` abstains above 1 and
+  the arbiter uses h for local uncertainty. Both request `exportState(includeRows, true)` to
+  retain it across restore. This adds a quadratic-size `gram_inverse` per fitted law (including
+  pooled), independent of the reservoir. Compact exports including `ctx.learnDomains` omit it.
+  Without it h stays NaN and uncertainty uses the average factor until the law refits;
 - targets must be the operator's law, not the integrator's clamp: `ctx.evolve` `report_rates`
   returns pre-bound rates. Learning `(after − before)/dt` hid the furnace's negative cold-batch
   melt rate behind the zero bound, and the deployed law then melted cold cells in closed loop;

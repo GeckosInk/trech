@@ -30,7 +30,8 @@ Before any run, the suite gates on the engine's lattice methods and field arbitr
 `trech_field_evolution_cross_run` and `trech_field_evolution_invariant` must pass (about 50 s;
 `SKIP_FIELD_GATE=1` skips the gate). The last of these runs the lava lamp and the glass furnace
 with `--param engine_field_evolution=true` and `=false` and requires their own emits to be
-byte-identical: the validation companion's field grading must never change the scenario.
+byte-identical. It also checks that exporting and replaying a frozen field state leave those
+emits unchanged and that grading preserves the entire saved state. See the [transfer test](../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature).
 Every scenario run passes `--strict-config`, so a config key the engine never reads, or an
 `onInit` override path it did not apply, stops the suite and names the run (its stderr is kept in
 `${RUNS_DIR}/validation_suite_last_run.stderr`). `STRICT_CONFIG=0` downgrades these to warnings.

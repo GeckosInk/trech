@@ -2,12 +2,13 @@
 """Engine field evolution never feeds back: the lamp's and the furnace's own output is the same
 with their validation companion's `ctx.evolveField` on or off.
 
-Each scenario runs twice on short settings, with `--param engine_field_evolution=true` and
-`=false`. Checks, per scenario:
+Each scenario runs on short settings with validation disabled, learning, exporting and
+replaying the exported state frozen. Checks, per scenario:
 - the `false` run writes no `field_evolution` emit; the `true` run writes one per frame or tick,
   each with `feeds_back: false`, and its final summary labels the grading
   `reference_kind: "teacher"` with `independent_anchor: false`;
-- every other emit is byte-identical between the two runs, in the same order (the normal path:
+- the final state travels through a JSON file without reservoir rows or changes on replay;
+- every other emit is byte-identical across all four runs, in the same order (the normal path:
   the scenario's states, frames and summaries);
 - the run's scores agree apart from the emit count, the per-callback emit guardrail (the
   companion reserves one emit) and the law checks the lattice methods record when they are built.
@@ -39,15 +40,54 @@ def check(ok: bool, message: str) -> None:
         print("FAIL:", message, file=sys.stderr)
 
 
-def run(trech: str, name: str, enabled: bool, out: Path) -> Path:
+def run(trech: str, name: str, mode: str, out: Path) -> Path:
     script = ROOT / "examples" / "scenarios" / name / f"{name}.js"
-    target = out / f"{name}_{'on' if enabled else 'off'}"
+    target = out / f"{name}_{mode}"
     cmd = [trech, "run", str(script), "--strict-config", *SCENARIOS[name],
-           "--param", f"engine_field_evolution={'true' if enabled else 'false'}", "--output", str(target)]
+           "--param", f"engine_field_evolution={json.dumps(mode != 'off')}", "--output", str(target)]
+    if mode in ("export", "frozen"):
+        cmd.extend(["--param", "export_field_state=true"])
+    if mode == "frozen":
+        cmd.extend(["--param", f"frozen_field_state={json.dumps(str(out / (name + '.json')))}"])
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0:
-        raise SystemExit(f"{name} (field evolution {'on' if enabled else 'off'}) failed:\n{result.stderr[-2000:]}")
+        raise SystemExit(f"{name} (field evolution {mode}) failed:\n{result.stderr[-2000:]}")
     return target
+
+
+def records(target: Path) -> tuple[list[str], list[dict]]:
+    normal, fields = [], []
+    with (target / "trech_hook_emits.jsonl").open() as stream:
+        for line in stream:
+            emit = json.loads(line)
+            if emit.get("tag") == "field_evolution":
+                fields.append(emit["payload"])
+            else:
+                normal.append(line)
+    return normal, fields
+
+
+def transfer(trech: str, name: str, out: Path, normal: list[str], count: int) -> None:
+    for mode in ("export", "frozen"):
+        other, fields = records(run(trech, name, mode, out))
+        check(other == normal, f"{name}: {mode} changed the scenario's own emits")
+        check(len(fields) == count and all(r.get("feeds_back") is False for r in fields),
+              f"{name}: {mode} lost field observations or their validation label")
+        check(all("state" not in r for r in fields[:-1]), f"{name}: state emitted on an intermediate frame")
+        state = fields[-1]["state"]
+        summary = fields[-1]["summary"]
+        if mode == "export":
+            check(state["format"] == "trech_field_evolution_v1", f"{name}: wrong field state format")
+            learners = [state["method_states"]["learned_operator"]["learner"], *state["arbiter"]["learners"]]
+            for learner in learners:
+                for law in [learner["pooled"], *learner["leaves"]]:
+                    check("rows" not in law and (not law["fitted"] or "gram_inverse" in law),
+                          f"{name}: expected fit statistics without training rows")
+            (out / (name + ".json")).write_text(json.dumps(state, allow_nan=False))
+        else:
+            check(summary.get("restored") == "frozen" and summary.get("frozen") is True,
+                  f"{name}: replay did not use a frozen field state")
+            check(state == json.loads((out / (name + ".json")).read_text()), f"{name}: frozen grading changed the exported state")
 
 
 def main() -> int:
@@ -58,21 +98,20 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="trech_field_invariant_") as tmp:
         out = Path(tmp)
         for name in SCENARIOS:
-            on, off = run(trech, name, True, out), run(trech, name, False, out)
-            on_lines = (on / "trech_hook_emits.jsonl").read_text().splitlines()
-            off_lines = (off / "trech_hook_emits.jsonl").read_text().splitlines()
-            field = [json.loads(line) for line in on_lines if json.loads(line).get("tag") == "field_evolution"]
-            normal = [line for line in on_lines if json.loads(line).get("tag") != "field_evolution"]
-            check(not any(json.loads(line).get("tag") == "field_evolution" for line in off_lines),
+            on, off = run(trech, name, "on", out), run(trech, name, "off", out)
+            normal, field = records(on)
+            off_lines, off_fields = records(off)
+            check(not off_fields,
                   f"{name}: engine_field_evolution=false still emitted field_evolution")
             check(len(field) >= 2, f"{name}: the companion emitted {len(field)} field_evolution records")
-            check(all(r["payload"].get("feeds_back") is False for r in field),
-                  f"{name}: a field_evolution record does not say feeds_back: false")
-            summary = field[-1]["payload"].get("summary", {}) if field else {}
+            check(all(r.get("feeds_back") is False and "state" not in r for r in field),
+                  f"{name}: expected no feedback or exported state by default")
+            summary = field[-1].get("summary", {}) if field else {}
             check(summary.get("reference_kind") == "teacher" and summary.get("independent_anchor") is False,
                   f"{name}: the final summary does not label its teacher reference")
             check(normal == off_lines,
                   f"{name}: the normal-path emits differ with engine field evolution on ({len(normal)} vs {len(off_lines)} lines)")
+            transfer(trech, name, out, normal, len(field))
             score_on = json.loads((on / "trech_scores.jsonl").read_text().splitlines()[-1])
             score_off = json.loads((off / "trech_scores.jsonl").read_text().splitlines()[-1])
             differing = {k for k in set(score_on) | set(score_off) if score_on.get(k) != score_off.get(k)}

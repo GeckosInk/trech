@@ -278,8 +278,10 @@ class LatticeFieldMethod final : public FieldMethod {
   LatticeFieldMethod(std::string name, bool flow, bool dirichlet = false)
       : FieldMethod(std::move(name)), flow_(flow), dirichlet_(dirichlet) {}
 
-  std::string build(const FieldSystem& sys, const FieldEvolutionInput&) override {
+  std::string build(const FieldSystem& sys, const FieldEvolutionInput& first) override {
     sys_ = &sys;
+    // The declared initial state is at the first observation, even on a shifted clock.
+    main_.time = twin_.time = first.timeS;
     // The convective lattice and its twin hold the region's declared walls whenever there are
     // any (a heated floor drives convection); without walls every face stays zero-flux.
     const bool walls = dirichlet_ || (flow_ && !sys.region.walls.empty());
@@ -771,7 +773,7 @@ class LearnedOperatorMethod final : public FieldMethod {
   std::vector<double> prediction() const override { return field_; }
 
   nlohmann::json exportState(bool includeRows) const override {
-    return {{"format", "trech_learned_operator_v1"}, {"learner", learner_->exportState(includeRows)}};
+    return {{"format", "trech_learned_operator_v1"}, {"learner", learner_->exportState(includeRows, /*includeLeverage=*/true)}};
   }
 
   void restoreState(const nlohmann::json& state, bool frozen) override {

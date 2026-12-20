@@ -79,7 +79,8 @@ statistics favour it.
 
    A companion's grading never changes the scenario: CTest `trech_field_evolution_invariant`
    (2026-12-03) requires the lamp's and the furnace's own emits to be byte-identical with
-   `engine_field_evolution` on and off, and the validation suite gates on it.
+   `engine_field_evolution` on and off, with `export_field_state` and with `frozen_field_state`.
+   Frozen replay must preserve the exported state. The validation suite gates on this.
    Options carry method numerics (cell size, Mach target, twin ratio), never a method choice. A
    method that cannot represent the declared system is excluded, with its reason recorded.
 3. **Selection is statistical, prequential and engine-wide.** The domain-free
@@ -90,7 +91,8 @@ statistics favour it.
      wall distance; the learned operator's remoteness; the neighbour-set operator's remoteness
      and conductance-weighted neighbour contrast).
    - **Error learning.** One `DomainLearner` per method learns its log error from the cells it
-     predicted, before the call is learned.
+     predicted, before the call is learned. Local leverage raises the standard error where
+     the estimate rests on poorly constrained coefficients (2026-12-20).
    - **Two policies.** The learned per-domain selection leaves the recent leader only when the
      predicted advantage exceeds the error learners' own uncertainty (`Trech.Methods.Hysteresis`). It is applied while it
      beats the recent leader (lowest decayed log error) on both the decayed log-ratio and the
@@ -106,7 +108,8 @@ statistics favour it.
      different residuals and leave a mismatch. A matching reference requires no update.
    - the learned operator and the neighbour-set operator learn the transition.
 
-   Each method competes one interval ahead. A free-running method has a different horizon from
+   The first observation sets each lattice clock, including the twin. Even at positive
+   `time_s` it takes zero steps. Each method competes one interval ahead. A free-running method has a different horizon from
    a one-step method.
 5. **Failures and abstention are evidence.** A diverging lattice is marked `failed` with a
    reason and then predicts its last valid state. The learned operators abstain (NaN) where
@@ -341,15 +344,16 @@ last fit). Under the pinned budget, against the 2026-12-05 tree:
 
 Reading:
 
-- The lamp now beats every full-coverage single method in every window; with the furnace,
-  the per-phase P1 goal holds on both runs. What is left is the own-cell comparison with the
-  learned operator, lost by under 1 % in the lamp's first and last windows.
+- These historical figures round away the furnace's final-window loss. Use the
+  [current comparisons](ROADMAP.md#priority-queue) for phase and own-cell gaps.
 - The test fired on 0.2 % of the lamp's cell predictions and never on the furnace. Leverage is
   the hat value a new row would have in the law's last fit (at the newest row's weight); every
   training row has h ≤ 1. It sees extrapolation along a direction the rows do not span, which
   the per-feature box and the joint-support distance cannot.
-- The Gram inverse is not exported. A restored law has no leverage until it refits, so a frozen
-  learned operator does not abstain this way.
+- Since 2026-12-20 the field state includes `gram_inverse` for the learned operator and the
+  arbiter's error laws. The former abstains above 1. The latter use local leverage with the
+  average variance factor as a floor. Legacy states without the inverse retain the average
+  and skip leverage abstention until refit. [Replay and results](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature).
 
 ## Cross-run state (2026-11-20)
 
@@ -372,7 +376,8 @@ prior, the same choice as before any evidence. Within the run that learns them, 
 extrapolating the system's own evidence, so non-restored arbitration is unchanged and the pinned
 lamp and furnace records stand. The summary reports `unseen_context_share` when it happened.
 
-Recorded in `trech_field_evolution` case 5 (CTest `trech_field_evolution_cross_run` since 2026-12-03) (8-cell slab, 61 frames, first/last window arbitrated
+Historical baseline before the neighbour-set operator and local uncertainty changes,
+recorded in `trech_field_evolution` case 5 (CTest `trech_field_evolution_cross_run` since 2026-12-03) (8-cell slab, 61 frames, first/last window arbitrated
 RMSE):
 
 | Run | First window | Last window |

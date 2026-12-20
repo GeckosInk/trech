@@ -93,6 +93,14 @@ TRECH_PARAMETERS({
   description: "trech_domain_learner_v1 state of the chemistry step odds: warm start for learn, the " +
                "frozen law that drives the chemistry draw for deploy. Repository-relative unless absolute."
 }; },
+"export_field_state": function() { return {
+  type: "boolean", label: "Export field validation state", group: "Inference", default: false,
+  description: "Include the learned field state without training rows in the final field_evolution record."
+}; },
+"frozen_field_state": function() { return {
+  type: "string", label: "Frozen field validation state", group: "Inference", default: "",
+  description: "Grade using a saved trech_field_evolution_v1 JSON file. Repository-relative or absolute. Validation only."
+}; },
 "engine_field_evolution": function() { return {
   type: "boolean", label: "Validate engine field methods", group: "Inference", default: true,
   description: "Validation only: the validation companion declares the charge temperature to " +

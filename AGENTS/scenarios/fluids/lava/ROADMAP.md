@@ -16,6 +16,12 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R3 · The frozen frame-scale parcel learner runs away in closed loop (`learn_domains=deploy`, 2026-11-28). (owned by the [engine/inference queue](../../../engine/inference/ROADMAP.md#priority-queue))
 - **P2** · R3 · Let the engine's field-evolution arbitration drive the carrier, retiring the authored column to a validation reference, once its gates pass. (owned by the [lattice queue](../../../engine/lattice/ROADMAP.md#priority-queue))
 
+## 2026-12-20 — Frozen field validation
+
+- [x] Export the validation state at the default temperature and grade it frozen at 318 K.
+  The invariant test checks that the scenario's own emits stay byte-identical.
+  [Results and phase gaps](../../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer).
+
 ## 2026-11-18 frame-scale response domains
 
 - [x] `learn_domains=learn|evaluate` learns frame-scale parcel heating and vertical-velocity

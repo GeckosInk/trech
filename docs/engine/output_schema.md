@@ -1318,6 +1318,14 @@ checks on short runs of both scenarios. The payload is the engine result (`time_
 - `reference_role`: what the reference is (both are validation teachers);
 - `property_sources`.
 
+With `export_field_state=true`, only the final record includes `payload.state`. This
+`trech_field_evolution_v1` object omits training rows. Its arbiter error learners and learned
+operator include `gram_inverse` on fitted leaves and pooled laws. This flat row-major matrix
+is the inverse of the regularised weighted Gram matrix over the active basis (affine or full).
+A legacy state without it uses average uncertainty and skips leverage abstention until refit.
+Use the [frozen replay recipe](field_evolution.md#grade-a-frozen-state-at-another-temperature)
+to grade this state at a second temperature.
+
 The final record adds `summary`:
 
 - `calls`, `graded_cells`, `common_elements`, `registered_methods` and `context_features`;

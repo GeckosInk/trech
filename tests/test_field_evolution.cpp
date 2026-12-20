@@ -232,9 +232,28 @@ nlohmann::json runWalls(bool declareWalls, bool viscous = false) {
   };
   for (int frame = 0; frame <= 60; ++frame) {
     trech::ml::FieldEvolutionInput in;
-    in.timeS = 4.0 * frame;
-    in.reference = frame ? exact(in.timeS) : std::vector<double>(cells, 0.0);
-    evolution.step(in);
+    const double elapsed = 4.0 * frame;
+    in.timeS = 32.0 + elapsed;  // start this experiment partway through a run
+    in.reference = frame ? exact(elapsed) : std::vector<double>(cells, 0.0);
+    const auto step = evolution.step(in);
+    if (!frame) {
+      // The seed tilt and overlap projection can leave round-off even at rest. Compare
+      // against the identical initial observation on a clock that starts at zero.
+      FieldEvolution control(region, lo, hi, props, in.reference, opt);
+      auto zero = in;
+      zero.timeS = 0.0;
+      const auto baseline = control.step(zero);
+      for (const char* name : {"lattice_conductive", "lattice_convective", "lattice_dirichlet"}) {
+        const auto& m = step.at("methods").at(name);
+        if (!m.at("available").get<bool>()) continue;
+        check(m.at("steps") == 0 && m.at("time_s") == in.timeS &&
+                  m.at("field") == baseline.at("methods").at(name).at("field"),
+              "a lattice integrated before the first observation");
+      }
+      if (viscous)
+        check(step.at("self_consistency").at("observed_mean") == baseline.at("self_consistency").at("observed_mean"),
+              "the twin must start from the same observation as the main lattice");
+    }
   }
   return evolution.summary();
 }
@@ -317,6 +336,10 @@ void crossRun() {
   {
     nlohmann::json trained, afterSame, atSame, afterHeld, atHeld, continued;
     const auto learning = runRegime(0.2, 10.0, nullptr, false, &trained);
+    check(trained.at("method_states").at("learned_operator").at("learner").at("pooled").contains("gram_inverse"),
+          "field export lost the operator's extrapolation guard");
+    for (const auto& learner : trained.at("arbiter").at("learners"))
+      check(learner.at("pooled").contains("gram_inverse"), "field export lost the error law's fit statistics");
     const auto same = runRegime(0.2, 10.0, &trained, true, &afterSame, &atSame);
     const auto fresh = runRegime(0.5, 4.0, nullptr, false, nullptr);
     const auto held = runRegime(0.5, 4.0, &trained, true, &afterHeld, &atHeld);

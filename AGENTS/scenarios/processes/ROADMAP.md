@@ -150,6 +150,12 @@ dated record below, and queue its residuals in the same change.
   6 ticks early (queued). Temperature gaps and transfer residuals are owned
   by the [inference queue](../../engine/inference/ROADMAP.md#priority-queue).
 
+## 2026-12-20 — Frozen field validation
+
+- [x] Export the validation state at the default temperature and grade it frozen at 1820 K.
+  The invariant test checks that the scenario's own emits stay byte-identical.
+  [Results and phase gaps](../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer).
+
 ## Deep reusable JS process libraries
 
 - [x] Declared chemistry classifies cells after their thermal prediction. At 1820 K both

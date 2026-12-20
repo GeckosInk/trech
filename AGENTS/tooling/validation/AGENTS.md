@@ -10,6 +10,14 @@
 
 Read the root principles and the parent handbook first; then open only the subcategory relevant to the task. Source paths and shell commands in code spans/blocks are repository-relative unless stated otherwise; Markdown links resolve from this file.
 
+### Frozen field validation
+
+[`scripts/validate_field_transfer.py`](../../../scripts/validate_field_transfer.py) runs a
+default-temperature fit and a held-out replay in a fresh output directory with a fixed
+compute budget and no external field candidates. Use `--require-gain` to enforce the
+overall comparison. The [guide](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
+explains coverage, the phase results and why this remains teacher evidence.
+
 ### Statistical domain validation
 
 The [multi-scale domain study](../../../docs/inference/multiscale_domain_study.md) includes the named

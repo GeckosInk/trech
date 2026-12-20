@@ -145,14 +145,14 @@ class DomainLearner {
   // `remoteness` (optional, per element): distance of the row from the support of the law that
   // predicted it, 1 = far (half a span past its box or three support radii); +inf without a law.
   // `meanStd` (optional, element-major per target): standard error of the predicted mean,
-  // residualStd x sqrt(min(1, p / effective rows)) of the law that predicted (its own domain's or
-  // the pooled law), p the basis size: the average standard error of a weighted least-squares
-  // fit over its rows. NaN without a law or when the effective rows are unknown (a state saved
+  // residualStd x sqrt(max(h, min(1, p / effective rows))) of the predicting law. The average
+  // variance factor (p the basis size) is a floor and the fallback if local leverage h is
+  // unavailable. NaN without a law or when the effective rows are unknown (a state saved
   // before they were exported, without its rows).
   // `leverage` (optional, per element): hat value phi' A^-1 phi the row would have in the last fit
   // of the law that predicted it (its domain's, or the pooled law; A the regularised weighted Gram
-  // matrix, the row at the newest row's weight). NaN without a law, and for a restored law that
-  // has not refit.
+  // matrix, the row at the newest row's weight). NaN without a law, or until a restored law
+  // without fit statistics refits.
   // Training rows all have h <= 1, so h > 1 is extrapolation along a direction no row pins down.
   std::vector<double> predict(const std::vector<double>& features, std::size_t count, double time,
                               std::vector<double>* remoteness = nullptr, std::vector<double>* meanStd = nullptr,
@@ -162,7 +162,9 @@ class DomainLearner {
 
   // Models, tree, lineage and options. Buffered rows are data: they are
   // exported only on request, so learning can continue in a later run.
-  nlohmann::json exportState(bool includeRows = false) const;
+  // includeLeverage carries the inverse Gram matrix of each fitted law independently of
+  // rows. Opt in only for consumers that need it: its size is quadratic in the basis size.
+  nlohmann::json exportState(bool includeRows = false, bool includeLeverage = false) const;
   // Restore an exported learner; `frozen` overrides the stored flag.
   static DomainLearner fromState(const nlohmann::json& state, bool frozen);
 

@@ -1700,7 +1700,7 @@ globalThis.TRECH_CONFIG = {
   // The harvest sideband adds up to three conduction-set and six pair-state emits per tick.
   hooks: { maxStepCallbacks: 1, maxEmitsPerCallback: (emitTrainingRows ? 17 : 7) + validationFrameEmits,
            // The final learner state carries its reservoir rows (tens of MB).
-           maxEmitPayloadBytes: learnDomains === "off" ? 524288 : 268435456 },
+           maxEmitPayloadBytes: learnDomains === "off" ? Math.max(524288, TRECH_CHECKS["glass_from_sand"].observePayloadBytes()) : 268435456 },
   viz: TRECH_VIEWS["glass_from_sand"]["viz1"](),
   geometry: {
     volumes: [

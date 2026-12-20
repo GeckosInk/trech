@@ -57,6 +57,18 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Observer physical validation: measured references and varied density/geometry/source context; other families and general chemistry/state dynamics. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 - **P2** · R2 · Turn distilled/illustrative maps into Geant4-trained response models (the 2026-10-18 change removed fabricated inputs only). ([detail](#2026-10-18--real-input-dependencies-and-continued-3d-replay-parity))
 
+## Local error-law uncertainty (2026-12-20)
+
+- [x] `DomainLearner::predict` scales mean uncertainty by the larger of local leverage
+  and the previous average variance factor. `MethodArbiter` and the learned field operator
+  carry the inverse Gram matrix through frozen and continued restores. Compact learner
+  exports keep the old fallback. `trech_domain_learner` checks the floor, hidden
+  extrapolation, reduced and quadratic bases, JSON replay with and without rows and
+  rejection of malformed statistics.
+- [x] The existing hysteresis rule still holds on all 7,296 learned-policy cells in
+  `trech_formal_laws`. Realized RMSE is 0.03489 vs 0.03495 without a margin and 0.04621
+  for the leader alone. [Field results and remaining transfer gaps](../lattice/ROADMAP.md#priority-queue).
+
 <a name="chemistry-deploy-wrong-teacher-2026-12-16"></a>
 
 ## Chemistry deploy wrong-teacher control (2026-12-16)

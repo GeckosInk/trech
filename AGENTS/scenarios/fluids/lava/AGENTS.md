@@ -27,6 +27,12 @@ its prediction method per context domain against the authored column, which is p
 the validation reference. Nothing feeds back, and the normal-path emits are byte-identical with
 `false`.
 
+For field validation, `export_field_state=true` adds the learned state to the final
+`field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
+disabled. Both require `engine_field_evolution=true` and leave the lamp's own state
+untouched. The [transfer check](../../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
+grades against the lamp's teacher at 318 K.
+
 `learn_domains=learn|evaluate` drives `ctx.learnDomains` on the frame-scale parcel response:
 features at the start of an output interval (height, radius, wax temperature, molten fraction,
 carrier temperature at the parcel, vertical velocity, and the heater temperature as run context)

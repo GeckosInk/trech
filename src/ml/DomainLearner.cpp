@@ -249,8 +249,7 @@ struct Leaf {
   bool fitted = false;
   std::vector<double> beta;  // p x T, standardized
   // Inverse of the regularised weighted Gram matrix of the last fit (gramColumns^2, the columns
-  // the fit used): the leverage of a new row is phi' A^-1 phi. Not exported; a restored leaf
-  // has none until it refits.
+  // the fit used): the leverage of a new row is phi' A^-1 phi. Optional on export.
   std::vector<double> gramInverse;
   std::size_t gramColumns = 0;
   std::vector<double> residualStd;
@@ -689,7 +688,7 @@ struct DomainLearner::Impl {
   // at the newest row's weight (1), so h is the hat value it would have in that fit. Every
   // training row has h <= 1; h > 1 means the prediction rests on coefficients no row pins down
   // (hidden extrapolation along a direction the rows do not span, which the box and joint
-  // support tests cannot see). NaN without the fit's statistics (a restored leaf).
+  // support tests cannot see). NaN without the fit's statistics (a legacy or compact restore).
   double leverage(const Leaf& leaf, const double* x) const {
     if (!leaf.fitted || leaf.gramColumns == 0) return std::numeric_limits<double>::quiet_NaN();
     std::vector<double> z(d), phi(p);
@@ -1608,7 +1607,7 @@ struct DomainLearner::Impl {
 
   // ---- state -----------------------------------------------------------------------
 
-  static nlohmann::json leafModel(const Leaf& leaf) {
+  static nlohmann::json leafModel(const Leaf& leaf, bool includeLeverage) {
     nlohmann::json j = {{"id", leaf.id}, {"depth", leaf.depth}, {"born", leaf.born},
                         {"predecessors", leaf.predecessors}, {"fitted", leaf.fitted}};
     if (leaf.scaled) {
@@ -1619,6 +1618,7 @@ struct DomainLearner::Impl {
       if (!leaf.centers.empty()) { j["support_centers"] = leaf.centers; j["support_radius"] = leaf.supportRadius; }
     }
     if (leaf.fitted) {
+      if (includeLeverage && leaf.gramColumns) j["gram_inverse"] = leaf.gramInverse;
       j["beta"] = leaf.beta;
       j["residual_std"] = leaf.residualStd;
       j["effective_rows"] = leaf.effectiveRows;
@@ -1635,6 +1635,23 @@ struct DomainLearner::Impl {
     leaf.born = j.at("born").get<long>();
     leaf.predecessors = j.at("predecessors").get<std::vector<int>>();
     leaf.fitted = j.at("fitted").get<bool>();
+    if (j.contains("gram_inverse")) {
+      // Young quadratic domains can still have an affine fit. Infer the active basis from
+      // the matrix length, never from beta (padded) or the optional training rows.
+      const auto& inverse = j.at("gram_inverse");
+      const auto columns = inverse.size() == (d + 1) * (d + 1) ? d + 1 : p;
+      if (!leaf.fitted || !inverse.is_array() || inverse.size() != columns * columns)
+        throw std::invalid_argument("domain learner inverse Gram matrix size mismatch");
+      for (const auto& entry : inverse) {
+        if (!entry.is_number() || !std::isfinite(entry.get<double>()))
+          throw std::invalid_argument("domain learner inverse Gram matrix needs finite numbers");
+      }
+      leaf.gramInverse = inverse.get<std::vector<double>>();
+      leaf.gramColumns = columns;
+      for (std::size_t i = 0; i < columns; ++i)
+        if (!(leaf.gramInverse[i * columns + i] > 0.0))
+          throw std::invalid_argument("domain learner inverse Gram matrix needs a positive diagonal");
+    }
     if (j.contains("x_mean")) {
       leaf.scaled = true;
       leaf.xMean = j.at("x_mean").get<std::vector<double>>();
@@ -1728,15 +1745,18 @@ std::vector<double> DomainLearner::predict(const std::vector<double>& features, 
       // Standard error of the predicted mean from the law that predicted: the pooled law for
       // choice 2, else the domain's own (its network and trend corrections ride on that fit).
       const auto& law = chosen == 2 ? s.pooled : leaf;
+      const double h = (meanStd || leverage) ? s.leverage(law, x) : 0.0;
+      if (leverage) (*leverage)[i] = h;
       if (meanStd && law.residualStd.size() == s.t && law.effectiveRows > 0) {
-        const double leverage = std::min(1.0, static_cast<double>(s.p) / law.effectiveRows);
-        for (std::size_t k = 0; k < s.t; ++k) (*meanStd)[i * s.t + k] = law.residualStd[k] * std::sqrt(leverage);
+        // Keep the average uncertainty as a floor. A new row can have h >> 1 even
+        // inside the support box. A compact restore without the inverse keeps the floor.
+        const double average = std::min(1.0, static_cast<double>(s.p) / law.effectiveRows);
+        const double factor = std::sqrt(std::max(average, h));
+        for (std::size_t k = 0; k < s.t; ++k) (*meanStd)[i * s.t + k] = law.residualStd[k] * factor;
       }
     }
     // Remoteness of the row from the support of the law that predicted it (1 = far: half a
     // span past its box or three support radii from its joint support).
-    // Leverage of the row under the fit of the law that predicted (the pooled law for choice 2).
-    if (leverage && (available[0] || available[2])) (*leverage)[i] = s.leverage(chosen == 2 ? s.pooled : leaf, x);
     if (remoteness && available[0]) (*remoteness)[i] = std::max(s.excess(leaf, x) / 0.5, s.jointRatio(leaf, x) / 3.0);
     else if (remoteness && available[2]) (*remoteness)[i] = std::max(s.excess(s.pooled, x) / 0.5, s.jointRatio(s.pooled, x) / 3.0);
   }
@@ -1745,7 +1765,7 @@ std::vector<double> DomainLearner::predict(const std::vector<double>& features, 
 const DomainLearnerOptions& DomainLearner::options() const { return impl_->o; }
 long DomainLearner::calls() const { return impl_->call; }
 
-nlohmann::json DomainLearner::exportState(bool includeRows) const {
+nlohmann::json DomainLearner::exportState(bool includeRows, bool includeLeverage) const {
   const auto& s = *impl_;
   nlohmann::json nodes = nlohmann::json::array();
   // Compact live nodes, renumbering children.
@@ -1770,7 +1790,7 @@ nlohmann::json DomainLearner::exportState(bool includeRows) const {
   }
   nlohmann::json leaves = nlohmann::json::array();
   for (const auto& [id, leaf] : s.leaves) {
-    leaves.push_back(Impl::leafModel(leaf));
+    leaves.push_back(Impl::leafModel(leaf, includeLeverage));
     if (includeRows) {
       leaves.back()["rows"] = {{"x", leaf.xs}, {"y", leaf.ys}, {"call", leaf.calls}, {"seq", leaf.seqs},
                                {"seen", leaf.seen}};
@@ -1799,7 +1819,7 @@ nlohmann::json DomainLearner::exportState(bool includeRows) const {
           {"nodes", nodes},
           {"leaves", leaves},
           {"pooled", [&] {
-             auto pooled = Impl::leafModel(s.pooled);
+             auto pooled = Impl::leafModel(s.pooled, includeLeverage);
              if (includeRows) {
                pooled["rows"] = {{"x", s.pooled.xs}, {"y", s.pooled.ys}, {"call", s.pooled.calls},
                                  {"seq", s.pooled.seqs}, {"seen", s.pooled.seen}};

@@ -1225,7 +1225,7 @@ globalThis.TRECH_CONFIG = {
   hooks: { maxStepCallbacks: 1,
            maxEmitsPerCallback: (learnDomains === "off" ? 4 : 6) + validationFrameEmits,
            // The final learner state carries its reservoir rows.
-           maxEmitPayloadBytes: learnDomains === "off" ? 524288 : 268435456 },
+           maxEmitPayloadBytes: learnDomains === "off" ? Math.max(524288, TRECH_CHECKS["lava_lamp"].observePayloadBytes()) : 268435456 },
   viz: TRECH_VIEWS["lava_lamp"]["viz1"](),
   geometry: {
     volumes: [

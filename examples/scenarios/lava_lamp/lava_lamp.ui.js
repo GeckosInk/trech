@@ -71,6 +71,14 @@ TRECH_PARAMETERS({
                "extrapolating, and those parcels keep the authored response for that frame. Off " +
                "lets the learner drive every parcel (the ungated closed loop runs away)."
 }; },
+"export_field_state": function() { return {
+  type: "boolean", label: "Export field validation state", group: "Inference", default: false,
+  description: "Include the learned field state without training rows in the final field_evolution record."
+}; },
+"frozen_field_state": function() { return {
+  type: "string", label: "Frozen field validation state", group: "Inference", default: "",
+  description: "Grade using a saved trech_field_evolution_v1 JSON file. Repository-relative or absolute. Validation only."
+}; },
 "engine_field_evolution": function() { return {
   type: "boolean", label: "Validate engine field methods", group: "Inference", default: true,
   description: "Validation only: the validation companion declares the carrier column to " +

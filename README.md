@@ -59,7 +59,8 @@ Watch wax rise as it heats and settle as it cools. Geant4 material probes help s
 the cascade, and the inferred parameters drive a reduced thermofluid model that
 advances the wax parcels. A separate `ctx.evolveField` validation compares candidate
 methods for the carrier’s temperature field against the scenario’s own temperature
-profile. The animation replays the parcel model.
+profile. You can [freeze the field comparison and replay it at another temperature](docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
+for both the lamp and the glass furnace. The animation replays the parcel model.
 
 ![Lava lamp replay showing heated wax parcels rising and changing shape](tools/viz/demos/lava_lamp_trech_viz.gif)
 

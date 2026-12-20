@@ -178,7 +178,9 @@ have (the arbiter's `evidence_calls` option), each with mean squared errors diff
 than the error floor. A ranking from one call has no spread across calls, so one call does not
 decide alone.
 
-A call over **no elapsed interval** (a field's first declaration) tests no prediction: every
+The first observation sets the clock for every lattice, including the coarser twin. For
+example, a declaration at 32 s followed by a call at 36 s advances four seconds.
+A call over **no elapsed interval** tests no prediction. Every
 method returns the observed state up to its mapping round-off. Its rows still teach the error
 laws their zero-drive limit, but it does not rank the methods and stays out of the run's totals
 and phases. Until 2026-12-05 that round-off chose the second call's leader blind. On the furnace
@@ -201,19 +203,24 @@ Exactly one of them, from the first call after the load appears, had a nonzero l
 The fit passed exactly through the lone row (its leverage 0.998), which left the load drive
 with a weight of 370 per standard deviation. At call 56 cell 22 had a load drive of 5·10⁻⁶,
 inside the box and near the joint support (remoteness 0.6), and its leverage was 5.7. The law
-predicted a 3 K rise where the column rose 0.1 K. Under the pinned budget:
+predicted a 3 K rise where the column rose 0.1 K. Abstention reduced the lamp's middle-window
+root mean squared error (RMSE) from 0.0975 K to 0.0160 K in the original comparison.
 
-| Lamp window | Arbitrated before | Arbitrated now | Best full-coverage single method |
-| --- | --- | --- | --- |
-| calls 1–40 | 0.1380 K | 0.1407 K | 0.1752 K (`lattice_conductive`) |
-| calls 41–80 | 0.0975 K | **0.0160 K** | 0.0329 K (`neighbour_set_operator`) |
-| calls 81–120 | 0.0064 K | 0.0065 K | 0.0163 K (`neighbour_set_operator`) |
-| run | 0.0976 K | **0.0819 K** | — |
+The arbiter also checks leverage when estimating **how certain it is about each method's
+error**. For a law with residual spread σ, basis size p and effective sample count n, the
+standard error is σ√max(h, min(1, p/n)). The average variance factor sets a floor. A large
+h widens the margin required to leave the leader even if the candidate itself can predict.
 
-The test fired on 0.2% of the lamp's cell predictions and never on the furnace, whose figures
-are unchanged (run 23.03 K). The leverage needs the fit's statistics, which a saved state does
-not carry: a restored law reports none until it refits, so a frozen operator does not use this
-test.
+For example, at 50 s the lamp's learned operator missed one cell by just 0.003 K. Its
+error estimate extrapolated so far that the previous policy switched to persistence,
+which missed by 0.535 K. Accounting for local uncertainty lowered opening-window RMSE
+on the cells covered by the operator from 0.0552 K to **0.0401 K**. The operator alone
+scored 0.0548 K there. In the last window the arbiter still trails it slightly on those
+cells (0.001214 K vs 0.001194 K).
+
+Field exports now preserve both checks, including during frozen replay. An older state
+without the inverse Gram matrix uses the average variance factor and skips the operator's
+leverage check until refitting. Export a fresh state to include both checks from the first call.
 
 Candidate failures and abstentions
 are recorded. Compare candidates on common cells as well as checking how many cells
@@ -252,6 +259,43 @@ a declared physical system is tracked in the
 [field roadmap](../../AGENTS/engine/lattice/ROADMAP.md#priority-queue).
 
 </details>
+
+## Grade a frozen state at another temperature
+
+Run the [transfer validator](../../scripts/validate_field_transfer.py) from the repository root
+with a built engine and a fresh output directory for each case. It fixes the compute budget at
+300 GFLOPS and excludes optional offline models so the candidate set stays the same.
+
+```sh
+python3 scripts/validate_field_transfer.py build/rel/trech lava_lamp build/field-lamp
+python3 scripts/validate_field_transfer.py build/rel/trech glass_from_sand build/field-furnace
+```
+
+The first run sets `--param export_field_state=true`. The validator saves the final
+`field_evolution` record's `payload.state` as `state.json`, without training rows. The
+second sets `frozen_field_state` to that file and exports again to verify the learned
+state stayed identical. The validator checks the saved file’s SHA-256 against the run’s
+recorded data inputs. For a manual replay, pass a JSON string, for example
+`--param 'frozen_field_state="build/field-lamp/state.json"'`. Both options require
+`engine_field_evolution=true` (the default). Numerical lattices start from the new
+conditions. Each prediction is graded before the methods observe the new reference.
+
+Read `comparison.json` for the overall and three consecutive phase scores. A method
+with `coverage` below 1 skipped cells. Compare its RMSE with `arbitrated_rmse_own` on
+the same cells. The best **full-coverage** method must predict every graded cell.
+Add `--require-gain` to exit with a failure if the frozen selection fails to beat that
+method over the whole run. The report is still written.
+
+| Training → held-out temperature | Frozen RMSE | Best full-coverage RMSE | Persistence RMSE |
+| --- | ---: | ---: | ---: |
+| Lamp 333.15 → 318 K | 0.06424 K | 0.06293 K | 0.19340 K |
+| Furnace 1750 → 1820 K | 14.287 K | 14.842 K | 29.975 K |
+
+The neighbour-set operator was the best full-coverage method overall in both runs.
+The lamp lost its opening window and won the next two. The furnace won overall but
+lost each window to a different best method. These are one-step comparisons against
+the scenarios' own temperature predictions. Both companions keep the selected field
+out of the simulation. [Phase results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
 
 ## Add a trained model as a candidate
 

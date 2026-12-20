@@ -9,6 +9,7 @@
 #include <fstream>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -517,7 +518,12 @@ void leverageFlagsHiddenExtrapolation() {
   }
   const std::vector<double> probe{0.5, 0.0, 0.0, 0.5, 0.005, 0.0, 0.5, 0.02, 0.0};
   std::vector<double> remote, lev;
-  const auto y = learner.predict(probe, 3, 6.0, &remote, nullptr, &lev);
+  std::vector<double> se;
+  const auto y = learner.predict(probe, 3, 6.0, &remote, &se, &lev);
+  const double sigma = learner.exportState().at("leaves").at(0).at("residual_std").at(0).get<double>();
+  for (std::size_t i = 0; i < lev.size(); ++i)
+    check(std::abs(se[i] - sigma * std::sqrt(std::max(4.0 / 360.0, lev[i]))) < 1e-12,
+          "local uncertainty grows beyond average leverage, including above one");
   check(lev[0] < 0.1, "a bulk row has a small leverage (" + std::to_string(lev[0]) + ")");
   check(lev[1] > lev[0] && lev[1] < 1.0, "half way to the lone row stays below 1 (" + std::to_string(lev[1]) + ")");
   check(lev[2] > 1.0 && remote[2] < 1.0,
@@ -529,7 +535,47 @@ void leverageFlagsHiddenExtrapolation() {
   check(plain == remote, "asking for leverage changes no other output");
   std::vector<double> restored;
   DomainLearner::fromState(learner.exportState(), true).predict(probe, 3, 6.0, nullptr, nullptr, &restored);
-  check(std::isnan(restored[0]) && std::isnan(restored[2]), "a restored domain has no leverage until it refits");
+  check(std::isnan(restored[0]) && std::isnan(restored[2]), "a compact state has no leverage until it refits");
+  for (bool rows : {false, true}) {
+    const auto state = nlohmann::json::parse(learner.exportState(rows, true).dump());
+    check(state.at("pooled").contains("rows") == rows && state.at("pooled").contains("gram_inverse"),
+          "leverage export is independent of reservoir export");
+    for (bool frozen : {false, true}) {
+      auto replay = DomainLearner::fromState(state, frozen);
+      std::vector<double> restoredStd;
+      const auto values = replay.predict(probe, 3, 6.0, nullptr, &restoredStd, &restored);
+      check(restoredStd == se, "restored fit reproduces local uncertainty");
+      check(restored == lev && values == y, "restored fit reproduces every leverage and prediction before refitting");
+      check(replay.exportState(rows, true) == state, "predict preserves the restored statistics");
+    }
+  }
+  for (const auto& bad : {nlohmann::json::array({1.0}), nlohmann::json(std::vector<double>(16, 0.0)),
+                          nlohmann::json(std::vector<double>(16, std::numeric_limits<double>::infinity()))}) {
+    auto state = learner.exportState(false, true);
+    state["leaves"][0]["gram_inverse"] = bad;
+    bool rejected = false;
+    try { DomainLearner::fromState(state, true); } catch (const std::invalid_argument&) { rejected = true; }
+    check(rejected, "reject malformed fit statistics");
+  }
+}
+
+void leverageFollowsActiveBasis() {
+  auto o = baseOptions();
+  o.capacity.basisDegree = 2;
+  o.capacity.maxDomains = 1;
+  DomainLearner learner(o);
+  Rng rng{112};
+  const std::vector<double> probe{0.25, 0.7};
+  for (int step = 0; step < 2; ++step) {
+    learner.update(makeBatch(rng, 16, step));
+    const auto state = learner.exportState(false, true);
+    const auto& gram = state.at("leaves").at(0).at("gram_inverse");
+    check(gram.size() == (step == 0 ? 9 : 36), "the exported matrix follows affine then full quadratic fits");
+    std::vector<double> live, replay;
+    learner.predict(probe, 1, step, nullptr, nullptr, &live);
+    DomainLearner::fromState(state, true).predict(probe, 1, step, nullptr, nullptr, &replay);
+    check(live == replay && std::isfinite(live[0]), "reduced and full fits both restore their leverage");
+  }
 }
 
 int main(int argc, char** argv) {
@@ -542,6 +588,7 @@ int main(int argc, char** argv) {
   stationaryReservoir();
   meanStandardError();
   leverageFlagsHiddenExtrapolation();
+  leverageFollowsActiveBasis();
   largeDensityPopulation();
   capacity();
   invalid();

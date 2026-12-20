@@ -14,9 +14,8 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 [implementation route](../../ROADMAP.md#implementation-route). When an item lands, delete it here, add a
 dated record below, and queue its residuals in the same change.
 
-- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. The furnace now does in every window, also on each method's own cells (2026-12-05: heating 39.9 K, 14.3 K on the set operator's cells against its 17.4 K). The lamp now does too in every window (2026-12-08, leverage abstention: 0.141 / 0.016 / 0.0065 K against the best full-coverage method's 0.175 / 0.033 / 0.016 K; middle window was 0.0975 K). Left: on the learned operator's own cells the lamp's arbitration still loses narrowly in the first window (0.0552 against 0.0548 K, where it won before at 0.0538 against 0.0546) and the last (0.0013 against 0.0012 K). Candidates: per-domain policies instead of one global policy; a leverage-aware error law (the arbiter's error laws do not yet see a method's leverage). A consensus guard (triangle-inequality contradiction → median prior) is a measured negative result. ([detail](#2026-12-08--leverage-abstention-of-the-learned-operator))
+- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Local error-law uncertainty fixes both opening own-cell losses (2026-12-20). Left on defaults: lamp last window 0.001214 vs 0.001194 K on learned cells, furnace last 0.004844 vs 0.004765 K on all cells. At 318 K frozen, win the opening window and the run (0.06424 vs 0.06293 K). At 1820 K frozen, retain the overall win and close all three phase losses. Investigate ranking conditional on candidate availability and phase, including where all restored error laws are remote. The consensus guard was a measured negative result. ([detail](#2026-12-20-field-transfer))
 - **P2** · R3 · Open question: should continuum fields emerge from the engine? Scenarios no longer declare fields (2026-11-20); only validation companions do, to grade. If fields should emerge, the engine would derive them from the declared materials, composition and structure: the region and cells from geometry volumes (the canonical config carries their shapes, placements and materials), the transport properties from the cascade over the Geant4 base, and the exchanges from contacts and conditions. The validation declarations would then grade that emergent field. Decide with the owner first. ([detail](AGENTS.md#points-to-keep-stable))
-- **P2** · R4 · Held-out grading on the scenarios. Export and frozen restore now exist (`export_state`, `options.warm_start`, 2026-11-20). Run the lamp (heater 318 K) and the furnace (1820 K) from a state exported on their default conditions as the gate-2 evidence. ([detail](#promotion-gates))
 - **P2** · R4 · The `learned_operator` forgets (default `DomainLearner` forgetting), so an exported state covers only the late phase it saw last. Deployed frozen on its own regime, it predicted 14% of cells in the opening window, against 51% while it was learning; it abstained on the rest. Its law is time-invariant by design (`tendencyPredictor` off), so give it a stationary reservoir. That changes the pinned lamp and furnace records, which must be re-pinned in the same change. ([detail](AGENTS.md#cross-run-state-2026-11-20))
 - **P2** · R4 · Teacher-only grading. On the lamp and the furnace, the reference is the scenario's own authored column or operator output. The `learned_operator`'s wins (0.067 K lamp, 2.3 K furnace on its cells) therefore measure how well it distils that teacher, not physical accuracy. The summary labels them since 2026-12-03 (`reference_kind: "teacher"`, `independent_anchor: false`, [record](#2026-12-03--convective-walls-and-the-reference-kind)). Remaining: add a teacher-free score next to them: twin self-consistency for every method, or a Geant4/measured anchor where one exists. Gate 4 (independent anchor) still blocks adoption until then. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
 - **P2** · R4 · Twin evidence is biased high. The self-consistency twin is coarser than the main lattice (`twin_ratio` default 1.5, `FieldMethods.hpp`), so the twin-vs-main difference overstates the main lattice's own error. Where no reference exists, that biases the arbiter against the lattice methods. Estimate the main lattice's error instead, for example with a Richardson-style correction from two twin ratios or a finer twin on a sub-window, and check on the lamp that the corrected estimate tracks the reference-graded error. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
@@ -49,10 +48,44 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · A cascade output for the carrier's own viscosity: the lamp's declaration borrows the effective dynamic viscosity that drives wax drag. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
 - **P2** · R7 · Cost: the convective lattice dominates (3.9·10⁸ cell-steps on the lamp) yet is selected for 1–3 % of cells. Its free-fall timestep bound is ≈50× more conservative than the observed flow (Mach 0.0026). Add a deterministic, observed-Mach-controlled dt and kernel speed-ups (loop fusion, deterministic threading). Consider letting the arbiter's evidence pause a method that has not been selected for many calls, with a periodic probe. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
 - **P2** · R5 · Temporal convergence of the convective lattice (Mach target 0.15 → 0.075) since the staggered-mode fix, and an independent 3D convection anchor with uncertainty at the lamp's aspect ratio. ([detail](#promotion-gates))
-- **P3** · R5 · Lattice clocks start at 0: `LatticeRun::time` (the convective, conductive and Dirichlet lattices) is 0 when built, so a field first declared at t > 0 integrates from 0 to t on its first call while every other method starts from the declared state. `lattice_shallow_water` starts at the first call's time (2026-12-05, tested). Check the lamp's and the furnace's first `time_s`; if either is positive, start the lattices there and re-pin their records in the same change. ([detail](#2026-12-05--free-surface-shallow-water-lattice))
 - **P3** · R6 · Studio: show the per-cell selection, method fields, coverage, policies and per-method error domains from the `field_evolution` emits. ([detail](AGENTS.md#source-map))
 - **P3** · R5 · Measure the residual after overlap nudging on non-aligned grids in the lamp and furnace, including the convective twin, and compare it with their graded one-step error before changing the correction. ([detail](#overlap-projection-and-nudging))
 - **gated** · Adoption (owner): once the gates below pass, decide whether a scenario such as the lamp adopts the engine's arbitrated `field` instead of its authored column, retiring the column to a validation reference through the [migration ledger](../../scenarios/migrations/ROADMAP.md). ([detail](#promotion-gates))
+
+<a name="2026-12-20-field-transfer"></a>
+
+## 2026-12-20 — Local uncertainty and frozen field transfer
+
+- [x] A high-leverage error estimate now widens the margin for leaving the leader.
+  On the lamp at 50 s the leader's error law had h ≈ 3.9·10⁸ on cell 0. The earlier
+  switch to persistence cost 0.535 K vs the leader's 0.003 K. Under the pinned budget,
+  default lamp opening RMSE on the learned operator's cells fell from 0.055206 to 0.040105 K
+  vs 0.054796 K. Furnace opening on those cells fell from 5.96346 to 5.94726 vs 5.94886 K.
+  The original furnace result rounded away a final-window loss. Ordinary emits in both
+  full runs matched the pre-change baseline byte for byte.
+- [x] Field exports retain the learned operator's leverage guard and each error law's fit
+  statistics independently of training rows. Both validation companions support frozen
+  transfer. `trech_field_evolution_invariant` verifies no feedback or change in saved
+  state. The [comparison script](../../../scripts/validate_field_transfer.py) checks population,
+  budget, teacher labels and exact state equality. Results in K under the pinned 300 GFLOPS
+  budget, **arbitrated / best full-coverage RMSE**, one-step teacher agreement:
+
+| Run | Overall | Opening | Middle | Last |
+| --- | --- | --- | --- | --- |
+| Lamp 333.15 K learning | 0.08039 / 0.12716 | 0.13825 / 0.17522 | 0.01521 / 0.03288 | 0.006701 / 0.016294 |
+| Lamp 318 K frozen | 0.06424 / 0.06293 | 0.11029 / 0.09838 | 0.01227 / 0.01777 | 0.008175 / 0.010625 |
+| Furnace 1750 K learning | 23.027 / 28.304 | 39.882 / 49.022 | 0.38918 / 0.49655 | 0.004844 / 0.004765 |
+| Furnace 1820 K frozen | 14.287 / 14.842 | 23.176 / 19.180 | 6.886 / 0.250 | 5.273 / 0.00000732 |
+
+- [x] Gate 2 on the whole run passes for the furnace only. The best full method in both
+  frozen runs is the set operator. Persistence gives 0.1934 and 29.975 K. Both restored
+  policies stayed on the recent leader with the median prior in unseen contexts (0.24%
+  of lamp selections, 58.32% of furnace selections). Frozen lamp leverage abstention
+  fired on 3.24% of predictions. Phase gaps remain P1 above. Neither teacher is an
+  independent anchor.
+- [x] Both defaults start at t = 0. A positive first timestamp now sets the thermal
+  lattices' and twin's clocks. `trech_field_evolution_walls` compares a 32 s start
+  with a zero start, including the twin difference and the analytic wall solution.
 
 ## 2026-12-08 — Leverage abstention of the learned operator
 
@@ -74,10 +107,8 @@ dated record below, and queue its residuals in the same change.
   cell predictions. Furnace unchanged (run 23.03 K, windows 39.88 / 0.392 / 0.0048 K; it never
   fired). `trech_domain_learner` gains the lamp's geometry as a test (leverage 4.0 > 1 at
   remoteness 0.58). The field-evolution CTests pass unchanged.
-- [ ] A restored (frozen) learned operator has no leverage until it refits, so a deployed one
-  does not use the test; exporting the Gram inverse would change saved states.
-- [ ] The first window's own-cell comparison with the learned operator now loses narrowly (P1
-  above).
+- [x] Frozen leverage and the opening own-cell loss were addressed in the
+  [2026-12-20 comparison](#2026-12-20-field-transfer).
 
 ## 2026-12-05 — Phase arbitration: evidence count and zero-interval calls
 
@@ -394,7 +425,7 @@ checkout:
   - applying the median fallback in-run regressed the frozen-reference and registered-method
     cases.
 - Residuals (queued above): the operator's exported support covers only its late phase; the
-  scenarios' held-out runs are still to do; the test runtime has doubled.
+  scenarios' held-out runs are [recorded above](#2026-12-20-field-transfer).
 
 ## 2026-11-18 · Lattice module, native kernel and lava-lamp companion
 

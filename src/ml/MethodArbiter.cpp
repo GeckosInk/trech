@@ -420,7 +420,7 @@ bool MethodArbiter::frozen() const { return impl_->frozen; }
 nlohmann::json MethodArbiter::exportState(bool includeRows) const {
   const auto& s = *impl_;
   nlohmann::json learners = nlohmann::json::array();
-  for (const auto& l : s.learners) learners.push_back(l->exportState(includeRows));
+  for (const auto& l : s.learners) learners.push_back(l->exportState(includeRows, true));
   return {{"format", "trech_method_arbiter_v1"},
           {"options", {{"methods", s.o.methods}, {"features", s.o.features}, {"outputs", s.o.outputs},
                        {"fallback", s.o.methods[s.fallback]}, {"min_elements", s.o.minElements},

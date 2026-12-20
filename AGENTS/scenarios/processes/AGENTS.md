@@ -4,6 +4,12 @@
 
 Related owners: [Learned state and pair operators](../../engine/operators/AGENTS.md) · [Independent process references](../references/AGENTS.md) · [Recorded process and scalar views](../../studio/processes/AGENTS.md).
 
+For field validation, `export_field_state=true` adds the learned state to the final
+`field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
+disabled. Both require `engine_field_evolution=true` and leave the furnace's own state
+untouched. The [transfer check](../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
+grades against the furnace's teacher at 1820 K.
+
 The glass furnace can emit `domain_discovery` per frame with `detect_domains=true`. It uses
 the last thermal substep's input temperature, melt fraction and converted-silica fraction. With
 `grouping=domain` the detector subdivides the thermal router's per-cell assignments.
