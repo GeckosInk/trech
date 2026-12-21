@@ -13,7 +13,7 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 dated record below, and queue its residuals in the same change.
 
 - **P1** · R3 · Magnetic-resonance forward dynamics migration (ledger row 3) and a proton density → image cascade (inference queue). (owned by the [scenarios/migrations queue](../migrations/ROADMAP.md#priority-queue))
-- **P3** · R2 · T1/T2-weighted sequences (needs a Geant4-anchored relaxation proxy), real BrainWeb ingestion, non-Cartesian trajectories. Spin-warp phase encoding landed 2026-11-28, the 2D radial comparison 2026-12-04 and the 3D radial (kooshball) comparison 2026-12-08. The iterative (Toeplitz conjugate-gradient) radial reconstruction landed 2026-12-09 (3D 48³ r 0.979 against Cartesian 0.986), and the gridded non-uniform FFT for the radial encoding, adjoint and Toeplitz kernel on 2026-12-14 (48³ in 4.4 s instead of about 25 s; 64³ and 96³ now run). On 2026-12-16 the 3D radial acquisition took the Cartesian receiver noise (it had 3.9× more per sample at 96³) and the comparison gained a Cartesian reference restricted to the spokes' ball: radial is coverage-limited up to 24³ (0.965 against 0.966). Open: the reconstruction loss from 48³ up (96³: iterative 0.977 against 0.991 within the ball; a circulant preconditioner and decay modelling were measured and rejected; try a regularised or weighted least-squares stop, or a finer reconstruction grid), grids beyond 96³ (4 GB peak memory there: a smaller padding with a wider kernel, or single precision, each checked against the direct sums), spiral and stack-of-stars trajectories. ([detail](#magnetic-resonance-mrinmr-track--standing-objective))
+- **P3** · R2 · T1/T2-weighted sequences (needs a Geant4-anchored relaxation proxy), real BrainWeb ingestion, non-Cartesian trajectories. Spin-warp phase encoding landed 2026-11-28, the 2D radial comparison 2026-12-04 and the 3D radial (kooshball) comparison 2026-12-08. The iterative (Toeplitz conjugate-gradient) radial reconstruction landed 2026-12-09 (3D 48³ r 0.979 against Cartesian 0.986), and the gridded non-uniform FFT for the radial encoding, adjoint and Toeplitz kernel on 2026-12-14 (48³ in 4.4 s instead of about 25 s; 64³ and 96³ now run). On 2026-12-16 the 3D radial acquisition took the Cartesian receiver noise (it had 3.9× more per sample at 96³) and the comparison gained a Cartesian reference restricted to the spokes' ball: radial is coverage-limited up to 24³ (0.965 against 0.966). The stack-of-stars comparison landed 2026-12-21: its iterative image stays within 0.001 of the Cartesian samples inside its cylinder from 48³ to 96³ (96³: 0.989 against 0.990, 7 iterations) with the same solver and about as many samples as the kooshball. Open: the kooshball's reconstruction loss from 48³ up (96³: iterative 0.977 against 0.991 within the ball, 36 iterations), which the stack shows comes from its 3D radial sampling, not from the solver (a circulant preconditioner and decay modelling were measured and rejected; try a weighted least-squares stop that accounts for the 1/r² density, or a finer reconstruction grid); grids beyond 96³ (4 GB peak memory there for both 3D trajectories: a smaller padding with a wider kernel, or single precision, each checked against the direct sums); spiral trajectories; golden-angle rotation of the stack's spokes between partitions (they share their angles today). ([detail](#magnetic-resonance-mrinmr-track--standing-objective))
 - **gated** · R6 · Recapture the README brain GIF and catalog thumbnail with the spin-warp acquisition (they still show the FFT-of-phantom pipeline). ([detail](#magnetic-resonance-mrinmr-track--standing-objective))
 
 ## Magnetic-resonance (MRI/NMR) track — standing objective
@@ -133,6 +133,25 @@ is used only to grade the gap-to-truth.
   driver passes 9/9 at 24³, 48³, 64³ and 96³. Tests: `tests/test_mr_brain_acquisition.py` (20,
   two new: shared noise measured on both acquisitions, the ball and its coverage of every spoke;
   the 3D archive replay adds the ball reconstruction).
+- **[stack-of-stars comparison landed 2026-12-21]** `--stack-of-stars-size n`
+  (`stack_of_stars_encoding`): the 2D comparison's 2⌈πn/4⌉ spokes of n + 1 samples on each of n
+  Cartesian kz partitions, phase encoded like the Cartesian 3D acquisition, 2D |r| density
+  compensation, the same receiver noise, NUFFT, adjoint and Toeplitz conjugate gradients as the
+  kooshball. `within_cylinder` (the Cartesian samples within n/2 steps of the kz axis, π/4 of the
+  cube) is its coverage reference. The NUFFT check now includes the echo partition
+  (`stack_check_spokes`), so its error is relative to the DC sample (5e-8 samples, 4e-7 adjoint).
+  Adjoint / iterative (iterations) / Cartesian / cylinder with Geant4 proton densities: 16³
+  0.964 / 0.983 (3) / 0.976 / 0.976, 24³ 0.956 / 0.976 (4) / 0.973 / 0.969, 48³ 0.966 / 0.989 (6)
+  / 0.986 / 0.989, 64³ 0.966 / 0.988 (6) / 0.987 / 0.989, 96³ 0.966 / 0.989 (7) / 0.988 / 0.990
+  (38 s, 4.2 GB). The iterative image reaches its coverage reference, where the kooshball with
+  about as many samples trails its ball by 0.010–0.014 after 24–36 iterations, so that loss is
+  the kooshball's 3D radial sampling. Its lead over the noisy Cartesian image at 16³ and 24³
+  comes from noise, not coverage: 1.7× as many samples at the same per-sample noise (a longer
+  scan) and the discrepancy stop. Without noise it stays at or below the Cartesian image (16³
+  converged 0.986 against 0.989). Tests: `tests/test_mr_brain_acquisition.py` (26, six new: the
+  partition layout and cylinder, samples against direct sums, point registration, the cylinder
+  reference, archive replay, and stack against kooshball at equal samples with the noise-free
+  Cartesian bound).
 - **[optional future]** T1/T2-weighted sequences (relaxation contrast, needs a Geant4-anchored
-  relaxation proxy), real BrainWeb data ingestion and spiral or stack-of-stars trajectories
-  remain open MRI extensions.
+  relaxation proxy), real BrainWeb data ingestion and spiral trajectories remain open MRI
+  extensions.

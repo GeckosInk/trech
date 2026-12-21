@@ -16,6 +16,9 @@ the protocol implies. These checks need only numpy (no Geant4 run):
   reconstruction stops by the discrepancy principle and beats the density-compensated adjoint;
 - 3D radial and Cartesian samples carry the same receiver noise (one receiver, one bandwidth),
   and the comparison's within-sphere Cartesian reference keeps exactly the ball the spokes cover;
+- a stack of stars puts the 2D spokes on the Cartesian kz partitions, its samples are the direct
+  voxel sums, its adjoint registers an off-centre point, its within-cylinder Cartesian reference
+  keeps exactly the cylinder it covers, and its comparison archive replays both reconstructions;
 - the gridded non-uniform FFT (mr_nufft) matches the direct sums to 1e-6 of the largest value
   on off-grid samples (2D and 3D, odd and even grids), its adjoint is the exact adjoint, and the
   comparisons record that check and reconstruct the same images as the direct sums.
@@ -324,6 +327,112 @@ class AcquisitionTests(unittest.TestCase):
             self.assertGreater(solve["phantom_corr"], comparison["recon_phantom_corr"])
             check = comparison["encoding"]["check"]
             self.assertLess(max(check["encode_max_relative_error"], check["adjoint_max_relative_error"]), 1e-6)
+
+    def test_stack_of_stars_puts_2d_spokes_on_cartesian_partitions(self):
+        n, fov = 16, 48.0
+        kxyz, weights, times, gradient = mr.stack_of_stars_encoding(n, fov, QUIET)
+        kxy, weights_2d, times_2d, gradient_2d = mr.radial_encoding(n, fov, QUIET)
+        spokes = kxy.shape[0]
+        self.assertEqual(kxyz.shape, (n * spokes, n + 1, 3))
+        np.testing.assert_array_equal(weights, weights_2d)
+        np.testing.assert_array_equal(times, times_2d)
+        self.assertEqual(gradient, gradient_2d)
+        # Partition q holds every 2D spoke at kz = (q - n/2) / FOV, the Cartesian phase-encode grid.
+        k_step = 1.0 / (fov * 1e-3)
+        for q in (0, n // 2, n - 1):
+            block = kxyz[q * spokes:(q + 1) * spokes]
+            np.testing.assert_array_equal(block[..., :2], kxy)
+            np.testing.assert_allclose(block[..., 2], (q - n // 2) * k_step, rtol=1e-12)
+        # The echo partition passes through k = 0; no sample leaves the cylinder of radius n/2 steps.
+        np.testing.assert_array_equal(kxyz[(n // 2) * spokes:(n // 2 + 1) * spokes, n // 2], 0.0)
+        radius = np.linalg.norm(kxyz[..., :2], axis=-1) / k_step
+        self.assertLessEqual(radius.max(), n / 2 + 1e-9)
+        with self.assertRaisesRegex(ValueError, "even integer"):
+            mr.stack_of_stars_encoding(15, 180.)
+
+    def test_stack_of_stars_samples_match_direct_voxel_sums(self):
+        n, fov = 8, 40.0
+        axis = mr.scanner_axis(n, fov)
+        kxyz, _, times, _ = mr.stack_of_stars_encoding(n, fov, QUIET)
+        rho = np.random.default_rng(4).random((n, n, n))
+        X, Y, Z = np.meshgrid(axis, axis, axis, indexing="ij")
+        for index in (3, 5 * (kxyz.shape[0] // n) + 2):
+            kx, ky, kz = kxyz[index, 1]
+            expected = np.sum(rho * np.exp(-2j * np.pi * 1e-3 * (kx * X + ky * Y + kz * Z)))
+            for method, atol in (("direct", 1e-10), ("nufft", 1e-6 * rho.sum())):
+                signal = mr.acquire_radial_3d(rho, axis, kxyz, times, QUIET, method=method)
+                np.testing.assert_allclose(signal[index, 1], expected, atol=atol)
+
+    def test_stack_of_stars_adjoint_registers_asymmetric_point(self):
+        n, fov = 16, 64.0
+        axis = mr.scanner_axis(n, fov)
+        kxyz, weights, times, _ = mr.stack_of_stars_encoding(n, fov, QUIET)
+        rho = np.zeros((n, n, n))
+        rho[3, 11, 6] = 1.0
+        signal = mr.acquire_radial_3d(rho, axis, kxyz, times, QUIET)
+        recon = mr.reconstruct_radial_3d(signal, kxyz, weights, axis)
+        self.assertEqual(np.unravel_index(recon.argmax(), recon.shape), (3, 11, 6))
+
+    def test_within_cylinder_keeps_the_cylinder_the_stack_covers(self):
+        n = 16
+        kept = mr.within_cylinder(np.ones((n, n, n), dtype=complex))
+        self.assertEqual(kept[0, n // 2, 0], 1.0)                    # on the in-plane edge, any kz
+        self.assertEqual(kept[0, 0, n // 2], 0.0)                    # an in-plane corner
+        np.testing.assert_array_equal(kept[..., 0], kept[..., n // 2])  # the same disc on every partition
+        self.assertLess(abs(np.count_nonzero(kept) / kept.size - np.pi / 4), 0.04)  # cylinder / cube
+
+    def test_stack_of_stars_comparison_archives_samples_and_phantom(self):
+        proton = dict(csf=1., fat=.96, grey=.84, muscle=.68, white=.67, skull=.14, air=.001)
+        with tempfile.TemporaryDirectory() as output:
+            path = Path(output) / "stack.npz"
+            comparison = mr.stack_of_stars_comparison(16, 180.0, proton, 1.0, path)
+            self.assertEqual(comparison["role"], "validation")
+            self.assertEqual(comparison["samples"], 16 * comparison["spokes_per_partition"] * 17)
+            self.assertGreater(comparison["recon_phantom_corr"], .94)
+            with np.load(path) as arrays:
+                method = str(arrays["encoding_method"])
+                actual = mr.reconstruct_radial_3d(arrays["samples"], arrays["kxyz_per_m"],
+                                                   arrays["radial_weights"], arrays["axis_mm"], method)
+                np.testing.assert_array_equal(arrays["reconstruction"], actual)
+                iterative, _ = mr.reconstruct_radial_iterative(
+                    arrays["samples"], arrays["kxyz_per_m"], arrays["axis_mm"],
+                    mr.radial_noise_sigma(arrays["samples"], 3), method=method)
+                np.testing.assert_array_equal(arrays["iterative_reconstruction"], iterative)
+                cylinder = mr.reconstruct(mr.within_cylinder(mr.acquire(*self._volume(16), 180.0, 16)))
+                np.testing.assert_array_equal(arrays["cartesian_within_cylinder_reconstruction"], cylinder)
+            solve = comparison["iterative"]
+            self.assertEqual(solve["stopped_by"], "discrepancy")
+            self.assertGreater(solve["phantom_corr"], comparison["recon_phantom_corr"])
+            # The NUFFT check includes the echo partition, so its error is relative to the DC sample.
+            check = comparison["encoding"]["check"]
+            self.assertIn(8 * comparison["spokes_per_partition"], check["spokes"])
+            self.assertLess(max(check["encode_max_relative_error"], check["adjoint_max_relative_error"]), 1e-6)
+
+    def test_stack_of_stars_beats_the_kooshball_at_equal_samples_but_not_noise_free_cartesian(self):
+        # Same object, same receiver: the stack covers pi/4 of the Cartesian cube (the kooshball
+        # pi/6) with about as many samples, so its iterative image is the better one. Without
+        # noise it stays at or below the Cartesian image: any lead over the noisy Cartesian image
+        # comes from its 1.7x more samples and the early stop, not from its coverage.
+        n, fov = 16, 180.0
+        (rho,) = self._volume(n)
+        fine = mr.scanner_axis(n, fov, mr.PROTOCOL["object_oversample"])
+        axis = mr.scanner_axis(n, fov)
+        truth = mr.block_mean(rho, mr.PROTOCOL["object_oversample"])
+        corr = lambda image: np.corrcoef(truth.ravel(), image.ravel())[0, 1]
+        stack_k, _, stack_t, _ = mr.stack_of_stars_encoding(n, fov)
+        koosh_k, _, koosh_t, _ = mr.radial_encoding_3d(n, fov)
+        self.assertLess(abs(stack_k.shape[0] * stack_k.shape[1] / (koosh_k.shape[0] * koosh_k.shape[1]) - 1), 0.05)
+        images = {}
+        for name, k, t in (("stack", stack_k, stack_t), ("koosh", koosh_k, koosh_t)):
+            samples = mr.acquire_radial_3d(rho, fine, k, t)
+            images[name], _ = mr.reconstruct_radial_iterative(samples, k, axis, mr.radial_noise_sigma(samples, 3))
+        self.assertGreater(corr(images["stack"]), corr(images["koosh"]) + 0.003)
+        quiet = dict(mr.PROTOCOL, noise_fraction=0.0)
+        cartesian = corr(mr.reconstruct(mr.acquire(rho, fov, n, quiet)))
+        samples = mr.acquire_radial_3d(rho, fine, stack_k, stack_t, quiet)
+        converged, record = mr.reconstruct_radial_iterative(samples, stack_k, axis, 1e-30, max_iterations=30)
+        self.assertEqual(record["stopped_by"], "max_iterations")
+        self.assertLessEqual(corr(converged), cartesian)
 
     def test_nufft_matches_direct_sums_and_is_its_own_exact_adjoint(self):
         rng = np.random.default_rng(5)

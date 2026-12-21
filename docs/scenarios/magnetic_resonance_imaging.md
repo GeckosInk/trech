@@ -221,6 +221,60 @@ both methods), that an off-centre point reconstructs on its own voxel, that the 
 both reconstructions, and that the NUFFT matches the direct sums on off-grid samples in 2D and 3D
 and is the exact adjoint of itself.
 
+### Stack-of-stars comparison
+
+Add `--stack-of-stars-size 48` to acquire the volumetric phantom as a *stack of stars*, a
+common clinical 3D trajectory (for example in free-breathing abdominal scans). It mixes the two
+acquisitions above:
+
+- along z it is Cartesian: a phase-encode gradient Gz, stepped for a fixed time before each
+  readout, selects one of n k-space *partitions* (kz planes), exactly as the Cartesian 3D
+  acquisition does;
+- within each partition it is radial: the same 2⌈πn/4⌉ full spokes through the centre as the
+  2D radial comparison, at the same angles on every partition.
+
+So every partition is a 2D radial image of one kz plane. Samples crowd near the kz axis as 1/r,
+not 1/r² as in a kooshball, and the density compensation is the 2D weight |r|. The spokes reach
+n/2 steps from the kz axis on every partition, a cylinder that holds π/4 (79%) of the Cartesian
+cube, against π/6 (52%) for the kooshball's ball. The comparison reuses the kooshball's
+machinery unchanged: the shared receiver noise, the NUFFT, the density-compensated adjoint and
+the Toeplitz conjugate gradients with the discrepancy stop.
+
+The run directory gains `mr_brain_stack_of_stars.npz` (samples, `(kx, ky, kz)` coordinates,
+weights, readout times, the phantom, both reconstructions, the Cartesian reconstruction and the
+Cartesian samples restricted to the cylinder, `cartesian_within_cylinder_reconstruction`). The
+`stack_of_stars_comparison` block in `mr_brain_image.json` reports every correlation, the
+partition and spoke counts and the NUFFT check. That check now includes two spokes of the
+partition through the echo (kz = 0). Errors are relative to the largest value checked, and
+without the centre sample that value is small, which inflates them (1e-6 instead of 5e-8 at
+24³). With the Geant4-derived proton densities (2026-12-21, one Apple-silicon core):
+
+| Grid | Spokes per partition | Samples | Adjoint r | Iterative r (iterations) | Cartesian r | Cartesian within the cylinder r | Time |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16³ | 26 | 7,072 | 0.964 | 0.983 (3) | 0.976 | 0.976 | 0.2 s |
+| 24³ | 38 | 22,800 | 0.956 | 0.976 (4) | 0.973 | 0.969 | 0.5 s |
+| 48³ | 76 | 178,752 | 0.966 | 0.989 (6) | 0.986 | 0.989 | 4.1 s |
+| 64³ | 102 | 424,320 | 0.966 | 0.988 (6) | 0.987 | 0.989 | 11 s |
+| 96³ | 152 | 1,415,424 | 0.966 | 0.989 (7) | 0.988 | 0.990 | 38 s, 4.2 GB peak memory |
+
+What the table shows:
+
+- **The solver is not what limits the kooshball.** With about as many samples as the kooshball
+  (1,415,424 against 1,404,269 at 96³), the same conjugate gradients bring the stack within
+  0.001 of its coverage reference in 6 or 7 iterations. The kooshball stays 0.010–0.014 below
+  its ball after 24–36. Its loss therefore comes from sampling k-space along 3D spokes, which
+  leave the outer shells sparse (density 1/r²), not from the reconstruction method.
+- **The lead over Cartesian at 16³ and 24³ is noise, not coverage.** The stack takes about 1.7
+  times as many samples as the Cartesian volume, each with the same receiver noise (a longer
+  scan), and the early stop of the conjugate gradients filters noise. Without noise the
+  converged stack image stays at or below the Cartesian one (16³: 0.986 against 0.989).
+
+The test checks that each partition carries the 2D spokes at the Cartesian kz, that samples equal
+their voxel sums with both methods, that an off-centre point reconstructs on its own voxel, that
+`within_cylinder` keeps exactly the cylinder, that the archive replays both reconstructions, and
+that the stack beats the kooshball at equal samples while staying below the noise-free Cartesian
+image.
+
 ### One receiver noise level
 
 Both acquisitions of a comparison use one receiver sampling at one readout bandwidth, so every
@@ -242,6 +296,7 @@ was given less noise.
 The README brain GIF and the catalog thumbnail were rendered with the earlier FFT-of-phantom
 acquisition; recapturing them is a gated media task. T1/T2-weighted sequences (they need a
 Geant4-anchored relaxation proxy), real BrainWeb ingestion, the remaining 3D reconstruction
-loss from 48³ up (0.010–0.014 below the within-the-ball reference), grids beyond 96³ (memory) and other non-Cartesian trajectories (spirals,
-stack-of-stars) are queued in the
+loss from 48³ up (0.010–0.014 below the within-the-ball reference, which the stack of stars
+shows to be the kooshball's sampling), grids beyond 96³ (memory), golden-angle rotation of the
+stack's spokes between partitions and spiral trajectories are queued in the
 [resonance roadmap](../../AGENTS/scenarios/resonance/ROADMAP.md#priority-queue).

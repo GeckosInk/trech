@@ -32,7 +32,8 @@ Geant4-computed proton (1H) number density:
   5. Write an mr_brain_image aggregate emit under build/dev/out_mr_brain for the validation
      suite (plus a 2D validation figure in the run directory). With --radial-size, also run
      a 2D radial comparison and save its raw samples and image in a NumPy archive; with
-     --radial-3d-size, the same for the volumetric phantom along 3D radial spokes. Each radial
+     --radial-3d-size, the same for the volumetric phantom along 3D radial spokes, and with
+     --stack-of-stars-size along 2D radial spokes stacked on Cartesian kz partitions. Each radial
      comparison reconstructs by the density-compensated adjoint and by Toeplitz
      conjugate-gradient least squares stopped at the declared noise level. Radial samples are
      encoded and back-projected with a gridded non-uniform FFT (mr_nufft.py), checked against
@@ -554,15 +555,18 @@ def within_sphere(k: np.ndarray) -> np.ndarray:
 
 
 def radial_encoding_record(rho: np.ndarray, fine_axis: np.ndarray, axis: np.ndarray,
-                           k_per_m: np.ndarray, method: str, spokes: int = 4) -> dict:
+                           k_per_m: np.ndarray, method: str, spokes: int = 4,
+                           indices: Optional[np.ndarray] = None) -> dict:
     """How a comparison encoded its samples and, for the NUFFT, its measured error.
 
     The NUFFT is checked on every run against the direct sums it replaces, on `spokes` spokes
-    spread over the trajectory: the noise-free encoding of the object, and E^H applied to those
-    samples on the scanner grid. Errors are relative to the largest direct value."""
+    spread over the trajectory (or the given spoke `indices`): the noise-free encoding of the
+    object, and E^H applied to those samples on the scanner grid. Errors are relative to the
+    largest direct value, so the checked spokes should include one through the echo (k = 0)."""
     if method == "direct":
         return {"method": "direct", "description": "explicit voxel sums"}
-    chosen = np.unique(np.linspace(0, k_per_m.shape[0] - 1, spokes).round().astype(int))
+    chosen = (np.unique(np.asarray(indices, dtype=int)) if indices is not None else
+              np.unique(np.linspace(0, k_per_m.shape[0] - 1, spokes).round().astype(int)))
     subset = k_per_m[chosen]
     direct = encode_radial(rho, fine_axis, subset, "direct")
     gridded = encode_radial(rho, fine_axis, subset, "nufft")
@@ -712,6 +716,94 @@ def radial_comparison_3d(n: int, fov_mm: float, proton: dict, ref: float, archiv
     }
 
 
+def stack_of_stars_encoding(
+    n: int, fov_mm: float, protocol: dict = PROTOCOL
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Stack-of-stars: the 2D comparison's radial spokes in (kx, ky) on n Cartesian kz partitions.
+
+    Each partition is phase encoded along z exactly as the Cartesian 3D acquisition encodes it
+    (Gz stepped for tau: kz = (q - n/2) / FOV, q = 0..n-1), then read out along every in-plane
+    spoke of `radial_encoding` (2 ceil(pi n / 4) spokes of n + 1 samples through the echo). The
+    spokes keep the same angles on every partition. Samples are partition-major
+    ([q * spokes + s]) with (kx, ky, kz) in cycles per metre. The sampling density is the 2D
+    radial one in-plane and uniform along kz, so the density compensation is the 2D |r| weight
+    of each spoke sample. The coverage is the cylinder kx^2 + ky^2 <= (n/2)^2 over the whole kz
+    range (`within_cylinder`), pi/4 of the Cartesian cube against pi/6 for a kooshball."""
+    kxy, weights, times, gradient = radial_encoding(n, fov_mm, protocol)
+    enc = encoding(n, fov_mm, protocol)
+    kz = GAMMA_BAR_HZ_PER_T * enc["phase_step_t_per_m"] * enc["phase_steps"] * enc["tau_s"]
+    spokes = kxy.shape[0]
+    kxyz = np.empty((n * spokes, kxy.shape[1], 3))
+    kxyz[..., :2] = np.tile(kxy, (n, 1, 1))
+    kxyz[..., 2] = np.repeat(kz, spokes)[:, None]
+    return kxyz, weights, times, gradient
+
+
+def stack_check_spokes(n: int, spokes: int) -> np.ndarray:
+    """Spokes the stack's NUFFT check compares with the direct sums: two in the echo partition
+    (kz = 0, through k = 0), the first partition's first spoke and one in the last partition."""
+    centre = (n // 2) * spokes
+    return np.array([0, centre, centre + spokes // 2, (n - 1) * spokes + spokes // 4])
+
+
+def within_cylinder(k: np.ndarray) -> np.ndarray:
+    """Cartesian k-space [m, p, q] keeping only samples within n/2 steps of the kz axis: the
+    cylinder a stack-of-stars covers (every kz partition, in-plane radius up to n/2). The
+    cube's edges beyond it hold about 21% of the Cartesian samples."""
+    n = k.shape[0]
+    steps = np.arange(n) - n // 2
+    radius2 = steps[:, None, None] ** 2 + steps[None, :, None] ** 2
+    return np.where(radius2 <= (n / 2) ** 2, k, 0.0)
+
+
+def stack_of_stars_comparison(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
+                              method: str = "nufft") -> dict:
+    """The volumetric phantom acquired as a stack of stars and reconstructed by the adjoint and
+    by Toeplitz conjugate gradients, beside the Cartesian acquisition of the same object and that
+    acquisition restricted to the cylinder the stack covers."""
+    kxyz, weights, times, gradient = stack_of_stars_encoding(n, fov_mm)
+    over = PROTOCOL["object_oversample"]
+    fine_axis = scanner_axis(n, fov_mm, over)
+    lab = build_phantom_3d(n, fov_mm, axis=fine_axis)
+    rho = np.array([proton.get(LAB_TISSUE[i], 0.0) / ref for i in range(len(LAB))])[lab]
+    axis = scanner_axis(n, fov_mm)
+    # One receiver: the 3D Cartesian per-sample noise level (acquire_radial_3d).
+    samples = acquire_radial_3d(rho, fine_axis, kxyz, times, method=method)
+    recon = reconstruct_radial_3d(samples, kxyz, weights, axis, method)
+    iterative, solve = reconstruct_radial_iterative(samples, kxyz, axis, radial_noise_sigma(samples, 3),
+                                                    method=method)
+    truth = block_mean(rho, over)
+    cartesian_k = acquire(rho, fov_mm, n)
+    cartesian = reconstruct(cartesian_k)
+    cartesian_cylinder = reconstruct(within_cylinder(cartesian_k))
+    np.savez_compressed(archive, reconstruction=recon, phantom=truth, axis_mm=axis,
+                        kxyz_per_m=kxyz, samples=samples, radial_weights=weights,
+                        readout_times_s=times, cartesian_reconstruction=cartesian,
+                        cartesian_within_cylinder_reconstruction=cartesian_cylinder,
+                        iterative_reconstruction=iterative, encoding_method=method)
+    spokes = int(kxyz.shape[0]) // n
+    return {
+        "role": "validation", "trajectory": "stack of stars (2D radial spokes on Cartesian kz partitions)",
+        "reconstruction": "density-compensated adjoint", "grid": n, "object_grid": n * over,
+        "encoding": radial_encoding_record(rho, fine_axis, axis, kxyz, method,
+                                           indices=stack_check_spokes(n, kxyz.shape[0] // n)),
+        "fov_mm": fov_mm, "partitions": n, "spokes_per_partition": spokes,
+        "samples_per_spoke": int(kxyz.shape[1]),
+        "samples": int(samples.size), "cartesian_samples": int(n ** 3),
+        "readout_gradient_mt_per_m": gradient * 1e3, "gamma_bar_hz_per_t": GAMMA_BAR_HZ_PER_T,
+        "readout_bandwidth_hz": PROTOCOL["readout_bandwidth_hz"], "echo_time_ms": PROTOCOL["echo_time_ms"],
+        "readout_decay_ms": PROTOCOL["readout_decay_ms"], "noise_fraction": PROTOCOL["noise_fraction"],
+        "receiver_seed": RECEIVER_SEED,
+        "recon_phantom_corr": float(np.corrcoef(truth.ravel(), recon.ravel())[0, 1]),
+        "cartesian_phantom_corr": float(np.corrcoef(truth.ravel(), cartesian.ravel())[0, 1]),
+        "cartesian_within_cylinder_corr": float(np.corrcoef(truth.ravel(), cartesian_cylinder.ravel())[0, 1]),
+        "receiver_noise_sigma": radial_noise_sigma(samples, 3),
+        "iterative": dict(solve, reconstruction="Toeplitz conjugate-gradient least squares",
+                          phantom_corr=float(np.corrcoef(truth.ravel(), iterative.ravel())[0, 1])),
+        "archive": archive.name,
+    }
+
+
 def _encoding_note(radial: dict) -> str:
     check = radial["encoding"].get("check")
     if not check:
@@ -842,6 +934,9 @@ def main() -> int:
     ap.add_argument("--radial-size", type=int, help="also save a 2D radial comparison on an even grid (at least 8)")
     ap.add_argument("--radial-3d-size", type=int,
                     help="also save a 3D radial (kooshball) comparison on an even grid (at least 8)")
+    ap.add_argument("--stack-of-stars-size", type=int,
+                    help="also save a 3D stack-of-stars comparison (2D radial spokes on Cartesian kz "
+                         "partitions) on an even grid (at least 8)")
     ap.add_argument("--radial-encoding", choices=RADIAL_METHODS, default="nufft",
                     help="radial encoding and adjoint: the gridded non-uniform FFT (default) or the "
                          "direct voxel sums it is checked against (n^6 in 3D: 48 takes about 15 s)")
@@ -856,6 +951,11 @@ def main() -> int:
     if args.radial_3d_size is not None:
         try:
             radial_encoding_3d(args.radial_3d_size, args.fov_mm)
+        except ValueError as exc:
+            ap.error(str(exc))
+    if args.stack_of_stars_size is not None:
+        try:
+            stack_of_stars_encoding(args.stack_of_stars_size, args.fov_mm)
         except ValueError as exc:
             ap.error(str(exc))
     RUN_FLAGS[:] = ["--strict-config"] if args.strict_config else []
@@ -1033,6 +1133,10 @@ def main() -> int:
         payload["radial_comparison_3d"] = radial_comparison_3d(
             args.radial_3d_size, args.fov_mm, proton, ref, out_run / "mr_brain_radial_3d.npz",
             args.radial_encoding)
+    if args.stack_of_stars_size is not None:
+        payload["stack_of_stars_comparison"] = stack_of_stars_comparison(
+            args.stack_of_stars_size, args.fov_mm, proton, ref, out_run / "mr_brain_stack_of_stars.npz",
+            args.radial_encoding)
     emit = {"hook": "driver", "tag": "mr_brain_image", "event_id": -1,
             "step_index": -1, "payload": payload}
     (out_run / "trech_hook_emits.jsonl").write_text(json.dumps(emit) + "\n")
@@ -1057,6 +1161,12 @@ def main() -> int:
               f"(Cartesian on the same grid {radial['cartesian_phantom_corr']:.4f}, within the spokes' "
               f"ball {radial['cartesian_within_sphere_corr']:.4f}), iterative "
               f"{radial['iterative']['phantom_corr']:.4f}; {_encoding_note(radial)}; archive {out_run / radial['archive']}")
+    if "stack_of_stars_comparison" in payload:
+        stack = payload["stack_of_stars_comparison"]
+        print(f"stack-of-stars fidelity r = {stack['recon_phantom_corr']:.4f} "
+              f"(Cartesian on the same grid {stack['cartesian_phantom_corr']:.4f}, within the stack's "
+              f"cylinder {stack['cartesian_within_cylinder_corr']:.4f}), iterative "
+              f"{stack['iterative']['phantom_corr']:.4f}; {_encoding_note(stack)}; archive {out_run / stack['archive']}")
     return 0
 
 

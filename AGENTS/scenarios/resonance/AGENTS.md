@@ -68,3 +68,19 @@ radial image is coverage-limited, and from 48³ up the 0.010–0.014 below the b
 reconstruction loss. Rejected remedies (measured): a T. Chan circulant preconditioner (fits
 high-frequency noise before the discrepancy stop; 64³ 0.959 against 0.978) and decay modelling
 (the readout decay varies by under ±2% across a spoke).
+
+`--stack-of-stars-size` (2026-12-21) acquires the volume as a stack of stars
+(`stack_of_stars_encoding`: the 2D comparison's spokes, same angles, on n Cartesian kz
+partitions phase encoded like the Cartesian 3D acquisition; partition-major samples; 2D |r|
+weights). It reuses `acquire_radial_3d`, the NUFFT, the adjoint and the Toeplitz conjugate
+gradients unchanged. `stack_of_stars_comparison` reports adjoint, iterative, Cartesian and
+`cartesian_within_cylinder_corr` (`within_cylinder`: the Cartesian samples within n/2 steps of
+the kz axis) and archives `mr_brain_stack_of_stars.npz`. `radial_encoding_record` takes explicit
+spoke `indices`; the stack checks two spokes of the echo partition (`stack_check_spokes`),
+because a check without the DC sample reports errors relative to a small maximum (1e-6 instead
+of 5e-8). Iterative / Cartesian / cylinder: 16³ 0.983 / 0.976 / 0.976, 24³ 0.976 / 0.973 /
+0.969, 48³ 0.989 / 0.986 / 0.989, 64³ 0.988 / 0.987 / 0.989, 96³ 0.989 / 0.988 / 0.990 in 6–7
+iterations (38 s and 4.2 GB at 96³). So with about as many samples as the kooshball the same
+solver reaches the coverage limit, and the kooshball's 0.010–0.014 is its sampling's loss. The
+lead over the noisy Cartesian image at small grids is noise (1.7× more samples at one
+per-sample level, plus the discrepancy stop); noise-free it stays at or below Cartesian.

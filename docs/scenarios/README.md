@@ -12,7 +12,7 @@ JavaScript bundles, reusable processes, molecular examples and scenario validati
 | [Scenario categories and pruning guide](categories.md) | Groups the bundles by similarity, ranks them by development and validation value, and lists removal candidates and their cost. |
 | [Author a scenario](authoring.md) | Build up from a physical system to a runnable configuration and hooks. |
 | [Gas compression and quantized heat](gas_compression_heat.md) | How compression work disperses into molecular rotational and vibrational levels and then into the walls, how `ctx.react` detailed balance keeps the populations exact, and how the run is graded against the exact quantum isentrope. |
-| [Magnetic resonance imaging](magnetic_resonance_imaging.md) | How the brain phantom acquires Cartesian, 2D radial and 3D radial k-space, how radial data are reconstructed (density-compensated adjoint and iterative least squares), and what its geometry checks grade. |
+| [Magnetic resonance imaging](magnetic_resonance_imaging.md) | How the brain phantom acquires Cartesian, 2D radial, 3D radial and stack-of-stars k-space, how radial data are reconstructed (density-compensated adjoint and iterative least squares), and what its geometry checks grade. |
 | [Molecular series](molecular_series.md) | Scenarios, sources, validation and media regeneration. |
 | [Independent process references](process_references.md) | NaCl interface and airflow comparisons and their limits. |
 | [Scenario bundles](scenario_bundles.md) | Physics roots and presentation/validation companions. |
