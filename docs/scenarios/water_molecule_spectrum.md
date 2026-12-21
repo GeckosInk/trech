@@ -17,8 +17,9 @@ The run measures the molecule's vibrations two ways and grades both against meas
 
 A second stage adds a second molecule and measures the
 [hydrogen-bonded water dimer](#the-hydrogen-bonded-dimer): its structure, how strongly it binds,
-and how the hydrogen bond shifts the vibrations. The final two records test the
-[cyclic trimer](#the-cyclic-trimer) and [water with one deuterium](#mixed-isotope-water).
+and how the hydrogen bond shifts the vibrations. The final three records test the
+[cyclic trimer](#the-cyclic-trimer), [water with one deuterium](#mixed-isotope-water) and the
+[cyclic tetramer](#the-cyclic-tetramer).
 
 ## The force field
 
@@ -137,7 +138,7 @@ The anharmonic shifts the surface produces show where it still falls short:
   needs stretch–stretch cubic terms the field does not have.
 
 Both are queued in the [north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue),
-together with more atoms beyond the trimer and a water operator trained from Geant4 particle data. The surface is
+together with more atoms beyond the tetramer and a water operator trained from Geant4 particle data. The surface is
 still an authored literature force field, the scenario's purity grade stays E (authored forward
 law), and the force loop remains a residual authored law in the
 [migration ledger](../../AGENTS/scenarios/migrations/ROADMAP.md).
@@ -279,6 +280,56 @@ of 73.31 kJ/mol also exceeds the [CCSD(T) quantum calculation](https://doi.org/1
 of 15.8 kcal/mol (66.11 kJ/mol) by 10.9%. The suite reports both gaps separately from
 its six checks on the calculation and ring stability.
 
+## The cyclic tetramer
+
+Since 2026-12-21 a fourth stage builds a ring of four molecules, the next cluster on the way
+from one molecule to liquid water. The run starts the oxygens on a 2.8 Å square, each donating
+one hydrogen to the next. The free hydrogens alternate above and below the oxygen plane
+("up, down, up, down"), the pattern measured for the gas-phase tetramer and called S4 after
+its four-fold rotation-reflection symmetry. The same minimizer then relaxes all 36 coordinates
+without restraints, and every pair interacts, including the two diagonal pairs across the ring.
+This stage draws no random numbers and runs after every earlier stage, so all earlier records
+stay byte-identical.
+
+The minimum keeps the alternating pattern and four equivalent hydrogen bonds:
+
+| Quantity | Run |
+| --- | ---: |
+| Free-H pattern | up, down, up, down |
+| Oxygen out of the mean plane | 0.081 Å |
+| O···O, neighbours / diagonal | 2.698 / 3.809 Å |
+| O–H···O angle | 170.9° |
+| Donated / free O–H | 0.984 / 0.960 Å |
+| Pair energy, neighbours / diagonal | −28.39 / −8.45 kJ/mol each |
+| Well depth De | 123.00 kJ/mol |
+
+The companion checks that the interaction energy equals the sum of the six separately
+evaluated pairs, and that the forces match a numerical energy gradient. The Hessian gives six
+nearly zero rigid motions and 30 positive vibrations for both isotopes; the softest is
+41 cm⁻¹ for (H₂O)₄. The harmonic zero-point correction gives three separation energies:
+
+| Products | (H₂O)₄ D₀, cm⁻¹ | (D₂O)₄ D₀, cm⁻¹ |
+| --- | ---: | ---: |
+| Four free molecules | 7,676 | 8,256 |
+| Trimer and one free molecule | 3,265 | 3,457 |
+| Two dimers | 4,656 | 4,888 |
+
+All three are positive, so the ring is bound against every way of breaking it. The same
+5,000-step trajectory as for the trimer keeps all four links for both isotopes, with the
+energy range below 0.37% of the excitation.
+
+**The ring is closer to the measurement than the trimer.** Its mean O···O spacing, 2.698 Å,
+is 0.092 Å shorter than the [spectroscopic average](https://pmc.ncbi.nlm.nih.gov/articles/PMC58500/)
+of 2.79 Å, and 0.042 Å shorter than the 2.74 Å ab initio minimum that paper quotes. The model
+contracts by 0.040 Å from trimer to tetramer; the measured averages contract by 0.060 Å. Its
+well depth exceeds the [CCSD(T) value](https://doi.org/10.1063/1.4922262) of 27.39 kcal/mol
+(114.60 kJ/mol) by 7.3%, against 10.9% for the trimer. Per hydrogen bond, the model's binding
+grows from 24.4 kJ/mol in the trimer to 30.7 kJ/mol here; CCSD(T) grows from 22.0 to
+28.6 kJ/mol. A fixed-charge model has no three-body term, so this growth comes from the less
+strained ring and the diagonal pairs, not from the polarization that makes real hydrogen bonds
+cooperative. The suite reports these gaps; its seven tetramer checks gate only the calculation
+and the ring's stability.
+
 ## Mixed-isotope water
 
 Replacing one H with D leaves the force field unchanged. For HDO the two stretches
@@ -301,8 +352,8 @@ the harmonic frequencies when H and D exchange positions.
 trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js --events 2000 --output build/dev/out_h2o_molecule
 ```
 
-The full 2,000 ticks are required for all 27 checks of `h2o_molecule_bonds_stable`.
+The full 2,000 ticks are required for all 34 checks of `h2o_molecule_bonds_stable`.
 `trech_hook_emits.jsonl` carries `molecule_summary`, `molecule_spectrum`,
-`molecule_fundamentals`, `dimer_structure`, `dimer_fundamentals`, `trimer_structure` and
-`hdo_fundamentals`, each with its `validation`
+`molecule_fundamentals`, `dimer_structure`, `dimer_fundamentals`, `trimer_structure`,
+`hdo_fundamentals` and `tetramer_structure`, each with its `validation`
 block.

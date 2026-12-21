@@ -41,7 +41,7 @@ never drawn.
 | # | Key | Route | Owning queue | Item |
 | --- | --- | --- | --- | --- |
 | 1 | **P1** | R8 | [engine/formal](AGENTS/engine/formal/ROADMAP.md#priority-queue) | Law inventory, continued. Done: Compton kinematics, Beer–Lambert attenuation, lattice mass conservation, scalar-lattice conservation, `ctx.react` step probabilities, the arbiter's proper squared score. |
-| 2 | **P1** | R2 | [project/north-star](AGENTS/project/north-star/ROADMAP.md#priority-queue) | Sputnik water molecule: more atoms (beyond the cyclic trimer, landed 2026-12-20), on the way to a particle-derived (Geant4-trained) water operator. |
+| 2 | **P1** | R2 | [project/north-star](AGENTS/project/north-star/ROADMAP.md#priority-queue) | Sputnik water molecule: more atoms (beyond the S4 cyclic tetramer, landed 2026-12-21), on the way to a particle-derived (Geant4-trained) water operator. |
 | 3 | **P1** | R2 | [scenarios/fluids](AGENTS/scenarios/fluids/ROADMAP.md#priority-queue) | A particle-derived (Geant4-trained) water operator that freezes, replacing the literature mW potential |
 | 4 | **P1** | R2 | [scenarios/chemistry](AGENTS/scenarios/chemistry/ROADMAP.md#priority-queue) | Next learned lift: geometry/charge/isotope-conditioned electronic and bond response trained on Geant4 particle/ionization histories |
 | 5 | **P1** | R3 | [engine/lattice](AGENTS/engine/lattice/ROADMAP.md#priority-queue) | Make the arbitration beat the best full-coverage single method in every phase, not only overall. |

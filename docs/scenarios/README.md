@@ -17,7 +17,7 @@ JavaScript bundles, reusable processes, molecular examples and scenario validati
 | [Independent process references](process_references.md) | NaCl interface and airflow comparisons and their limits. |
 | [Scenario bundles](scenario_bundles.md) | Physics roots and presentation/validation companions. |
 | [Reusable solution processes](solution_processes.md) | Process-library declarations, model bindings and units. |
-| [Water molecules and clusters](water_molecule_spectrum.md) | One water molecule on an anharmonic valence force field: its 300 K thermal spectrum, its quasi-classical H₂O, D₂O and HDO fundamentals, and how both are graded against measured water. Since 2026-12-19 also the hydrogen-bonded dimer: its structure, binding energy D₀ and red-shifted O–H stretch against measured values. The cyclic trimer tests ring stability and oxygen spacing. |
+| [Water molecules and clusters](water_molecule_spectrum.md) | One water molecule on an anharmonic valence force field: its 300 K thermal spectrum, its quasi-classical H₂O, D₂O and HDO fundamentals, and how both are graded against measured water. Since 2026-12-19 also the hydrogen-bonded dimer: its structure, binding energy D₀ and red-shifted O–H stretch against measured values. The cyclic trimer and, since 2026-12-21, the S4 cyclic tetramer test ring stability, oxygen spacing and well depth. |
 | [Passive membrane efflux](testscenario_efflux.md) | Biological clearance comparison and scenario design. |
 | [Osmotic-dehydration design](testscenario_osmotic-todo.md) | Comparison, validation and membrane teacher harvest. |
 | [Pascal-principle design](testscenario_pascal-todo.md) | Original mechanics validation proposal and acceptance goals. |

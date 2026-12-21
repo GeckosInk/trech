@@ -3765,7 +3765,9 @@ class H2oMoleculeBondsStable(ValidationCase):
         "hydrogen bond, bind heavy water more strongly and red-shift the donated O-H "
         "stretch; its gaps to the measured D0, R(O...O) and red shift are reported. "
         "Check the trimer minimum, fragmentation channels and ring stability for both isotopes, "
-        "plus the HDO fundamentals and invariance to exchanging isotope positions."
+        "the same for the cyclic tetramer (four hydrogen bonds, S4 alternating free H, three "
+        "fragmentation channels), plus the HDO fundamentals and invariance to exchanging isotope "
+        "positions."
     )
     category = "molecule"
 
@@ -3829,6 +3831,14 @@ class H2oMoleculeBondsStable(ValidationCase):
                               f"(measured average {tval.get('measured_mean_r_oo_A', 0):.2f}), "
                               f"De {trimer.get('De_kj_mol', 0):.2f} kJ/mol "
                               f"({100 * tval.get('relative_gap_De_to_quantum', 0):+.1f}% vs CCSD(T))")
+        tetramer = _last_emit_payload(run, "tetramer_structure") or {}
+        qval = tetramer.get("validation") or {}
+        if tetramer:
+            spectrum_text += (f"; tetramer ({tetramer.get('free_h_pattern', '?')}) mean R(O...O) "
+                              f"{tetramer.get('mean_r_oo_A', 0):.3f} A "
+                              f"(measured average {qval.get('measured_mean_r_oo_A', 0):.2f}), "
+                              f"De {tetramer.get('De_kj_mol', 0):.2f} kJ/mol "
+                              f"({100 * qval.get('relative_gap_De_to_quantum', 0):+.1f}% vs CCSD(T))")
         if hdo:
             spectrum_text += "; HDO OD/bend/OH " + "/".join(
                 f"{hdo.get('fundamentals_cm1', {}).get(m, 0):.0f}" for m in
@@ -3870,6 +3880,15 @@ class H2oMoleculeBondsStable(ValidationCase):
                       "trimer_D0_to_dimer_harmonic_cm1": {
                           iso: result.get("D0_to_dimer_harmonic_cm1")
                           for iso, result in trimer.get("isotopologues", {}).items()},
+                      "tetramer_mean_r_oo_A": tetramer.get("mean_r_oo_A"),
+                      "tetramer_r_oo_gap_A": qval.get("mean_r_oo_gap_to_measured_A"),
+                      "tetramer_r_oo_change_from_trimer_A": qval.get("mean_r_oo_change_from_trimer_A"),
+                      "tetramer_De_kj_mol": tetramer.get("De_kj_mol"),
+                      "tetramer_De_gap_to_quantum": qval.get("relative_gap_De_to_quantum"),
+                      "tetramer_free_h_pattern": tetramer.get("free_h_pattern"),
+                      "tetramer_D0_to_trimer_harmonic_cm1": {
+                          iso: result.get("D0_to_trimer_harmonic_cm1")
+                          for iso, result in tetramer.get("isotopologues", {}).items()},
                       "hdo_fundamentals_cm1": hdo.get("fundamentals_cm1"),
                       "hdo_gap_to_measured": hdo.get("validation", {}).get("relative_gap_to_measured")},
             expected="stable_without_exploding (bonds bounded near r0, energy drift <2%); "
@@ -3878,7 +3897,7 @@ class H2oMoleculeBondsStable(ValidationCase):
                      "fundamentals within 2% of measured; dimer forces consistent, converged minimum "
                      "matching the published rigid TIP4P dimer, near-linear hydrogen bond, D0(D2O)2 > "
                      "D0(H2O)2, donated O-H red-shifted, bound and energy-conserving trajectories; "
-                     "stable cyclic trimer, HDO within 2% with isotope-swap symmetry",
+                     "stable cyclic trimer and S4 tetramer, HDO within 2% with isotope-swap symmetry",
             references=["Measured H2O fundamentals 3657/1595/3756 cm-1 and D2O 2672/1178/2788 cm-1 "
                         "(Shimanouchi, NIST CCCBDB)",
                         "Measured harmonic constants (Benedict, Gailar & Plyler 1956)",
@@ -3893,6 +3912,8 @@ class H2oMoleculeBondsStable(ValidationCase):
                         "comparison, not a measurement)",
                         "Water trimer mean O...O 2.85 A (Keutsch & Saykally 2001), CCSD(T)/CBS "
                         "De 15.8 kcal/mol (Miliordos & Xantheas 2015)",
+                        "Water tetramer mean O...O 2.79 A from VRT spectroscopy (Cruzan et al. 1996, via "
+                        "Keutsch & Saykally 2001), CCSD(T)/CBS De 27.39 kcal/mol (Miliordos & Xantheas 2015)",
                         "HDO gas IR (NIST Chemistry WebBook, Water-d, Shimanouchi 1972)"])
 
 

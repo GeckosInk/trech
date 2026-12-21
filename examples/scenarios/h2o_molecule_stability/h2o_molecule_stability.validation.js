@@ -21,7 +21,7 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     }
   ],
   "family_case": "h2o_molecule_bonds_stable",
-  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated. The cyclic trimer must be a mechanically stable minimum with three hydrogen bonds and remain bound in both isotope runs. HDO must reproduce gas-phase fundamentals within 2% and preserve harmonic modes when the isotope positions swap.",
+  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated. The cyclic trimer must be a mechanically stable minimum with three hydrogen bonds and remain bound in both isotope runs; the cyclic tetramer likewise with four hydrogen bonds, the S4 alternating free-H pattern, and positive D0 into monomers, a trimer plus a monomer, and two dimers. HDO must reproduce gas-phase fundamentals within 2% and preserve harmonic modes when the isotope positions swap.",
   "family_checks": [
     {"id": "stable_without_exploding", "tag": "molecule_summary", "field": "validation.stable_without_exploding", "op": "eq", "expected": true},
     {"id": "md_matches_force_field_modes", "tag": "molecule_spectrum", "field": "validation.md_matches_force_field_modes", "op": "eq", "expected": true},
@@ -47,12 +47,19 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     {"id": "trimer_bound_against_fragmentation", "tag": "trimer_structure", "field": "validation.bound_against_fragmentation", "op": "eq", "expected": true},
     {"id": "trimer_ring_survives", "tag": "trimer_structure", "field": "validation.ring_survives", "op": "eq", "expected": true},
     {"id": "trimer_energy_conserved", "tag": "trimer_structure", "field": "validation.energy_conserved", "op": "eq", "expected": true},
+    {"id": "tetramer_forces_consistent", "tag": "tetramer_structure", "field": "validation.forces_consistent", "op": "eq", "expected": true},
+    {"id": "tetramer_minimum_converged", "tag": "tetramer_structure", "field": "validation.minimum_converged", "op": "eq", "expected": true},
+    {"id": "tetramer_cyclic_hydrogen_bonds", "tag": "tetramer_structure", "field": "validation.cyclic_hydrogen_bonds", "op": "eq", "expected": true},
+    {"id": "tetramer_s4_alternating_free_h", "tag": "tetramer_structure", "field": "validation.s4_alternating_free_h", "op": "eq", "expected": true},
+    {"id": "tetramer_bound_against_fragmentation", "tag": "tetramer_structure", "field": "validation.bound_against_fragmentation", "op": "eq", "expected": true},
+    {"id": "tetramer_ring_survives", "tag": "tetramer_structure", "field": "validation.ring_survives", "op": "eq", "expected": true},
+    {"id": "tetramer_energy_conserved", "tag": "tetramer_structure", "field": "validation.energy_conserved", "op": "eq", "expected": true},
     {"id": "hdo_within_2pct", "tag": "hdo_fundamentals", "field": "validation.within_2pct", "op": "eq", "expected": true},
     {"id": "hdo_isotope_swap_invariant", "tag": "hdo_fundamentals", "field": "validation.isotope_swap_invariant", "op": "eq", "expected": true},
     {"id": "hdo_energy_conserved", "tag": "hdo_fundamentals", "field": "validation.energy_conserved", "op": "eq", "expected": true}
   ],
   "physics_status": "reference_only",
-  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms; the dimer and trimer intermolecular terms are TIP4P, fitted to the liquid, so the gas-phase dimer overbinds (D0 +37%) and its hydrogen bond is 0.24 A short",
+  "limitations": "authored anharmonic valence force field (Morse stretches, coupled harmonic bend; literature constants), not a particle-derived operator; no cubic/quartic bend terms; the dimer, trimer and tetramer intermolecular terms are TIP4P, fitted to the liquid, so the gas-phase dimer overbinds (D0 +37%) and its hydrogen bond is 0.24 A short",
   "reference": "tools/validation/trech_validation/cases.py"
 };
 
@@ -208,6 +215,41 @@ TRECH_CHECKS["h2o_molecule_stability"] = Object.assign(TRECH_CHECKS["h2o_molecul
       l.hbond_angle_deg > 135 && l.r_h_o_A < 2.2 && l.donated_oh_A > l.free_oh_A),
     bound_against_fragmentation: iso.every((i) =>
       i.D0_to_monomers_harmonic_cm1 > 0 && i.D0_to_dimer_harmonic_cm1 > 0),
+    ring_survives: iso.every((i) => i.trajectory.max_r_oo_A < 3.5 &&
+      i.trajectory.max_r_h_o_A < 2.5 && i.trajectory.min_hbond_angle_deg > 120),
+    energy_conserved: iso.every((i) => i.trajectory.energy_drift_fraction < 0.02)
+  };
+},
+// Cyclic tetramer. Vibrationally averaged O...O distance 2.79 A from terahertz VRT spectroscopy
+// (Cruzan et al., Science 271, 59, 1996), as summarised by Keutsch & Saykally (PNAS 98, 10533,
+// 2001), whose ab initio equilibrium value is 2.74 A. Independent electronic well depth
+// -27.39 kcal/mol (Miliordos & Xantheas, JCP 142, 234303, 2015, CCSD(T)/CBS). The minimum is S4:
+// free H alternate above and below the quasi-planar oxygen ring.
+"tetramer0": function(t, trimer) {
+  const measured = 2.79, equilibrium = 2.74, quantum = 27.39 * 4.184;
+  const iso = [t.isotopologues.H2O, t.isotopologues.D2O];
+  const pairs = t.pair_interactions_kj_mol.concat(t.diagonal_pair_interactions_kj_mol);
+  return {
+    measured_mean_r_oo_A: measured, ab_initio_equilibrium_r_oo_A: equilibrium,
+    mean_r_oo_gap_to_measured_A: t.mean_r_oo_A - measured,
+    mean_r_oo_gap_to_ab_initio_equilibrium_A: t.mean_r_oo_A - equilibrium,
+    quantum_De_kj_mol: quantum, relative_gap_De_to_quantum: t.De_kj_mol / quantum - 1,
+    mean_r_oo_change_from_trimer_A: t.mean_r_oo_A - trimer.mean_r_oo_A,
+    measured_change_from_trimer_A: measured - 2.85,
+    // Well depth per hydrogen bond; cooperativity makes it grow with ring size in real water.
+    De_per_hbond_kj_mol: t.De_kj_mol / 4, trimer_De_per_hbond_kj_mol: trimer.De_kj_mol / 3,
+    quantum_De_per_hbond_kj_mol: quantum / 4, quantum_trimer_De_per_hbond_kj_mol: 15.77 * 4.184 / 3,
+    forces_consistent: t.force_check_max_relative_error < 1e-6 &&
+      Math.abs(pairs.reduce((a, b) => a + b, 0) - t.interaction_kj_mol) < 1e-9,
+    minimum_converged: t.residual_force_kj_mol_A < 1e-6 && iso.every((i) =>
+      i.rigid_body_max_abs_cm1 < 5 && i.harmonic_cm1.length === 30 &&
+      i.harmonic_cm1.every((w) => Number.isFinite(w) && w > 0)),
+    cyclic_hydrogen_bonds: t.links.length === 4 && t.links.every((l) =>
+      l.hbond_angle_deg > 135 && l.r_h_o_A < 2.2 && l.donated_oh_A > l.free_oh_A),
+    s4_alternating_free_h: (t.free_h_pattern === "udud" || t.free_h_pattern === "dudu") &&
+      t.oxygen_max_out_of_plane_A < 0.2,
+    bound_against_fragmentation: iso.every((i) => i.D0_to_monomers_harmonic_cm1 > 0 &&
+      i.D0_to_trimer_harmonic_cm1 > 0 && i.D0_to_two_dimers_harmonic_cm1 > 0),
     ring_survives: iso.every((i) => i.trajectory.max_r_oo_A < 3.5 &&
       i.trajectory.max_r_h_o_A < 2.5 && i.trajectory.min_hbond_angle_deg > 120),
     energy_conserved: iso.every((i) => i.trajectory.energy_drift_fraction < 0.02)

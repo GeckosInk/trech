@@ -6,5 +6,8 @@ Read the [root engine thesis](../../../AGENTS.md#essential-project-principles) a
 
 The [water comparison](../../../docs/scenarios/water_molecule_spectrum.md) appends
 `trimer_structure` and `hdo_fundamentals` after the dimer so earlier random draws stay
-unchanged. Keep the two trimer dissociation channels distinct and all measured and quantum
-references in the validation companion. Geant4 clocks this comparison only.
+unchanged, then `tetramer_structure` after HDO (it draws no random numbers). Keep the trimer's
+two and the tetramer's three dissociation channels distinct, every pair (the tetramer's
+diagonals too) in the pair-sum force check, and all measured and quantum references in the
+validation companion. `ringLinks` and `ringTrajectory` serve any ring size; a larger ring
+needs its own seed and its own expected free-H pattern. Geant4 clocks this comparison only.

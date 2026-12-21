@@ -12,14 +12,27 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 [implementation route](../../ROADMAP.md#implementation-route). When an item lands, delete it here, add a
 dated record below, and queue its residuals in the same change.
 
-- **P1** · R2 · Sputnik water molecule: more atoms (beyond the cyclic trimer, landed 2026-12-20), on the way to a particle-derived (Geant4-trained) water operator. Thermal ensemble and spectroscopy grading landed 2026-11-28; the anharmonic valence force field (2026-12-09) brought the H₂O and D₂O fundamentals within 1.4 % of measured. ([detail](#sputnik-milestone-north-star))
+- **P1** · R2 · Sputnik water molecule: more atoms (beyond the S4 cyclic tetramer, landed 2026-12-21), on the way to a particle-derived (Geant4-trained) water operator. Thermal ensemble and spectroscopy grading landed 2026-11-28; the anharmonic valence force field (2026-12-09) brought the H₂O and D₂O fundamentals within 1.4 % of measured. ([detail](#sputnik-milestone-north-star))
 - **P2** · R2 · Dimer intermolecular surface (2026-12-19): the dimer's TIP4P terms were fitted to the liquid (dipole 2.18 D against the free molecule's 1.85 D), so the gas-phase dimer overbinds (harmonic D₀ 1510 cm⁻¹ against measured 1105 ± 10, +37 %; (D₂O)₂ +35 %), its O···O distance is 0.24 Å short of measured (2.733 against 2.976 Å) and the donated O–H shift is −159 cm⁻¹ against −56. Close it through the particle-derived operator above rather than another fitted potential; a polarizable model would only be a comparison. ([guide](../../../docs/scenarios/water_molecule_spectrum.md#what-the-dimers-gap-says))
 - **P3** · R5 · Dimer grading residuals (2026-12-19): D₀ uses harmonic zero-point energies (the soft intermolecular modes are strongly anharmonic; a diffusion Monte Carlo ground state on the same surface would give its exact D₀); the quasi-classical fundamentals leave the intermolecular modes at rest; only the donated O–H stretch is graded, because no single measured set of the other dimer fundamentals or of the intermolecular modes has been sourced; (D₂O)₂ fundamentals are not computed; the committed [validation report](../../../docs/validation/validation_report.md) still shows `h2o_molecule_bonds_stable` with 10 checks until the next full suite run (27/27 in the focused case including trimer and HDO on 2026-12-20). ([guide](../../../docs/scenarios/water_molecule_spectrum.md#the-hydrogen-bonded-dimer))
 - **P3** · R2 · Single-water surface residuals (2026-12-09): the field has no cubic or quartic bend terms, so the bend's anharmonic shift is −26 cm⁻¹ against −54 measured (ν₂ +1.4 %); the stretch shifts split the wrong way round (ν₁ −208, ν₃ −160 against −175/−187), because stretch–stretch cubic coupling (Darling–Dennison mixing) is missing; the HDO bend is also 1.55 % high. A fuller literature quartic field would still be authored: prefer closing these through the particle-derived operator above. ([guide](../../../docs/scenarios/water_molecule_spectrum.md#what-the-remaining-gap-says))
 - **P2** · R2 · H2O reaction cycles: a learned, validated chemistry model before any generic electrochemical/flame prediction claim. ([detail](#sputnik-milestone-north-star))
 
-- **P2** · R2 · Trimer intermolecular response. The fixed-charge comparison gives a mean O···O distance 0.112 Å short of the vibrational average and misses the dimer-to-trimer contraction (+0.005 vs −0.126 Å). Its well depth exceeds CCSD(T) by 10.9%. Grade the particle-derived replacement on these observables, including three-body response. [Evidence](../../../docs/scenarios/water_molecule_spectrum.md#the-cyclic-trimer)
+- **P2** · R2 · Trimer intermolecular response. The fixed-charge comparison gives a mean O···O distance 0.112 Å short of the vibrational average and misses the dimer-to-trimer contraction (+0.005 vs −0.126 Å). Its well depth exceeds CCSD(T) by 10.9%. The S4 tetramer (2026-12-21) does better on the same surface: 0.092 Å short of the measured 2.79 Å, a trimer-to-tetramer contraction of −0.040 Å against −0.060 Å measured, and a well depth 7.3% above CCSD(T); its per-bond binding grows 24.4 → 30.7 kJ/mol against CCSD(T)'s 22.0 → 28.6 without any three-body term. Grade the particle-derived replacement on these observables, including three-body response. [Evidence](../../../docs/scenarios/water_molecule_spectrum.md#the-cyclic-trimer), [tetramer](../../../docs/scenarios/water_molecule_spectrum.md#the-cyclic-tetramer)
 - **P3** · R5 · Trimer grading. Go beyond a seeded local minimum, harmonic fragmentation energies and one perturbed 1 ps trajectory per isotope. Test other starting structures, vibrational averaging and independent anharmonic dissociation references for both channels.
+
+## Cyclic tetramer (2026-12-21)
+
+- [x] Added the S4 cyclic tetramer after the HDO stage (no random draws, so all 1,028 earlier
+  records stay byte-identical). From an up-down-up-down seed on a 2.8 Å square, the
+  unrestrained 36-coordinate minimum keeps the S4 pattern (oxygens within 0.081 Å of their
+  plane), four equivalent 170.9° hydrogen bonds and 30 positive vibrations for both isotopes.
+  The pair-sum check includes the two diagonal pairs. Harmonic D₀ is positive into four
+  monomers, a trimer plus a monomer, and two dimers; 5,000-step trajectories keep the ring.
+  Seven new gated checks (34/34 in the suite case). Reported, not gated: mean O···O 2.698 Å
+  against the measured 2.79 Å average (Keutsch & Saykally 2001) and 2.74 Å ab initio minimum;
+  De 123.0 kJ/mol, 7.3% above CCSD(T)/CBS 27.39 kcal/mol (Miliordos & Xantheas 2015). QuickJS
+  and V8 emit all 1,029 records identically. `ringLinks` now serves any ring size.
 
 ## Cyclic trimer and mixed isotope (2026-12-20)
 
