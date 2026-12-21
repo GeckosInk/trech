@@ -143,6 +143,30 @@
       "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["transition.declared_conservation", "transition.nonnegative_counts"]}
     },
     {
+      "id": "transition.detailed_balance",
+      "role": "method_property",
+      "statement": "A ctx.react channel declaring log_balance has its final odds multiplied by the Metropolis acceptance min(1, e^L), L = ln(pi(target)/pi(current)); acceptance(L) = e^L acceptance(-L), so with equal attempt odds a for a channel and its reverse pi(x) a acceptance(ln(pi(y)/pi(x))) = pi(y) a acceptance(ln(pi(x)/pi(y))). The accepted odds of a probability vector never sum above 1, so each channel fires with exactly attempt times acceptance. On a finite state space a step whose moves satisfy detailed balance, staying put with the remaining probability, keeps pi stationary. Unequal attempt odds break the balance even with the acceptance.",
+      "lean": {
+        "file": "formal/Trech/Methods/DetailedBalance.lean",
+        "declarations": [
+          "Trech.Methods.DetailedBalance.acceptance_le_one",
+          "Trech.Methods.DetailedBalance.acceptance_reverse",
+          "Trech.Methods.DetailedBalance.pair_balance",
+          "Trech.Methods.DetailedBalance.accepted_sum_le_one",
+          "Trech.Methods.DetailedBalance.fired_eq_accepted",
+          "Trech.Methods.DetailedBalance.kernel_row_sum",
+          "Trech.Methods.DetailedBalance.stationary",
+          "Trech.Methods.DetailedBalance.metropolis_stationary",
+          "Trech.Methods.DetailedBalance.unequal_attempts_break"
+        ]
+      },
+      "classic": [
+        {"path": "src/ml/DiscreteTransition.cpp", "cites": "Trech.Methods.DetailedBalance"},
+        {"path": "include/trech/ml/DiscreteTransition.hpp", "cites": "Trech.Methods.DetailedBalance"}
+      ],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["detailed_balance.acceptance_reverse", "detailed_balance.acceptance_bounds", "detailed_balance.pair_balance", "detailed_balance.fired_eq_accepted", "detailed_balance.accepted_sum_le_one", "detailed_balance.stationary", "detailed_balance.engine_occupancy"]}
+    },
+    {
       "id": "pair.exchange_conserves_total",
       "role": "invariant",
       "statement": "Over the reals, an antisymmetric pair preserves the sum of a field when both the increment and the time-integrated rate are applied with opposite signs and no bounds clip the resulting state.",

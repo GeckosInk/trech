@@ -773,6 +773,8 @@ DiscreteTransitionResult DiscreteTransition::react(
   // Detailed balance: scale each balanced channel's probability by its Metropolis acceptance.
   // Applied to the final per-channel odds (after clamping, renormalisation and arbitration), so
   // the probability a channel fires is exactly attempt * min(1, e^L); the draw is unchanged.
+  // The accepted odds never sum above 1, so min(1, sum) below is the sum itself
+  // (Trech.Methods.DetailedBalance.accepted_sum_le_one, fired_eq_accepted).
   bool anyBalanced = false;
   for (const TransitionChannel& channel : request.channels)
     anyBalanced = anyBalanced || channel.balanceAux != TransitionChannel::kNoBalance;

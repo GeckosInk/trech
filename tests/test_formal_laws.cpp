@@ -1999,6 +1999,178 @@ void transitionConservation() {
   }
 }
 
+// Trech.Methods.DetailedBalance on the engine's balanced ctx.react step. A level ladder with
+// irregular stationary weights pi; each element's channels "up"/"down" carry the log ratio of
+// the level they lead to (log_balance), one learned event hazard is split evenly (uniform mode).
+namespace balance {
+const std::vector<double> kLogPi = {0.0, -0.7, -0.9, -2.1, -2.4, -3.6};  // ln pi, unnormalised
+
+double logPi(std::int64_t level) {
+  return level >= 0 && level < static_cast<std::int64_t>(kLogPi.size())
+             ? kLogPi[static_cast<std::size_t>(level)]
+             : -std::numeric_limits<double>::infinity();
+}
+
+// aux = {ln_up, ln_down} from each element's level; the move off the top has log ratio -inf
+// (acceptance 0) and the move below 0 is refused by availability, so the chain lives on the ladder.
+void fillAux(trech::ml::DiscreteTransitionRequest& request, const std::vector<double>& logPiOf) {
+  const auto at = [&](std::int64_t level) {
+    return level >= 0 && level < static_cast<std::int64_t>(logPiOf.size())
+               ? logPiOf[static_cast<std::size_t>(level)]
+               : -std::numeric_limits<double>::infinity();
+  };
+  for (std::size_t e = 0; e < request.elementCount; ++e) {
+    const std::int64_t k = request.state[e];
+    request.aux[2 * e] = at(k + 1) - at(k);
+    request.aux[2 * e + 1] = k > 0 ? at(k - 1) - at(k) : 0.0;
+  }
+}
+
+trech::ml::DiscreteTransitionRequest ladder(std::size_t elements) {
+  trech::ml::DiscreteTransitionRequest request;
+  request.speciesNames = {"level"};
+  request.auxNames = {"ln_up", "ln_down"};
+  request.elementCount = elements;
+  request.state.assign(elements, 0);
+  request.aux.assign(2 * elements, 0.0);
+  request.dt = 1.0;
+  request.channels = {{"up", {1}}, {"down", {-1}}};
+  request.channels[0].balanceAux = 0;
+  request.channels[1].balanceAux = 1;
+  return request;
+}
+
+std::vector<double> normalised(const std::vector<double>& logPi) {
+  std::vector<double> pi;
+  double total = 0.0;
+  for (double l : logPi) total += std::exp(l);
+  for (double l : logPi) pi.push_back(std::exp(l) / total);
+  return pi;
+}
+}  // namespace balance
+
+void detailedBalancePairs() {
+  using trech::ml::detailedBalanceAcceptance;
+  // acceptance_reverse: acceptance(L) = e^L acceptance(-L), on the classic function.
+  std::vector<double> forward, reverse, bounded, one;
+  for (int i = -400; i <= 400; ++i) {
+    const double L = 0.125 * i;
+    forward.push_back(detailedBalanceAcceptance(L));
+    reverse.push_back(std::exp(L) * detailedBalanceAcceptance(-L));
+    bounded.push_back(detailedBalanceAcceptance(L) > 0.0 && detailedBalanceAcceptance(L) <= 1.0 ? 1.0 : 0.0);
+    one.push_back(1.0);
+  }
+  expect(formal::checkAgreement("detailed_balance.acceptance_reverse",
+                                "Trech.Methods.DetailedBalance.acceptance_reverse",
+                                forward, reverse, 0.0, 2.3e-16));
+  expect(formal::checkAgreement("detailed_balance.acceptance_bounds",
+                                "Trech.Methods.DetailedBalance.acceptance_le_one", bounded, one, 0.0, 0.0));
+  // Outside the reals: NaN and -inf accept nothing, +inf accepts (Lean has neither).
+  expect(formal::checkAgreement("detailed_balance.non_finite", "",
+                                {detailedBalanceAcceptance(std::nan("")),
+                                 detailedBalanceAcceptance(-std::numeric_limits<double>::infinity()),
+                                 detailedBalanceAcceptance(std::numeric_limits<double>::infinity())},
+                                {0.0, 0.0, 1.0}, 0.0, 0.0));
+
+  const trech::test::TemporaryDirectory fixture;
+  trech::ml::GenericSurrogate event, direct;
+  loadConformanceModel(event, (fixture.path() / "event.json").string(), {"hazard"}, {0.8});
+  loadConformanceModel(direct, (fixture.path() / "direct.json").string(), {"hazard_up", "hazard_down"},
+                       {0.5, 0.3});
+  trech::ml::DiscreteTransition uniform, unequal;
+  uniform.addStage("event", trech::ml::DimensionScale::kAtomic, &event);
+  unequal.addStage("direct", trech::ml::DimensionScale::kAtomic, &direct);
+
+  // One element per level: the odds react reports are the step's off-diagonal moves.
+  const std::size_t K = balance::kLogPi.size();
+  auto request = balance::ladder(K);
+  for (std::size_t k = 0; k < K; ++k) request.state[k] = static_cast<std::int64_t>(k);
+  balance::fillAux(request, balance::kLogPi);
+  request.seed = 7;
+  const auto odds = uniform.react(request);
+  const auto skewed = unequal.react(request);
+  if (!odds.hazardSchemaValid || odds.hazardMode != "uniform" || !skewed.hazardSchemaValid) {
+    throw std::runtime_error("detailed balance fixture did not run in the expected hazard modes");
+  }
+  // pair_balance: pi(k) P(k -> k+1) = pi(k+1) P(k+1 -> k) for every rung.
+  std::vector<double> flowUp, flowDown, skewUp, skewDown;
+  for (std::size_t k = 0; k + 1 < K; ++k) {
+    const double pk = std::exp(balance::kLogPi[k]), pk1 = std::exp(balance::kLogPi[k + 1]);
+    flowUp.push_back(pk * odds.channelProbabilities[2 * k]);
+    flowDown.push_back(pk1 * odds.channelProbabilities[2 * (k + 1) + 1]);
+    skewUp.push_back(pk * skewed.channelProbabilities[2 * k]);
+    skewDown.push_back(pk1 * skewed.channelProbabilities[2 * (k + 1) + 1]);
+  }
+  expect(formal::checkAgreement("detailed_balance.pair_balance", "Trech.Methods.DetailedBalance.pair_balance",
+                                flowUp, flowDown, 0.0, 4.5e-16));
+  // unequal_attempts_break: learned direct hazards 0.5 up / 0.3 down attempt the pair unequally.
+  expect(formal::checkAgreement("detailed_balance.unequal_attempts", "", skewUp, skewDown, 0.0, 1e-6), false);
+
+  // fired_eq_accepted / accepted_sum_le_one: each reported odd is exactly (h / n) * acceptance(L)
+  // and no row needs renormalisation.
+  std::vector<double> reported, accepted, rowOk, ones;
+  for (std::size_t k = 0; k < K; ++k) {
+    double row = 0.0;
+    for (std::size_t c = 0; c < 2; ++c) {
+      reported.push_back(odds.channelProbabilities[2 * k + c]);
+      accepted.push_back(0.4 * detailedBalanceAcceptance(request.aux[2 * k + c]));
+      row += odds.channelProbabilities[2 * k + c];
+    }
+    rowOk.push_back(row <= 1.0 ? 1.0 : 0.0);
+    ones.push_back(1.0);
+  }
+  expect(formal::checkAgreement("detailed_balance.fired_eq_accepted",
+                                "Trech.Methods.DetailedBalance.fired_eq_accepted", reported, accepted, 0.0, 2.3e-16));
+  expect(formal::checkAgreement("detailed_balance.accepted_sum_le_one",
+                                "Trech.Methods.DetailedBalance.accepted_sum_le_one", rowOk, ones, 0.0, 0.0));
+
+  // stationary: build the one-step kernel from the reported odds (a refused move below level 0
+  // stays) and push pi through it exactly.
+  const auto pi = balance::normalised(balance::kLogPi);
+  std::vector<double> pushed(K, 0.0);
+  for (std::size_t x = 0; x < K; ++x) {
+    const double up = x + 1 < K ? odds.channelProbabilities[2 * x] : 0.0;
+    const double down = x > 0 ? odds.channelProbabilities[2 * x + 1] : 0.0;
+    pushed[x] += pi[x] * (1.0 - up - down);
+    if (x + 1 < K) pushed[x + 1] += pi[x] * up;
+    if (x > 0) pushed[x - 1] += pi[x] * down;
+  }
+  expect(formal::checkAgreement("detailed_balance.stationary", "Trech.Methods.DetailedBalance.stationary",
+                                pushed, pi, 1e-16, 0.0));
+
+  // The engine path: a fixed-temperature run of 5000 elements, all started on level 0, through
+  // react's own seeded draws. After 150 steps the occupancy matches pi within 5 sigma per level.
+  // Negative control: declared log ratios of 0 on the ladder (a wrong pi) relax to a flat occupancy.
+  const std::size_t kElements = 5000;
+  const auto occupancy = [&](const std::vector<double>& declared) {
+    auto run = balance::ladder(kElements);
+    std::vector<double> share(K, 0.0);
+    for (int step = 0; step < 150; ++step) {
+      balance::fillAux(run, declared);
+      run.seed = 1000 + static_cast<std::uint64_t>(step);
+      const auto next = uniform.react(run);
+      if (!next.hazardSchemaValid) throw std::runtime_error("balanced ladder step was refused");
+      run.state = next.state;
+    }
+    for (std::int64_t level : run.state) share[static_cast<std::size_t>(level)] += 1.0 / static_cast<double>(kElements);
+    return share;
+  };
+  const auto measured = occupancy(balance::kLogPi);
+  double worstSigma = 0.0;
+  for (std::size_t k = 0; k < K; ++k)
+    worstSigma = std::max(worstSigma, std::sqrt(pi[k] * (1.0 - pi[k]) / static_cast<double>(kElements)));
+  expect(formal::checkAgreement("detailed_balance.engine_occupancy",
+                                "Trech.Methods.DetailedBalance.metropolis_stationary", measured, pi,
+                                5.0 * worstSigma, 0.0));
+  const auto flat = occupancy(std::vector<double>(K, 0.0));
+  expect(formal::checkAgreement("detailed_balance.engine_occupancy_negative_control", "", flat, pi,
+                                5.0 * worstSigma, 0.0),
+         false);
+  std::printf("detailed balance occupancy:");
+  for (std::size_t k = 0; k < K; ++k) std::printf(" %.4f/%.4f", measured[k], pi[k]);
+  std::printf(" (5 sigma %.4f)\n", 5.0 * worstSigma);
+}
+
 void pairConservation() {
   const trech::test::TemporaryDirectory fixture;
   trech::ml::GenericSurrogate model;
@@ -4563,6 +4735,7 @@ int main(int argc, char** argv) {
     wallPairs();
     transitionPairs();
     transitionConservation();
+    detailedBalancePairs();
     pairConservation();
     evolvePairs();
     bandPairs();

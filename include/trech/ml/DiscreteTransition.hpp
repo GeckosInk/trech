@@ -26,8 +26,9 @@ struct TransitionChannel {
   // multiplies the channel's learned odds by the Metropolis acceptance min(1, e^L) before the
   // draw. When a channel and its reverse are attempted with equal odds from the two states, the
   // step satisfies detailed balance EXACTLY with respect to pi, whatever the attempt model's fit
-  // error: pi(x) P(x -> y) = pi(y) P(y -> x) (planned optional Lean pair:
-  // Trech.Methods.DetailedBalance; checked by test_discrete_transition today). kNoBalance = no acceptance (the existing behaviour).
+  // error: pi(x) P(x -> y) = pi(y) P(y -> x) (optional Lean pair: Trech.Methods.DetailedBalance,
+  // which also proves pi stationary under the step; checked by test_formal_laws and
+  // test_discrete_transition). kNoBalance = no acceptance (the existing behaviour).
   static constexpr std::size_t kNoBalance = static_cast<std::size_t>(-1);
   std::size_t balanceAux = kNoBalance;
 };
@@ -200,7 +201,8 @@ long selectTransitionChannel(double draw, double eventHazard, const double* scor
                              double scoreSum, std::size_t channelCount);
 
 // The Metropolis acceptance of a move whose stationary-weight log ratio is `logRatio`:
-// min(1, e^logRatio); +inf gives 1, -inf and NaN give 0. Pure.
+// min(1, e^logRatio); +inf gives 1, -inf and NaN give 0. Pure. Lean pair (optional):
+// Trech.Methods.DetailedBalance.acceptance (acceptance_reverse, pair_balance).
 double detailedBalanceAcceptance(double logRatio);
 
 // Physics-agnostic learned discrete transition operator.

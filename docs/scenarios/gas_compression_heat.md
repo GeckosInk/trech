@@ -72,7 +72,9 @@ longer.
   `L = ln(g'/g) − ΔE/kT` comes from the level ladder. That is the
   [`log_balance` feature](../engine/scenario_hooks.md#ctxreact), added for this scenario. Up and
   down share one learned attempt, so the populations settle on the exact Boltzmann distribution
-  however imperfect the fit. Every accepted jump's energy is taken from or given to its slab's
+  however imperfect the fit. Lean proves this step keeps the declared distribution
+  stationary (`Trech.Methods.DetailedBalance`, [formal laws](../engine/formal_laws.md)).
+  Every accepted jump's energy is taken from or given to its slab's
   translational energy.
 - **Heat conduction: `ctx.evolve`.** `gas_conductivity_operator` predicts each slab face's
   thermal conductivity from its temperature, the molecular mass, the collision diameter and the

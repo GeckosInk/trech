@@ -784,6 +784,12 @@ load. Changing either after startup requires a restart.
   A third output interface goes with it: **one `hazard` alone, routed uniformly** over the channels
   (`hazardMode: "uniform"`, each channel's attempt is `hazard / K`). It is accepted only when every
   channel is balanced; a lone hazard over unbalanced channels returns `hazardSchemaValid:false`.
+  The balance is proved in Lean (`Trech.Methods.DetailedBalance`, 2026-12-21): equal attempts and
+  the acceptance give `π(x) P(x→y) = π(y) P(y→x)`, and then the declared `π` is stationary under
+  the step. The proof needs the equal attempts. The weighted (`hazard` + `weight_<channel>`) and
+  direct (`hazard_<channel>`) interfaces accept balanced channels too, but a model can learn
+  different attempts for a channel and its reverse there, which breaks the balance
+  ([formal laws](formal_laws.md)).
 
   ```js
   ctx.react({
