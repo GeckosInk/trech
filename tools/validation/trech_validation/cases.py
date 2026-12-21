@@ -6287,9 +6287,32 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
     name = "glass_chemistry_learner_deploy_held_out_1820k"
     category = "chemistry"
     model = "data/glass_furnace_domain_learner/chemistry.json"
-    # Odds gates: half the pooled single law's whole-run prequential RMSE of the 2026-12-09 learn
-    # run (soda 0.0187, lime 0.0140, fusion 0.0037), fixed before the first held-out run.
-    ODDS_RMSE = {"soda_calcination": 0.009, "lime_calcination": 0.007, "glass_fusion": 0.0018}
+    # Odds gates (since 2026-12-21): the committed learner's own error, its steady prequential RMSE
+    # per channel in its final training run, read from its build record (`own_error`). The gates
+    # come from the learner, never from the held-out runs they grade. Until 2026-12-21 they were
+    # half the pooled single law's whole-run prequential RMSE of the 2026-12-09 learn run, kept as
+    # POOLED_HALF_ODDS_RMSE for comparison: 8-11x looser.
+    POOLED_HALF_ODDS_RMSE = {"soda_calcination": 0.009, "lime_calcination": 0.007, "glass_fusion": 0.0018}
+    LEARNER_RECORD = "data/glass_furnace_domain_learner/chemistry.build_record.json"
+
+    @classmethod
+    def learner_odds_gates(cls) -> Dict[str, float]:
+        """Per-channel odds-RMSE gates from the committed learner's own recorded error.
+
+        Empty (so every odds gate fails) when the record has no ``own_error`` or no longer
+        describes the committed state (its SHA-256 differs).
+        """
+        root = Path(__file__).resolve().parents[3]
+        try:
+            record = json.loads((root / cls.LEARNER_RECORD).read_text())
+            state_bytes = (root / record["state"]).read_bytes()
+        except (OSError, KeyError, ValueError):
+            return {}
+        if hashlib.sha256(state_bytes).hexdigest() != record.get("state_sha256"):
+            return {}
+        own = (record.get("own_error") or {}).get("steady_prequential_rmse") or {}
+        return {target[2:]: float(value) for target, value in own.items()
+                if target.startswith("p_") and isinstance(value, (int, float)) and value > 0}
     # Per-tick product band. It was 5% until 2026-12-14, when the negative-control sweep
     # (glass_chemistry_learner_deploy_negative_control_1820k) showed it admitted a learner whose
     # odds were 25% too high (per-tick glass gap 2.8%): at 1820 K the charge reacts completely
@@ -6302,7 +6325,8 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
         "naming no material; the engine withholds cells the learner flags as extrapolating, which "
         "stay with the declared operator. ctx.react returns the declared operator's odds of the "
         "same call as a shadow. Gates: at least 90% of the cell-steps the operator claims are "
-        "driven; the per-step odds RMSE per channel stays at most half the pooled law's; against "
+        "driven; the per-step odds RMSE per channel stays at most the committed learner's own steady "
+        "prequential RMSE in its final training run (build record own_error); against "
         "the declared 1820 K run of the same seed, every created-product and temperature "
         "observable stays within the scenario's operator tolerances, and at every output tick the "
         "glass units and released CO2 stay within 1% of the declared run's final values, so a "
@@ -6359,7 +6383,9 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
             str((learning.get("drives") or {}).get("chemistry", "")).startswith("learned_domains") and \
             (learning.get("drives") or {}).get("thermal") == "declared_operator"
         checks["driven_at_least_90pct"] = (shadow.get("driven_fraction") or 0.0) >= 0.9
-        for channel, limit in cls.ODDS_RMSE.items():
+        gates = cls.learner_odds_gates()
+        checks["odds_gates_from_learner_record"] = len(gates) == 3
+        for channel, limit in gates.items():
             value = rmse.get(channel)
             checks[f"odds_rmse_{channel}"] = isinstance(value, (int, float)) and value <= limit
         checks["scenario_checks_pass"] = bool(deployed.get("validation")) and all(deployed["validation"].values())
@@ -6386,7 +6412,8 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
                      f"odds RMSE={rmse}; glass {d_obs.get('glass_units')}->{r_obs.get('glass_units')}, "
                      f"max per-tick gap {glass.get('max_relative_gap')} at tick {glass.get('tick_of_max')}"),
             measured={"checks": checks, "gaps": graded["gaps"], "horizon": horizon, "shadow": shadow},
-            expected={"tolerances": graded["tolerances"], "odds_rmse": self.ODDS_RMSE,
+            expected={"tolerances": graded["tolerances"], "odds_rmse": self.learner_odds_gates(),
+                      "odds_rmse_previous_pooled_half": self.POOLED_HALF_ODDS_RMSE,
                       "trajectory_relative_gap": f"<= {self.TRAJECTORY_RELATIVE} at every tick",
                       "driven_fraction": ">= 0.9"},
             notes=["The learned law replaces a trained chemistry operator family distilled from an "
@@ -6490,8 +6517,9 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
         "committed learner (within 0.1%); its shadow odds must differ measurably from the committed "
         "learner's in at least one channel (RMSE at least twice the committed learner's); and the "
         "deploy case's per-tick glass band must reject it while the committed learner passes every "
-        "gate. Whether the odds-RMSE gates reject it is reported, not required: on 2026-12-16 they did "
-        "not (their thresholds sit 30-40x above both learners' errors)."
+        "gate. Whether the odds-RMSE gates reject it is reported, not required: they did not on "
+        "2026-12-16 (half the pooled law's RMSE, 30-40x above both learners' errors) nor on 2026-12-21 "
+        "(the committed learner's own training error, which is above this control's fusion error)."
     )
 
     def required_runs(self) -> List[str]:
@@ -6522,7 +6550,7 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
         base_rmse = committed["shadow"].get("rmse") or {}
         rmse = control["shadow"].get("rmse") or {}
         ratios = {channel: round(rmse[channel] / base_rmse[channel], 3)
-                  for channel in GlassChemistryLearnerDeployHeldOut.ODDS_RMSE
+                  for channel in GlassChemistryLearnerDeployHeldOut.POOLED_HALF_ODDS_RMSE
                   if isinstance(rmse.get(channel), (int, float)) and (base_rmse.get(channel) or 0) > 0}
         rejected = sorted(k for k, v in control["checks"].items() if not v)
         base_driven = committed["shadow"].get("driven_fraction") or 0.0
@@ -6549,13 +6577,15 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
                       "driven_fraction": driven, "glass_horizon": glass, "end_state_gaps": control["gaps"]},
             expected={"driven_fraction": "committed +- 0.001", "odds_rmse_ratio": ">= 2 in some channel",
                       "rejected_by": ["glass_units_within_band_every_tick"],
-                      "odds_rmse_gates": GlassChemistryLearnerDeployHeldOut.ODDS_RMSE},
+                      "odds_rmse_gates": GlassChemistryLearnerDeployHeldOut.learner_odds_gates()},
             notes=["The reference maps are the teacher the deployed operator family was distilled from, so this "
                    "learner is wrong by a realistic fit error rather than a chosen factor. On 2026-12-16 its "
                    "error sat in the fusion channel (3x the committed learner's odds RMSE) while its soda and "
                    "lime odds were closer to the operator's than the committed learner's; the end state matched "
-                   "(the charge reacts completely at 1820 K). Only the per-tick glass band rejected it: the odds "
-                   "gates, fixed at half the pooled law's RMSE, are far looser than either learner's error."],
+                   "(the charge reacts completely at 1820 K). Only the per-tick glass band rejected it. Since "
+                   "2026-12-21 the odds gates are the committed learner's own steady training RMSE; its "
+                   "fusion error (6.1e-5) is still below that gate (1.6e-4), so a fit error this small is "
+                   "visible only through the compounding product trajectory."],
         )
 
 

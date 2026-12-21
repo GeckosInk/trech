@@ -152,9 +152,10 @@ in the first third of the run, with a worst single step of 0.059. Over the 150 o
 glass units never left the declared run's by more than 0.31% of the final yield (tick 32), and the
 released CO₂ by more than 0.21%. Every end-state observable matched exactly: 648 glass units,
 first glass at the same tick. The suite case `glass_chemistry_learner_deploy_held_out_1820k`
-passes 16/16. Its gates (every operator tolerance, a per-tick trajectory band, 90% driven, odds
-RMSE at most half the pooled law's) were fixed before the first held-out run; the band was 5% then
-and is 1% since the negative controls below.
+passes 17/17. Its gates are every operator tolerance, a per-tick trajectory band, 90% driven, and
+an odds RMSE per channel. The band was 5% at first and is 1% since the negative controls below.
+The odds gates were half the pooled law's RMSE until 2026-12-21; they are now the committed
+learner's own error, explained [below](#odds-gates-from-the-learners-own-error).
 
 Read this result for what it shows. Each trained chemistry operator is one affine layer of
 temperature and the inferred onsets, clamped to [0, 1], so a ridge domain can reproduce its odds
@@ -229,9 +230,7 @@ and lime odds are, if anything, closer to the operator's than the committed lear
 per-tick glass band rejects it. The odds-RMSE gates do not: they are set at half the pooled law's
 RMSE (soda 0.009, fusion 0.0018), which is 30–40 times either learner's error, so they see a 5%
 rate error in the soda channel but not a fit error of this size in the fusion channel. Gates set
-from the committed learner's own error, per channel, would see it; choosing them without
-fitting to these two runs is queued in the
-[inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
+from the committed learner's own error do not see it either, as the next section shows.
 
 The suite case `glass_chemistry_learner_deploy_wrong_teacher_1820k` keeps this measured. It
 deploys the committed control and passes (5/5) when:
@@ -245,6 +244,44 @@ deploys the committed control and passes (5/5) when:
 Whether the odds gates reject it is reported, not required. One limit remains: the committed
 learner fits its own teacher almost exactly, because the trained chemistry operators are clamped
 affine maps its ridge domains can represent. A teacher it cannot represent exactly is still queued.
+
+### Odds gates from the learner's own error
+
+A gate should come from the thing being graded, not from the runs it grades. Since 2026-12-21
+each odds gate is the committed learner's **own error**: its prequential (predict, then learn)
+RMSE per channel over the steady part of its final training run at 1880 K, after its domains
+had settled. The builder records it in `chemistry.build_record.json` as `own_error`, and
+`build_furnace_chemistry_learner.py --annotate` added it to the committed record from that run,
+after checking that the run is the one the state was built from (same SHA-256). The deploy case
+reads the gates from the record and fails if the record no longer matches the committed state.
+
+| Channel | Old gate (half pooled RMSE) | New gate (own error) | Committed learner at 1820 K | Wrong teacher at 1820 K |
+| --- | ---: | ---: | ---: | ---: |
+| Soda calcination | 0.009 | 0.00119 | 0.00042 | 0.00022 |
+| Lime calcination | 0.007 | 0.00090 | 0.00031 | 0.00016 |
+| Glass fusion | 0.0018 | 0.00016 | 0.000018 | 0.000061 |
+
+The new gates are 8–11 times tighter. Scaled copies of the learner (every law's odds times a
+factor) show what that buys:
+
+| Factor | Soda odds RMSE | Odds gates failed (old / new) | Per-tick glass gap |
+| --- | ---: | --- | ---: |
+| ×0.99 | 0.0023 | none / all three | 2.2% |
+| ×0.995 | 0.0013 | none / soda, lime | 2.0% |
+| ×1.005 | 0.0010 | none / none | 1.1% |
+| ×1.01 | 0.0019 | none / soda, lime | 1.7% |
+
+The old gates first rejected a soda rate error of 5%. The new ones reject 0.5% below and 1% above.
+The per-tick glass band (1%) rejects all four as well. The ×0.9 and ×1.1 controls fail the same
+gates as before.
+
+**The wrong teacher still passes every odds gate.** Its fusion error, 6.1 × 10⁻⁵, is three times
+the committed learner's at 1820 K but under the committed learner's own training error at 1880 K,
+1.6 × 10⁻⁴. The learner simply predicts the held-out temperature better than its last training
+run. So no RMSE gate set from training error can see a fit error this small. The per-tick glass
+band catches it because the bias compounds along the 150 ticks. A gate on the mean signed
+odds error, which is where a systematic fit error shows, is queued in the
+[inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
 
 ### Glass furnace campaign: learn, freeze, deploy at held-out temperatures
 

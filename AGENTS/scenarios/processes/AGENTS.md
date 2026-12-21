@@ -36,7 +36,10 @@ cells back to the operator and the operator's own odds of the same call as the s
 (`glass_chemistry_learner_deploy_held_out_1820k`; its negative control,
 `glass_chemistry_learner_deploy_negative_control_1820k`, shows the gates reject the learner with its
 odds scaled by 0.9 or 1.1, and `glass_chemistry_learner_deploy_wrong_teacher_1820k` deploys a learner
-taught by `physics_source=reference`, which only the per-tick glass band rejects). `deploy` drives whichever laws it is given.
+taught by `physics_source=reference`, which only the per-tick glass band rejects). Its odds gates
+are the committed learner's own steady training error, recorded as `own_error` in
+`chemistry.build_record.json` (2026-12-21); rebuild the learner with the builder (or
+`--annotate`) so the record and gates follow the state. `deploy` drives whichever laws it is given.
 
 Read the root principles and the parent handbook first; then open only the subcategory relevant to the task. Source paths and shell commands in code spans/blocks are repository-relative unless stated otherwise; Markdown links resolve from this file.
 

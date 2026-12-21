@@ -17,6 +17,15 @@ family, such a learner carries the distillation's fit error: a wrong teacher, no
 for the validation suite's ``glass_chemistry_learner_deploy_wrong_teacher_1820k``. Its provenance
 and build record name the teacher and mark it ``negative_control``.
 
+Since 2026-12-21 the build record also carries ``own_error``: the learner's steady-state
+prequential (predict-then-learn) RMSE per target in its final training run, read from that
+run's ``glass_furnace_summary`` (``domain_learning.chemistry.steady.routed_rmse``). It is the
+error the learner showed on its own training data once its domains had settled, and the
+validation suite sets the deploy case's per-channel odds gates from it, so the gates come from
+the learner rather than from the held-out runs they grade. ``--annotate <build_record>`` adds
+it to an existing record without retraining, after checking that the record's final run still
+has the SHA-256 the state's provenance names.
+
 ``--reuse-runs`` adopts existing run directories ``<campaign>/train_<T>`` instead of running them
 (they must have been produced with the same parameters). Held-out grading is the validation
 suite's ``glass_chemistry_learner_deploy_held_out_1820k``, never part of training.
@@ -47,18 +56,57 @@ def run(binary: Path, out: Path, params: dict) -> None:
         subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
+def own_error(run_dir: Path) -> dict:
+    """The learner's steady prequential RMSE per target in one training run (``own_error``)."""
+    summary = None
+    with open(run_dir / "trech_hook_emits.jsonl") as emits:
+        for line in emits:
+            if '"glass_furnace_summary"' in line:
+                summary = json.loads(line)
+    if summary is None:
+        raise SystemExit(f"{run_dir}: no glass_furnace_summary emit")
+    payload = summary.get("payload", summary)
+    steady = (((payload.get("domain_learning") or {}).get("chemistry") or {}).get("steady") or {})
+    rmse = steady.get("routed_rmse")
+    if not rmse:
+        raise SystemExit(f"{run_dir}: no domain_learning.chemistry.steady.routed_rmse")
+    return {"steady_prequential_rmse": rmse, "steady_scored": steady.get("scored"),
+            "steady_pooled_rmse": steady.get("pooled_rmse"),
+            "run": run_dir.name,
+            "source": "glass_furnace_summary domain_learning.chemistry.steady (final training run)"}
+
+
+def annotate(record_path: Path) -> int:
+    record = json.loads(record_path.read_text())
+    state = json.loads((ROOT / record["state"]).read_text())
+    final = ROOT / record["runs"][-1]
+    expected = state["provenance"]["final_run_emits_sha256"]
+    if not (final / "trech_hook_emits.jsonl").exists() or dl.sha256(final / "trech_hook_emits.jsonl") != expected:
+        raise SystemExit(f"{final}: missing, or not the run the state was built from (SHA-256 differs)")
+    record["own_error"] = own_error(final)
+    record_path.write_text(json.dumps(record, indent=2) + "\n")
+    print(json.dumps({"record": str(record_path), "own_error": record["own_error"]["steady_prequential_rmse"]}))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/dev/trech")
-    parser.add_argument("--campaign", type=Path, required=True, help="directory for the training runs")
+    parser.add_argument("--campaign", type=Path, default=None, help="directory for the training runs (required to build)")
     parser.add_argument("--out", type=Path, default=None,
                         help="default data/glass_furnace_domain_learner/chemistry.json, or "
                              "chemistry_wrong_teacher.json with --physics-source reference")
     parser.add_argument("--train", type=float, nargs="+", default=TRAIN)
     parser.add_argument("--reuse-runs", action="store_true")
+    parser.add_argument("--annotate", type=Path, default=None,
+                        help="add own_error to this existing build record from its final run, then stop")
     parser.add_argument("--physics-source", choices=("operator", "reference"), default="operator",
                         help="the chemistry family the learner is taught by (reference: a wrong-teacher control)")
     args = parser.parse_args(argv)
+    if args.annotate is not None:
+        return annotate(args.annotate.resolve())
+    if args.campaign is None:
+        parser.error("--campaign is required to build")
     base = dict(BASE) if args.physics_source == "operator" else dict(BASE, physics_source=args.physics_source)
     wrong_teacher = args.physics_source != "operator"
     if args.out is None:  # a control never overwrites the committed learner by default
@@ -107,6 +155,7 @@ def main(argv=None) -> int:
         "domains": len(state["leaves"]),
         "calls": state["calls"],
         "lineage_entries": len(state["lineage"]),
+        "own_error": own_error(runs[-1]),
         "runs": [str(r).replace(root, "") for r in runs],
         "command": "PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/build_furnace_chemistry_learner.py "
                    "--campaign <dir> --train " + " ".join(f"{t:g}" for t in args.train)

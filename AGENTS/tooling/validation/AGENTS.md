@@ -78,8 +78,12 @@ They feed two cases in `cases.py`:
   glass units and released CO2 within 1 % of the declared finals at every one of the 150 ticks
   (5 % until 2026-12-14, when the negative controls showed it admitted a 25 % rate error)
   (a compounding drift fails), ≥ 90 % of claimed cell-steps driven, and per-channel odds RMSE
-  against the same call's operator odds at most half the pooled law's (soda 0.009, lime 0.007,
-  fusion 0.0018). Gates were fixed before the first held-out run. 16/16 on 2026-12-10 (driven 99.8 %, per-tick
+  against the same call's operator odds at most the committed learner's own error: its steady
+  prequential RMSE in its final training run, read from `chemistry.build_record.json` `own_error`
+  (`learner_odds_gates`, since 2026-12-21: soda 0.00119, lime 0.00090, fusion 0.00016; empty, so
+  failing, if the record no longer matches the committed state). Until 2026-12-21 the gates were
+  half the pooled law's RMSE (soda 0.009, lime 0.007, fusion 0.0018, kept as
+  `POOLED_HALF_ODDS_RMSE`). 17/17 since 2026-12-21 (16/16 on 2026-12-10; driven 99.8 %, per-tick
   glass gap ≤ 0.31 %, end state identical). The trained chemistry operators are clamped affine
   maps that ridge domains reproduce exactly, so this checks the deploy pathway, not learner skill.
 - `glass_chemistry_learner_deploy_negative_control_1820k` (2026-12-14): the suite writes ×0.9 and
@@ -98,7 +102,9 @@ They feed two cases in `cases.py`:
   its shadow odds RMSE is at least 2× the committed learner's in some channel, and the per-tick
   glass band rejects it, with the committed learner passing. 5/5 on 2026-12-16: RMSE ratios
   0.52 / 0.52 / 3.4 (soda, lime, fusion), glass per-tick gap 2.2 %. The odds-RMSE gates pass it
-  (reported in `measured.odds_gates_rejecting`, not gated): they sit 30–40× above both learners.
+  (reported in `measured.odds_gates_rejecting`, not gated). With the learner-derived gates
+  (2026-12-21) they still do: its fusion RMSE 6.1e-5 is below the committed learner's own training
+  error 1.6e-4, so no gate set from that error can see this fit error.
 - `efflux_domain_learner_deploy_closed_loop`: the frozen efflux learner drives the particle
   transport (`out_efflux_learned_deploy`), paired with `out_efflux`. Every particle-step must be
   predicted, the shadow RMSE must beat the pooled law's held-out RMSE and must not grow from the

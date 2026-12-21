@@ -39,6 +39,14 @@ def committed_chemistry_learners() -> list:
             failures.append(f"{name}.json does not match its build record's state_sha256")
         states[name] = json.loads(path.read_text())
     committed, control = states["chemistry"], states["chemistry_wrong_teacher"]
+    # own_error (2026-12-21): the committed learner's steady prequential RMSE per target, from which
+    # the deploy case sets its odds gates; positive, one per target, below the pooled law's.
+    own = json.loads((folder / "chemistry.build_record.json").read_text()).get("own_error") or {}
+    rmse, pooled = own.get("steady_prequential_rmse") or {}, own.get("steady_pooled_rmse") or {}
+    if sorted(rmse) != sorted(committed.get("targets") or []):
+        failures.append(f"the committed build record's own_error does not cover its targets: {sorted(rmse)}")
+    elif not all(0 < rmse[t] < pooled.get(t, 0) for t in rmse):
+        failures.append(f"own_error is not positive and below the pooled law's: {rmse} vs {pooled}")
     if (committed.get("provenance") or {}).get("negative_control"):
         failures.append("the committed chemistry learner is marked a negative control")
     provenance = control.get("provenance") or {}

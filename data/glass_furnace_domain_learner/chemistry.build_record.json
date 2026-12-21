@@ -43,5 +43,20 @@
     "build/chem_deploy/campaign/train_1880"
   ],
   "command": "PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/build_furnace_chemistry_learner.py --campaign <dir> --train 1500 1600 1700 1750 1880",
-  "note": "Learned online by ctx.learnDomains from the furnace chemistry operator's own step odds (ctx.react report_hazards); measured:false. The teacher is a trained operator family distilled from an illustrative map. Held-out grading: the validation suite's glass_chemistry_learner_deploy_held_out_1820k."
+  "note": "Learned online by ctx.learnDomains from the furnace chemistry operator's own step odds (ctx.react report_hazards); measured:false. The teacher is a trained operator family distilled from an illustrative map. Held-out grading: the validation suite's glass_chemistry_learner_deploy_held_out_1820k.",
+  "own_error": {
+    "steady_prequential_rmse": {
+      "p_glass_fusion": 0.0001568008336954123,
+      "p_lime_calcination": 0.0008950750565056326,
+      "p_soda_calcination": 0.001193465439835931
+    },
+    "steady_scored": 80331,
+    "steady_pooled_rmse": {
+      "p_glass_fusion": 0.007457814819442366,
+      "p_lime_calcination": 0.013293494624327277,
+      "p_soda_calcination": 0.017721666419707394
+    },
+    "run": "train_1880",
+    "source": "glass_furnace_summary domain_learning.chemistry.steady (final training run)"
+  }
 }
