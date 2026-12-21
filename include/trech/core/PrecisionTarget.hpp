@@ -14,7 +14,9 @@ namespace trech {
 // the mean, relative to the mean, is at most `relativeStderr` (and at least `minEvents` events
 // ran). This is the engine's own sampling-error estimate of the run's main tally, the same
 // estimator as `system_event_edep_stderr_mev`; it says nothing about the physics model's
-// accuracy. A run whose events deposit nothing (mean 0) never reaches it.
+// accuracy. A run whose events deposit nothing (mean 0) never reaches it, and neither does one
+// whose tallies have all been equal so far (no spread: the estimate would be exactly 0 with no
+// evidence of the error; since 2026-12-21). Lean pair: Trech.Methods.Welford.
 //
 // Evaluated on the event order, so runs use a serial kernel: the stop is then a pure function
 // of the seed and config, and strict runs stay byte-reproducible.

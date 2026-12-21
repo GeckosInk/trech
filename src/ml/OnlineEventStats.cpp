@@ -46,6 +46,7 @@ void OnlineEventStats::update(const std::vector<float>& values) {
     return;
   }
   ++impl_->count;
+  // Welford's update: Trech.Methods.Welford.step (mean and M2 equal the two-pass values).
   for (std::size_t i = 0; i < values.size(); ++i) {
     const double x = static_cast<double>(values[i]);
     const double delta = x - impl_->mean[i];

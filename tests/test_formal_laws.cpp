@@ -7,6 +7,7 @@
 
 #include "trech/core/FormalLaws.hpp"
 #include "trech/core/LatticeContinuum.hpp"
+#include "trech/core/PrecisionTarget.hpp"
 #include "trech/core/Provenance.hpp"
 #include "trech/core/LatticeKinetic.hpp"
 #include "trech/core/ShallowWater.hpp"
@@ -21,6 +22,7 @@
 #include "trech/ml/GroupHierarchy.hpp"
 #include "trech/ml/LeastSquaresStatistics.hpp"
 #include "trech/ml/MethodArbiter.hpp"
+#include "trech/ml/OnlineEventStats.hpp"
 #include "trech/ml/PairInteraction.hpp"
 #include "trech/ml/ScaleCascade.hpp"
 #include "trech/ml/StateEvolution.hpp"
@@ -2048,6 +2050,105 @@ std::vector<double> normalised(const std::vector<double>& logPi) {
   return pi;
 }
 }  // namespace balance
+
+// Trech.Methods.Welford: the running moments of PrecisionTarget and OnlineEventStats against the
+// two-pass mean and sum of squared deviations, their order independence, the no-spread stop and
+// the latch. Values are exact in float (OnlineEventStats takes floats).
+void welfordPairs() {
+  std::mt19937_64 rng(20261221);
+  std::uniform_int_distribution<int> draw(-4000, 4000);
+  std::vector<double> means, twoPassMeans, m2s, twoPassM2s, shuffledMeans, shuffledM2s, stderrGap;
+  for (int trial = 0; trial < 40; ++trial) {
+    std::vector<double> xs(2 + trial * 7);
+    for (auto& x : xs) x = 0.125 * draw(rng) + 1000.0;   // offset: a naive sum of squares loses digits
+    const double n = static_cast<double>(xs.size());
+    const double mean = std::accumulate(xs.begin(), xs.end(), 0.0) / n;
+    double m2 = 0.0;
+    for (double x : xs) m2 += (x - mean) * (x - mean);
+    trech::ml::OnlineEventStats online(std::vector<std::string>{"x"});
+    for (double x : xs) online.update(std::vector<float>{static_cast<float>(x)});
+    const auto moments = online.moments().at(0);
+    means.push_back(moments.mean);
+    twoPassMeans.push_back(mean);
+    m2s.push_back(moments.variance * (n - 1.0));
+    twoPassM2s.push_back(m2);
+    // run_perm: the same tallies in another order.
+    std::shuffle(xs.begin(), xs.end(), rng);
+    trech::ml::OnlineEventStats shuffled(std::vector<std::string>{"x"});
+    for (double x : xs) shuffled.update(std::vector<float>{static_cast<float>(x)});
+    shuffledMeans.push_back(shuffled.moments().at(0).mean);
+    shuffledM2s.push_back(shuffled.moments().at(0).variance * (n - 1.0));
+    // PrecisionTarget's relative error is sqrt(M2 / (n (n - 1))) / |mean| (stderrSq).
+    trech::PrecisionTarget target(0.5, 2);
+    target.begin();
+    for (double x : xs) target.observe(x);
+    stderrGap.push_back(std::fabs(target.relativeStderr() -
+                              std::sqrt(m2 / (n * (n - 1.0))) / std::fabs(mean)) / target.relativeStderr());
+  }
+  expect(formal::checkAgreement("welford.mean", "Trech.Methods.Welford.run_mean_mul", means, twoPassMeans,
+                                0.0, 1e-14));
+  expect(formal::checkAgreement("welford.m2", "Trech.Methods.Welford.run_m2_centered", m2s, twoPassM2s,
+                                0.0, 1e-9));
+  expect(formal::checkAgreement("welford.permutation", "Trech.Methods.Welford.run_perm",
+                                means, shuffledMeans, 0.0, 1e-14));
+  expect(formal::checkAgreement("welford.permutation_m2", "Trech.Methods.Welford.run_perm",
+                                m2s, shuffledM2s, 0.0, 1e-9));
+  expect(formal::checkAgreement("welford.stderr", "Trech.Methods.Welford.meets_iff_relStderr",
+                                stderrGap, std::vector<double>(stderrGap.size(), 0.0), 1e-9, 0.0));
+
+  // constant_never_meets: 200 equal tallies never stop the run (the old rule stopped at minEvents
+  // with an error of exactly 0, oldRule_meets_constant); a single different tally gives spread.
+  trech::PrecisionTarget constant(0.5, 2);
+  constant.begin();
+  bool everReached = false;
+  for (int i = 0; i < 200; ++i) everReached = constant.observe(1.0) || everReached;
+  const double constantError = constant.relativeStderr();
+  const bool spread = constant.observe(0.0);
+  expect(formal::checkAgreement("welford.constant_never_meets", "Trech.Methods.Welford.constant_never_meets",
+                                {everReached ? 1.0 : 0.0, constantError, spread ? 1.0 : 0.0},
+                                {0.0, 0.0, 1.0}, 0.0, 0.0));
+
+  // latch_needed: [1, 3] meets 3/5 (relative error 1/2); after 30 the error is above 4/5, but
+  // the run stays stopped.
+  trech::PrecisionTarget latched(0.6, 2);
+  latched.begin();
+  latched.observe(1.0);
+  const bool afterTwo = latched.observe(3.0);
+  const double errorTwo = latched.relativeStderr();
+  const bool afterThree = latched.observe(30.0);
+  const double errorThree = latched.relativeStderr();
+  expect(formal::checkAgreement("welford.latch_needed", "Trech.Methods.Welford.latch_needed",
+                                {afterTwo ? 1.0 : 0.0, errorTwo, afterThree ? 1.0 : 0.0,
+                                 errorThree * errorThree},
+                                {1.0, 0.5, 1.0, (1574.0 / 18.0) / ((34.0 / 3.0) * (34.0 / 3.0))}, 0.0, 1e-14));
+
+  // The case behind the fix: a 0/1 tally with probability 0.95, minEvents 30, 4000 seeded runs.
+  // Under the old rule about 0.95^30 = 21% of runs stopped at event 30 with an error of 0; now
+  // no run stops without spread, and every stop has a positive error.
+  std::bernoulli_distribution hit(0.95);
+  int stoppedWithoutSpread = 0, stoppedAt30 = 0, constantPrefixes = 0;
+  for (int runIndex = 0; runIndex < 4000; ++runIndex) {
+    trech::PrecisionTarget bernoulli(0.05, 30);
+    bernoulli.begin();
+    bool allHit = true;
+    for (int event = 1; event <= 2000; ++event) {
+      const bool h = hit(rng);
+      allHit = allHit && h;
+      if (event == 30 && allHit) ++constantPrefixes;
+      if (bernoulli.observe(h ? 1.0 : 0.0)) {
+        if (event == 30) ++stoppedAt30;
+        if (!(bernoulli.relativeStderr() > 0.0)) ++stoppedWithoutSpread;
+        break;
+      }
+    }
+  }
+  std::printf("welford: %d of 4000 Bernoulli(0.95) runs had 30 equal first tallies (old rule: stop at 30, "
+              "error 0); now %d stop at 30 and %d without spread\n", constantPrefixes, stoppedAt30,
+              stoppedWithoutSpread);
+  expect(formal::checkAgreement("welford.bernoulli_no_spread_stop", "Trech.Methods.Welford.meets",
+                                {static_cast<double>(stoppedWithoutSpread), constantPrefixes > 500 ? 1.0 : 0.0},
+                                {0.0, 1.0}, 0.0, 0.0));
+}
 
 void detailedBalancePairs() {
   using trech::ml::detailedBalanceAcceptance;
@@ -4736,6 +4837,7 @@ int main(int argc, char** argv) {
     transitionPairs();
     transitionConservation();
     detailedBalancePairs();
+    welfordPairs();
     pairConservation();
     evolvePairs();
     bandPairs();

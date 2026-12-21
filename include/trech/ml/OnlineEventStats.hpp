@@ -18,7 +18,7 @@ struct OnlineFeatureMoments {
   long long count = 0;
 };
 
-// Running per-feature moments over the FeaturePipeline schema.  Uses Welford's
+// Running per-feature moments over the FeaturePipeline schema (Lean pair: Trech.Methods.Welford). Uses Welford's
 // online algorithm so the moments are numerically stable for any event count.
 class OnlineEventStats {
  public:

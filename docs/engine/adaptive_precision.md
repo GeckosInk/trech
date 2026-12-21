@@ -91,7 +91,15 @@ Unlike the time budget, the stop depends only on the events themselves. The run 
 Geant4 manager, so the stopping event is a function of the seed and the config. Strict runs accept
 a precision target and still replay byte for byte. `run.threads` above 1 is refused, as are lab,
 UI and macro sessions. A run whose events deposit nothing (mean 0) never reaches a target and
-runs every event. Both stops can be combined; the run ends at whichever comes first.
+runs every event. Since 2026-12-21 the tallies must also show some spread: while every event
+so far has given the same value, the standard error is exactly 0, which says nothing about the
+real error, so the run keeps going. This matters most for the fraction tallies below. With a
+single primary per event each tally is 0 or 1. If 95% of photons cross a slab, the first 30
+events are all 1 in about 21% of runs (0.95³⁰), and those runs used to stop at event 30
+reporting ±0%. They now continue until the first 0 arrives and the estimate means something.
+`achieved_relative_stderr` still reads 0 while `reached` is false. Both stops can be combined;
+the run ends at whichever comes first. The rule and the running mean and variance behind it
+have a [Lean pair](formal_laws.md), `Trech.Methods.Welford`.
 
 This is the engine's estimate of its own Monte Carlo **sampling** error. It says nothing about
 whether a physics model or a learned operator is accurate.

@@ -167,6 +167,36 @@
       "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["detailed_balance.acceptance_reverse", "detailed_balance.acceptance_bounds", "detailed_balance.pair_balance", "detailed_balance.fired_eq_accepted", "detailed_balance.accepted_sum_le_one", "detailed_balance.stationary", "detailed_balance.engine_occupancy"]}
     },
     {
+      "id": "statistics.welford_moments",
+      "role": "method_property",
+      "statement": "Welford's update (n <- n + 1, d = x - mean, mean <- mean + d/n, M2 <- M2 + d (x - mean)) leaves, after any list of tallies, mean n = sum x and M2 = sum (x - mean)^2, so M2 >= 0 and both depend only on the multiset of tallies. M2 = 0 exactly when every tally equals the mean. PrecisionTarget's stop requires at least minEvents (and 2) events, M2 > 0 and M2/(n(n-1)) <= target^2 mean^2, which for a non-negative target is relativeStderr <= target; a constant run never stops (the old rule stopped it with an error of exactly 0), a stop has a non-zero mean, and meeting the target is not monotone in the events, so the engine latches the first stop.",
+      "lean": {
+        "file": "formal/Trech/Methods/Welford.lean",
+        "declarations": [
+          "Trech.Methods.Welford.run_count",
+          "Trech.Methods.Welford.run_mean_mul",
+          "Trech.Methods.Welford.run_m2_eq",
+          "Trech.Methods.Welford.run_m2_centered",
+          "Trech.Methods.Welford.run_m2_nonneg",
+          "Trech.Methods.Welford.run_perm",
+          "Trech.Methods.Welford.m2_eq_zero_iff",
+          "Trech.Methods.Welford.constant_m2_zero",
+          "Trech.Methods.Welford.meets_mean_ne_zero",
+          "Trech.Methods.Welford.meets_iff_relStderr",
+          "Trech.Methods.Welford.constant_never_meets",
+          "Trech.Methods.Welford.oldRule_meets_constant",
+          "Trech.Methods.Welford.latch_needed"
+        ]
+      },
+      "classic": [
+        {"path": "src/core/PrecisionTarget.cpp", "cites": "Trech.Methods.Welford"},
+        {"path": "include/trech/core/PrecisionTarget.hpp", "cites": "Trech.Methods.Welford"},
+        {"path": "src/ml/OnlineEventStats.cpp", "cites": "Trech.Methods.Welford"},
+        {"path": "include/trech/ml/OnlineEventStats.hpp", "cites": "Trech.Methods.Welford"}
+      ],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["welford.mean", "welford.m2", "welford.permutation", "welford.permutation_m2", "welford.stderr", "welford.constant_never_meets", "welford.latch_needed", "welford.bernoulli_no_spread_stop"]}
+    },
+    {
       "id": "pair.exchange_conserves_total",
       "role": "invariant",
       "statement": "Over the reals, an antisymmetric pair preserves the sum of a field when both the increment and the time-integrated rate are applied with opposite signs and no bounds clip the resulting state.",

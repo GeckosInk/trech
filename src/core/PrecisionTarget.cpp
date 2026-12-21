@@ -23,7 +23,11 @@ bool PrecisionTarget::observe(double value) {
   const double delta = value - mean_;
   mean_ += delta / static_cast<double>(n_);
   m2_ += delta * (value - mean_);
-  reached_ = reached_ || (n_ >= minEvents_ && relativeStderr() <= target_);
+  // Welford's update (Trech.Methods.Welford.step). No spread yet (m2_ == 0: every tally so far
+  // equal, as the first events of a 0/1 tally often are) is no evidence of the error, so it
+  // never stops a run (Trech.Methods.Welford.meets, constant_never_meets); the latch is the
+  // stop's definition (latch_needed).
+  reached_ = reached_ || (n_ >= minEvents_ && m2_ > 0.0 && relativeStderr() <= target_);
   return reached_;
 }
 

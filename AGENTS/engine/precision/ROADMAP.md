@@ -20,6 +20,13 @@ dated record below, and queue its residuals in the same change.
 
 ## Statistical precision target (2026-11-28)
 
+- [x] No stop without spread (2026-12-21): `PrecisionTarget::observe` also requires a positive
+  Welford `m2_`. Before, a run whose first `minEvents` tallies were equal (common for 0/1
+  fraction tallies: 886 of 4,000 seeded Bernoulli(0.95) runs at 30 events) stopped there
+  reporting ±0%. Proved and checked as `Trech.Methods.Welford`
+  ([formal record](../formal/ROADMAP.md#welford-2026-12-21)); `trech_precision_target` and
+  `trech_adaptive_precision` still pass.
+
 - [x] Scored-volume tally (2026-12-01): `run.precisionTarget.volume` / `--precision-volume <name>`
   makes the stop watch one `scoreEdep` volume's per-event deposit (`TrechRunAction` keeps the
   closed event's per-volume deposits; `ClosedEventVolumeEdepMeV` feeds `PrecisionTarget`).

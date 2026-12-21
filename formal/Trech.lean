@@ -43,3 +43,4 @@ public import Trech.Methods.PolicyGate
 public import Trech.Methods.Frozen
 public import Trech.Methods.Unseen
 public import Trech.Methods.DetailedBalance
+public import Trech.Methods.Welford
