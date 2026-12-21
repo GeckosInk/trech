@@ -15,7 +15,7 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 dated record below, and queue its residuals in the same change.
 
 - **P2** · R1 · Deterministic host math residuals: cross-host golden runs (the embedded V8 backend installs `trech_dmath` natively and refuses `**`, 2026-11-21). (owned by the [engine/runtime queue](../../engine/runtime/ROADMAP.md#priority-queue))
-- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); open: inference jobs as editable descriptions, parallel or remote harvest runs, and resume that also sees inputs reached through other channels (PubChem cache records, model checkpoints loaded by path, the `trech` binary). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
+- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); since 2026-12-21 resume also reruns a point whose `trech` command files, loaded model checkpoints (with TorchScript sidecars) or PubChem cache records changed, naming the input (`--reuse-engine-change` keeps runs of a rebuilt engine, marked `engine_changed`); open: inference jobs as editable descriptions, parallel or remote harvest runs, resume that also sees the Geant4 shared libraries and data sets the binary loads, and Studio's Models dock exposing the engine-change choice (it always reruns). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **P2** · R6 · Studio render parity across every scenario and the authoring residuals. (owned by the [studio/authoring queue](../../studio/authoring/ROADMAP.md#priority-queue))
 - **P3** · RX · Metals heat treatment as a separate family (composition, histories, microstructure, strength anchors). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **gated** · R5 · NaCl and aerodynamics quantitative validation need independent external anchors (concentration/evaporation data; shock/flow data) before any learned phase/continuum lift. ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
@@ -84,9 +84,24 @@ dated record below, and queue its residuals in the same change.
     bytes (`source_check: "scenario_bytes"`). Checked on the real engine: a scenario including a
     helper, harvested twice (2 reused), then only the helper edited (2 rerun, "observer_lib.js
     changed"). Tests: CTest `trech_scenario_sources_provenance`, `harvest.test.js` (one new case).
+  - [x] (2026-12-21) Resume sees inputs outside the scenario sources: the harvest manifest and
+    every marker carry `engine` (SHA-256 of each `trech` command part that is a file), and a
+    complete marker carries `inputs` from the run's provenance (loaded models from
+    `model_artifacts`, with TorchScript `.io.json` sidecars; PubChem records from
+    `pubchem_inputs`). A changed or missing one reruns the point and names it in
+    `rerun_because` (`model <path>`, `model sidecar <path>.io.json`, `PubChem record <file>`,
+    `the trech engine (<path>)`). Models resolve as the engine resolves them (root, then the
+    scenario directory), PubChem records through its cache directories. `--reuse-engine-change`
+    keeps runs of a rebuilt engine, marked `engine_changed`; reused entries record
+    `inputs_checked`. Markers from before carry neither field and are checked as before. Checked
+    on the real engine: `beaker_water_n_pentane` harvested (2 models, 2 PubChem records), reused
+    with `{engine: true, models: 2, pubchem: 2}`, then one byte added to a copied `water.json`
+    reran it ("PubChem record water.json changed"). Tests: `harvest.test.js` (one new case: model,
+    sidecar, PubChem and engine changes, same bytes reused, a deleted model, the engine opt-out);
+    `trech-ml` JS suite 42/42.
   - [ ] Residual: inference jobs as editable descriptions; harvest runs one at a time; resume does
-    not see inputs reached outside `TRECH_INCLUDE`/`TRECH_READ_JSON` (PubChem cache records,
-    model checkpoints loaded by path, the `trech` binary); the demo definitions still read the shell
+    not see the Geant4 shared libraries or data sets the binary loads, and Studio's Models dock
+    has no `--reuse-engine-change` choice; the demo definitions still read the shell
     loop's directories rather than the harvest's `dirs`; and whether `--activate` without `--validate` (still allowed,
     unvalidated checkpoints activate as before) should require a passing verdict by default.
 - [x] Same-input QuickJS vs installed Node/V8 differential (2026-11-16):

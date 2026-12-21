@@ -509,7 +509,8 @@ runs and errors with line numbers update while typing. Files changed on disk rel
 draft is clean; nothing is written until Save. **Train ▶ / Search ▶** run the CLI and stream its
 progress. **Harvest ▶** runs the engine once per grid point of a
 [harvest](../docs/inference/ml_models.md#harvests-the-engine-runs-a-model-learns-from), reusing
-runs already finished; **Stop** removes only the run in progress. The
+runs already finished unless their scenario sources, the `trech` binary, a loaded model or a
+PubChem record changed since (it reruns those); **Stop** removes only the run in progress. The
 checkpoint table shows every version with its role (final/best/candidate/intermediate),
 structure, recorded uses, last use, size, active/pinned state and carried accuracy, sortable by
 most used, recently used, name or size. It offers pin, activate, delete and **Free space…**

@@ -8,7 +8,11 @@
 // (a long run to cancel), with FAKE_TRECH_SLEEP_SEED limiting the hold to one seed. Like the
 // engine, provenance records `scenario_sources`: the scenario plus every TRECH_INCLUDE("...") and
 // TRECH_READ_JSON("...") it names, relative to its directory, unless FAKE_TRECH_NO_SOURCES is set
-// (an engine older than 2026-12-16).
+// (an engine older than 2026-12-16). FAKE_TRECH_MODELS='[{"name","path"}]' records each model
+// as loaded in `model_artifacts` with the SHA-256 of its file (resolved from the working
+// directory, then the scenario's directory, like the engine; a `.io.json` sidecar beside it adds
+// `io_sidecar_sha256`), and FAKE_TRECH_PUBCHEM='name,...' records `pubchem_inputs` for each
+// data/pubchem/<name>.json under the working directory.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -51,6 +55,24 @@ if (!process.env.FAKE_TRECH_NO_SOURCES) {
   const sources = [path.basename(scenario)].concat(named('TRECH_INCLUDE')).map((p) => ({ path: p, sha256: digest(p) }));
   const data = named('TRECH_READ_JSON').map((p) => ({ path: p, sha256: digest(p) }));
   record.scenario_sources = Object.assign({ entry: scenario, sources_sha256: 'fake' }, { sources }, data.length ? { data } : {});
+}
+if (process.env.FAKE_TRECH_MODELS) {
+  const base = path.dirname(path.resolve(scenario));
+  const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  record.model_artifacts = { schema: 'trech_model_artifacts_v1', models: JSON.parse(process.env.FAKE_TRECH_MODELS).map((m) => {
+    const file = [path.resolve(m.path), path.resolve(base, m.path)].find((f) => fs.existsSync(f));
+    const entry = { name: m.name, path: m.path, loaded: !!file, sha256: file ? sha(file) : null };
+    if (file && fs.existsSync(file + '.io.json')) entry.io_sidecar_sha256 = sha(file + '.io.json');
+    return entry;
+  }) };
+}
+if (process.env.FAKE_TRECH_PUBCHEM) {
+  const records = {};
+  for (const name of process.env.FAKE_TRECH_PUBCHEM.split(',')) {
+    const bytes = fs.readFileSync(path.resolve('data', 'pubchem', name + '.json'));
+    records[name] = { file: name + '.json', bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  }
+  record.pubchem_inputs = { schema: 'trech_pubchem_input_snapshot_v1', records, snapshot_sha256: 'fake' };
 }
 fs.writeFileSync(path.join(out, 'trech_provenance.jsonl'), JSON.stringify(record) + '\n');
 fs.writeFileSync(path.join(out, 'scores.json'), JSON.stringify({ params: opts.params, seed: Number(opts.seed) }));

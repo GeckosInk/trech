@@ -256,7 +256,15 @@ behind a `harvest_run.json` marker (`running` → `complete` with scenario SHA-2
 resumes by run hash while the scenario and every recorded source/data file keep their bytes
 (`changedSource`; a marker without `scenario_sources`, from an older engine, falls back to the
 scenario bytes and is reported `source_check: "scenario_bytes"`; a rerun names the changed file in
-`rerun_because`) (an edited grid relocates finished runs via `.relocate/`;
+`rerun_because`). Since 2026-12-21 a run is also reusable only while the `trech` command's files
+(`engineIdentity`: SHA-256 of each command part that is a file, cached by size and mtime; in the
+manifest and every marker as `engine`) and the run's other inputs (`provenanceInputs`: loaded
+models from `model_artifacts` with their `.io.json` sidecars, PubChem records from
+`pubchem_inputs`; in the complete marker as `inputs`) keep their bytes (`changedInput`; models
+resolve from the root, then the scenario directory, PubChem through the engine's cache
+directories). `Orchestrator` option `reuseAcrossEngine` (CLI `--reuse-engine-change`) skips the
+engine check and marks reused runs `engine_changed`; reused entries carry `inputs_checked`
+(an edited grid relocates finished runs via `.relocate/`;
 dropped ones stay or move to `stale/`, never deleted), refuses foreign directories, keeps a
 failed run as `.failed`, and on cancel removes only the unfinished run; the manifest is
 `<output>/harvest_manifest.json` (`trech_ml_harvest_v1`). The binary comes from `--trech`,

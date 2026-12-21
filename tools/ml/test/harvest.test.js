@@ -209,6 +209,70 @@ test('resume reruns a run whose included or read files changed, not only its sce
   }
 });
 
+test('resume reruns a run whose engine, loaded model or PubChem record changed', async () => {
+  const root = tmp();
+  write(root, 'scenarios/probe.js', '// models and PubChem come from the config and the cache\n');
+  write(root, 'models/m.json', '{"w": 1}\n');
+  write(root, 'models/net.pt', 'module bytes');
+  write(root, 'models/net.pt.io.json', '{"inputs": ["x"]}\n');
+  write(root, 'data/pubchem/water.json', '{"cid": 962}\n');
+  // The engine is a copy of the fake, so the test can change its bytes.
+  const engineScript = write(root, 'engine/trech.cjs', fs.readFileSync(FAKE_TRECH[1], 'utf8'));
+  const trech = [process.execPath, engineScript];
+  const run = (options = {}, events = []) => new Orchestrator(new ModelStore(path.join(root, 'store')),
+    Object.assign({ root, trech, emit: (e) => events.push(e) }, options));
+  const ml = library();
+  const h = ml.defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', params: { a: [1, 2] }, seeds: [7] });
+  const log = path.join(root, 'trech.log');
+  Object.assign(process.env, { FAKE_TRECH_LOG: log, FAKE_TRECH_PUBCHEM: 'water',
+    FAKE_TRECH_MODELS: JSON.stringify([{ name: 'm', path: 'models/m.json' }, { name: 'net', path: 'models/net.pt' }]) });
+  try {
+    const first = await run().harvest(h);
+    eq([first.ran, first.reused], [2, 0]);
+    eq(first.engine.files.map((f) => f.path), [process.execPath, engineScript], 'the manifest names the engine files');
+    const marker = JSON.parse(fs.readFileSync(path.join(root, h.runs[0].dir, HARVEST_RUN_FILE), 'utf8'));
+    eq(marker.inputs.models.map((m) => [m.path, !!m.io_sidecar_sha256]), [['models/m.json', false], ['models/net.pt', true]]);
+    eq(marker.inputs.pubchem.map((r) => r.file), ['water.json']);
+    eq(marker.engine, first.engine);
+
+    const same = await run().harvest(h);
+    eq([same.ran, same.reused], [0, 2]);
+    eq(same.runs[0].inputs_checked, { engine: true, models: 2, pubchem: 1 });
+
+    // Each input outside the scenario sources: a changed byte reruns and says which input.
+    const rerunBecause = async (change, expected) => {
+      change();
+      const events = [];
+      const result = await run({}, events).harvest(h);
+      eq([result.ran, result.reused], [2, 0], expected);
+      eq(result.runs.map((r) => r.rerun_because), [expected + ' changed', expected + ' changed']);
+      assert.ok(events.some((e) => e.event === 'progress' && e.message.includes('rerun: ' + expected + ' changed')));
+    };
+    await rerunBecause(() => write(root, 'models/m.json', '{"w": 2}\n'), 'model models/m.json');
+    await rerunBecause(() => write(root, 'models/net.pt.io.json', '{"inputs": ["y"]}\n'), 'model sidecar models/net.pt.io.json');
+    await rerunBecause(() => write(root, 'data/pubchem/water.json', '{"cid": 962, "x": 1}\n'), 'PubChem record water.json');
+    await rerunBecause(() => fs.appendFileSync(engineScript, '// rebuilt\n'), 'the trech engine (' + engineScript + ')');
+    // Rewriting a file with the same bytes is not a change.
+    write(root, 'models/m.json', '{"w": 2}\n');
+    eq([(await run().harvest(h)).ran], [0]);
+
+    // A deleted model is a change too; restoring it brings the run back only after a rerun.
+    fs.rmSync(path.join(root, 'models/m.json'));
+    process.env.FAKE_TRECH_MODELS = JSON.stringify([{ name: 'net', path: 'models/net.pt' }]);
+    const missing = await run().harvest(h);
+    eq(missing.runs.map((r) => r.rerun_because), ['model models/m.json changed', 'model models/m.json changed']);
+
+    // --reuse-engine-change keeps runs of an older engine and marks them.
+    fs.appendFileSync(engineScript, '// rebuilt again\n');
+    const kept = await run({ reuseAcrossEngine: true }).harvest(h);
+    eq([kept.ran, kept.reused], [0, 2]);
+    eq(kept.runs.map((r) => r.engine_changed), [true, true]);
+    assert.equal(calls(log).length, 12);
+  } finally {
+    for (const key of ['FAKE_TRECH_LOG', 'FAKE_TRECH_PUBCHEM', 'FAKE_TRECH_MODELS']) delete process.env[key];
+  }
+});
+
 test('a harvest refuses foreign directories and keeps a failed run for inspection', async () => {
   const { root, file } = project(GRID);
   const h = evaluate(file).harvests[0];

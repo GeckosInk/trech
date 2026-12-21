@@ -311,6 +311,25 @@ TRECH_ML.defineModel({ name: "deposit_probe", /* … */ training: { runs: h.dirs
   entry records how it was checked, `source_check: "sources"`; a run made by an engine older than
   2026-12-16 recorded no source list and is checked by the scenario bytes alone
   (`"scenario_bytes"`), so delete such runs after editing an included file.
+- **Inputs outside the scenario (since 2026-12-21).** A run can depend on files its JavaScript
+  never includes: the `trech` binary itself, the model checkpoints its config loads by path, and
+  the PubChem cache records it reads. The harvest now checks those too. The manifest and each
+  marker carry `engine`, the SHA-256 of every file in the `trech` command (the binary, or for
+  `'["node","fake.cjs"]'` the interpreter and the script); a command found only on `PATH` is not
+  checked. Each finished marker carries `inputs`, copied from the run's provenance: every loaded
+  model (`model_artifacts`: its declared path, the SHA-256 of its file and of a TorchScript
+  module's `.io.json` sidecar) and every PubChem record (`pubchem_inputs`: file name and
+  SHA-256). On resume, a model is found as the engine finds it (the harvest root, which is
+  `trech`'s working directory, then the scenario's directory) and a PubChem record in the
+  engine's cache directories (`$TRECH_PUBCHEM_CACHE_DIR`, `<scenario>/../../data/pubchem`,
+  `data/pubchem`). A changed or missing file reruns the run and names it:
+  `rerun: model data/beaker_cascade/macro_beaker_behavior.json changed`,
+  `rerun: PubChem record water.json changed`, `rerun: the trech engine (build/rel/trech)
+  changed`. Reused entries record `inputs_checked` (`{engine: true, models: 2, pubchem: 2}`).
+  A rebuilt engine reruns everything, which is right when the physics may have changed and
+  costly when it has not: `--reuse-engine-change` keeps runs of an older engine and marks each
+  `engine_changed: true` in the manifest. Markers written before this date carry neither field,
+  so those runs are checked as before.
 - **Nothing finished is deleted.** A finished run that the edited grid no longer names stays
   where it is, or moves to `<output>/stale/<name>-<hash>` when its name is needed; the manifest
   lists such runs under `stale`. A directory that is not this harvest's (no marker, or another
@@ -546,7 +565,7 @@ node tools/ml/bin/trech-ml.cjs inspect ml/searches/event_step_count.search.js
 node tools/ml/bin/trech-ml.cjs train ml/definitions/event_step_count.model.js [--dry-run] [--activate [--validate]]
 node tools/ml/bin/trech-ml.cjs search ml/searches/event_step_count.search.js [--validate] [--dry-run]
 node tools/ml/bin/trech-ml.cjs validate event_step_count_search [--test-run DIR]... [--min-r2 0.5]
-node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--dry-run] [--trech BIN]
+node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--dry-run] [--trech BIN] [--reuse-engine-change]
 node tools/ml/bin/trech-ml.cjs register data/cascade_demo/meso_response.json --name cascade_meso   # import
 node tools/ml/bin/trech-ml.cjs list --sort uses|recent|name|size
 node tools/ml/bin/trech-ml.cjs prune --roles candidate --unused-days 30 [--yes]
@@ -603,10 +622,11 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
 ## Limits
 
 - A harvest runs its `trech run`s one after another on this machine; there is no parallel or
-  remote execution yet. Resuming sees the files the run's JavaScript included or read, not files
-  it reached through another channel (PubChem cache records, model checkpoints it loaded by path,
-  the `trech` binary itself): after changing one of those, delete the runs or change the
-  harvest. Inference jobs are not editable descriptions yet.
+  remote execution yet. Resuming sees the files the run's JavaScript included or read, the
+  `trech` command's files, the models it loaded and the PubChem records it read (since
+  2026-12-21), not the shared libraries the binary loads (Geant4) or the Geant4 data sets: after
+  updating those, delete the runs or change the harvest. Inference jobs are not editable
+  descriptions yet.
 
 - Only `generic_surrogate_v1/v2/v3` JSON (+ TorchScript twin) checkpoints are stored. Stratifier,
   optics-ridge and other loader formats are not registered yet.

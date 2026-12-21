@@ -86,6 +86,62 @@ function provenanceSources(runDir) {
   return found;
 }
 
+// SHA-256 (hex) of a file, cached by path, size and modification time: an engine binary is
+// hashed once per process, not once per run.
+const fileDigests = new Map();
+function cachedSha(file) {
+  const st = fs.statSync(file);
+  const known = fileDigests.get(file);
+  if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return known.sha;
+  const sha = sha256File(file).replace(/^sha256:/, '');
+  fileDigests.set(file, { size: st.size, mtimeMs: st.mtimeMs, sha });
+  return sha;
+}
+
+// The engine a harvest runs: every part of the `trech` command that is a file (the native
+// binary, or an interpreter and its script), with its SHA-256. A bare command found on PATH is
+// not a file here and is left out; null when no part is. Libraries the binary loads (Geant4) and
+// Geant4 data sets are not covered.
+function engineIdentity(command, root) {
+  const files = [];
+  for (const part of command) {
+    const file = path.resolve(root, String(part));
+    let st;
+    try { st = fs.statSync(file); } catch (_) { continue; }
+    if (!st.isFile()) continue;
+    files.push({ path: String(part), sha256: cachedSha(file) });
+  }
+  return files.length ? { files } : null;
+}
+
+// The inputs a run reached outside its scenario sources, from its provenance (the run_end record
+// wins): every loaded model (`model_artifacts`: declared path, SHA-256 of the file, and of a
+// TorchScript module's `.io.json` sidecar) and every PubChem cache record (`pubchem_inputs`:
+// file name and SHA-256 of its bytes). null when the provenance names neither.
+function provenanceInputs(runDir) {
+  let text;
+  try { text = fs.readFileSync(path.join(runDir, 'trech_provenance.jsonl'), 'utf8'); } catch (_) { return null; }
+  let models = null;
+  let pubchem = null;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record.model_artifacts && Array.isArray(record.model_artifacts.models)) {
+        models = record.model_artifacts.models.filter((m) => m && m.loaded && m.sha256 && m.path)
+          .map((m) => Object.assign({ name: m.name, path: m.path, sha256: m.sha256 },
+            m.io_sidecar_sha256 ? { io_sidecar_sha256: m.io_sidecar_sha256 } : {}));
+      }
+      if (record.pubchem_inputs && record.pubchem_inputs.records) {
+        pubchem = Object.entries(record.pubchem_inputs.records).filter(([, r]) => r && r.file && r.sha256)
+          .map(([name, r]) => ({ name, file: r.file, sha256: r.sha256 }));
+      }
+    } catch (_) { /* unreadable line */ }
+  }
+  if (!models && !pubchem) return null;
+  return { models: models || [], pubchem: pubchem || [] };
+}
+
 // The configuration identity a run's provenance records (first record's `config_hash`, or a hash
 // of its `config_json` for older/synthetic provenance), mirroring validate_model._provenance_hash.
 // null when the run has no readable provenance.
@@ -240,6 +296,9 @@ class Orchestrator {
     this.emit = options.emit || (() => {});
     this.now = options.now || (() => new Date());
     this.signal = options.signal || null;
+    // Reuse a finished harvest run even when the engine's files changed since (the manifest
+    // marks it `engine_changed`); by default such a run is run again.
+    this.reuseAcrossEngine = !!options.reuseAcrossEngine;
   }
 
   // A terminal Ctrl-C reaches the trainer's process group too, so the child may exit before the
@@ -629,11 +688,12 @@ class Orchestrator {
     const scenario = path.resolve(this.root, harvest.scenario);
     if (!fs.existsSync(scenario)) throw new Error('harvest ' + harvest.name + ': scenario ' + harvest.scenario + ' not found');
     const scenarioSha = sha256File(scenario);
+    const engine = engineIdentity(this.trech, this.root);
     const outputDir = path.resolve(this.root, harvest.output);
     fs.mkdirSync(outputDir, { recursive: true });
     const manifestPath = path.join(outputDir, HARVEST_MANIFEST_FILE);
     const manifest = { schema: 'trech_ml_harvest_v1', name: harvest.name, harvest_hash: harvest.harvest_hash,
-      definition_file: sourceFile, scenario: harvest.scenario, scenario_sha256: scenarioSha, trech: this.trech.slice(),
+      definition_file: sourceFile, scenario: harvest.scenario, scenario_sha256: scenarioSha, trech: this.trech.slice(), engine,
       axes: harvest.axes, seeds: harvest.seeds, events: harvest.events, refinement: harvest.refinement,
       started_at: this.now().toISOString(), finished_at: null, status: 'running', ran: 0, reused: 0, runs: [] };
     const save = (status) => {
@@ -660,8 +720,41 @@ class Orchestrator {
         if (currentSha(path.resolve(scenarioDir, item.path)) !== item.sha256) return item.path;
       return null;
     };
+    // Inputs outside the scenario sources (2026-12-21): the engine's files, every model file the
+    // run loaded and every PubChem record it read must still have the bytes the run used. Models
+    // resolve as the engine resolves them (the harvest root, which is trech's working directory,
+    // then the scenario's directory); PubChem records through the engine's cache directories.
+    const pubchemDirs = [process.env.TRECH_PUBCHEM_CACHE_DIR, path.join(scenarioDir, '..', '..', 'data', 'pubchem'),
+      path.join(this.root, 'data', 'pubchem')].filter(Boolean).map((d) => path.resolve(this.root, d));
+    const firstExisting = (candidates) => candidates.find((file) => fs.existsSync(file)) || null;
+    const engineChanged = (marker) => {
+      if (!marker.engine || !engine) return null;
+      const now = new Map(engine.files.map((f) => [f.path, f.sha256]));
+      const before = marker.engine.files || [];
+      const differs = before.find((f) => now.get(f.path) !== f.sha256) ||
+        (engine.files.length !== before.length ? engine.files[0] : null);
+      return differs ? 'the trech engine (' + differs.path + ')' : null;
+    };
+    const changedInput = (marker) => {
+      const inputs = marker.inputs;
+      if (inputs) {
+        for (const model of inputs.models || []) {
+          const file = firstExisting([path.resolve(this.root, model.path), path.resolve(scenarioDir, model.path)]);
+          if (!file || cachedSha(file) !== model.sha256) return 'model ' + model.path;
+          if (model.io_sidecar_sha256) {
+            const sidecar = file + '.io.json';
+            if (!fs.existsSync(sidecar) || cachedSha(sidecar) !== model.io_sidecar_sha256) return 'model sidecar ' + model.path + '.io.json';
+          }
+        }
+        for (const record of inputs.pubchem || []) {
+          const file = firstExisting(pubchemDirs.map((d) => path.join(d, record.file)));
+          if (!file || cachedSha(file) !== record.sha256) return 'PubChem record ' + record.file;
+        }
+      }
+      return this.reuseAcrossEngine ? null : engineChanged(marker);
+    };
     const ours = (marker) => marker && marker.harvest === harvest.name && marker.status === 'complete' &&
-      marker.scenario_sha256 === scenarioSha && changedSource(marker) === null;
+      marker.scenario_sha256 === scenarioSha && changedSource(marker) === null && changedInput(marker) === null;
     // Finished runs of this harvest sitting under another name move aside first, so a renumbered
     // grid can swap names without overwriting a run it still wants.
     const relocate = path.join(outputDir, '.relocate');
@@ -702,8 +795,12 @@ class Orchestrator {
       }
       if (ours(marker) && marker.run_hash === run.run_hash) {
         const check = marker.scenario_sources ? 'sources' : 'scenario_bytes';
-        manifest.runs.push(Object.assign(entry, { status: 'reused', config_hash: marker.config_hash || null, source_check: check },
-          movedFrom ? { relocated_from: movedFrom } : {}));
+        const inputsChecked = { engine: !!(marker.engine && engine),
+          models: marker.inputs ? (marker.inputs.models || []).length : 0,
+          pubchem: marker.inputs ? (marker.inputs.pubchem || []).length : 0 };
+        manifest.runs.push(Object.assign(entry, { status: 'reused', config_hash: marker.config_hash || null, source_check: check,
+          inputs_checked: inputsChecked }, movedFrom ? { relocated_from: movedFrom } : {},
+          this.reuseAcrossEngine && engineChanged(marker) ? { engine_changed: true } : {}));
         manifest.reused += 1;
         this.emit({ event: 'progress', done: run.index, total, message: run.name + ' reused (same run hash and ' +
           (check === 'sources' ? 'the same bytes in every evaluated source' : 'scenario bytes; its run recorded no source list') + ')' +
@@ -712,7 +809,8 @@ class Orchestrator {
       }
       // A finished run of this point whose evaluated sources changed since: say which, then rerun.
       const changed = marker && marker.harvest === harvest.name && marker.status === 'complete' &&
-        marker.run_hash === run.run_hash ? (marker.scenario_sha256 !== scenarioSha ? harvest.scenario : changedSource(marker)) : null;
+        marker.run_hash === run.run_hash ? (marker.scenario_sha256 !== scenarioSha ? harvest.scenario :
+          changedSource(marker) || changedInput(marker)) : null;
       if (changed) entry.rerun_because = changed + ' changed';
       if (fs.existsSync(dir) && !(marker && marker.harvest === harvest.name)) {
         save('failed');
@@ -724,7 +822,8 @@ class Orchestrator {
       const markerOf = (status, extra = {}) => JSON.stringify(Object.assign({ schema: 'trech_ml_harvest_run_v1', status,
         harvest: harvest.name, harvest_hash: harvest.harvest_hash, run: run.name, run_hash: run.run_hash, index: run.index,
         scenario: harvest.scenario, scenario_sha256: scenarioSha, params: run.params, seed: run.seed, events: harvest.events,
-        refinement: harvest.refinement, command: this.trech.concat(args), definition_file: sourceFile, started_at: startedAt }, extra), null, 2) + '\n';
+        refinement: harvest.refinement, command: this.trech.concat(args), engine, definition_file: sourceFile, started_at: startedAt }, extra),
+        null, 2) + '\n';
       // An unfinished or outdated run of this harvest: start it clean.
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
@@ -752,8 +851,9 @@ class Orchestrator {
       }
       const configHash = provenanceConfigHash(dir);
       const sources = provenanceSources(dir);
+      const inputs = provenanceInputs(dir);
       fs.writeFileSync(markerFile, markerOf('complete', Object.assign({ config_hash: configHash, finished_at: this.now().toISOString() },
-        sources ? { scenario_sources: sources } : {})));
+        sources ? { scenario_sources: sources } : {}, inputs ? { inputs } : {})));
       manifest.runs.push(Object.assign(entry, { status: 'ran', config_hash: configHash }));
       manifest.ran += 1;
       this.emit({ event: 'harvested', run: run.name, dir: run.dir, config_hash: configHash,
@@ -790,5 +890,6 @@ function instantiate(loaded, search, structure) {
   return plan.candidates[0];
 }
 
-module.exports = { Orchestrator, JobCancelled, trainerArgs, evolvoArgs, pythonCommand, trechCommand, harvestArgs, provenanceSources, repoRoot, expandRuns,
+module.exports = { Orchestrator, JobCancelled, trainerArgs, evolvoArgs, pythonCommand, trechCommand, harvestArgs, provenanceSources,
+  provenanceInputs, engineIdentity, repoRoot, expandRuns,
   provenanceConfigHash, HARVEST_RUN_FILE, HARVEST_MANIFEST_FILE };
