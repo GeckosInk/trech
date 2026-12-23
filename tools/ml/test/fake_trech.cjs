@@ -12,7 +12,9 @@
 // as loaded in `model_artifacts` with the SHA-256 of its file (resolved from the working
 // directory, then the scenario's directory, like the engine; a `.io.json` sidecar beside it adds
 // `io_sidecar_sha256`), and FAKE_TRECH_PUBCHEM='name,...' records `pubchem_inputs` for each
-// data/pubchem/<name>.json under the working directory.
+// data/pubchem/<name>.json under the working directory. FAKE_TRECH_BARRIER='<dir>|<n>[|<ms>]' proves that
+// runs overlap: the run holds until n runs have been alive in <dir> at the same time (exit 8 after
+// ms, default 10 s) and appends how many it saw to <dir>/alive.log.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -38,6 +40,22 @@ fs.writeFileSync(path.join(out, 'progress.txt'), 'started\n');
 if (process.env.FAKE_TRECH_SLEEP_MS && (!process.env.FAKE_TRECH_SLEEP_SEED || process.env.FAKE_TRECH_SLEEP_SEED === opts.seed)) {
   fs.writeSync(1, 'fake trech started\n');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_TRECH_SLEEP_MS));
+}
+if (process.env.FAKE_TRECH_BARRIER) {
+  const [dir, count, limit] = process.env.FAKE_TRECH_BARRIER.split('|');
+  const mine = path.join(dir, 'alive-' + process.pid);
+  const open = path.join(dir, 'open');
+  const alive = () => fs.readdirSync(dir).filter((f) => f.startsWith('alive-')).length;
+  const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  fs.writeFileSync(mine, '');
+  const until = Date.now() + Number(limit || 10000);
+  while (!fs.existsSync(open)) {
+    if (alive() >= Number(count)) fs.writeFileSync(open, '');
+    else if (Date.now() > until) { fs.rmSync(mine); process.exit(8); }
+    else pause(10);
+  }
+  for (let i = 0; i < 5; ++i) { fs.appendFileSync(path.join(dir, 'alive.log'), alive() + '\n'); pause(10); }
+  fs.rmSync(mine);
 }
 if (process.env.FAKE_TRECH_FAIL_SEED && process.env.FAKE_TRECH_FAIL_SEED === opts.seed) {
   console.error('fake trech failure for seed ' + opts.seed);

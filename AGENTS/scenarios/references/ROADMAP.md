@@ -15,11 +15,32 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 dated record below, and queue its residuals in the same change.
 
 - **P2** · R1 · Deterministic host math residuals: cross-host golden runs (the embedded V8 backend installs `trech_dmath` natively and refuses `**`, 2026-11-21). (owned by the [engine/runtime queue](../../engine/runtime/ROADMAP.md#priority-queue))
-- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); since 2026-12-21 resume also reruns a point whose `trech` command files, loaded model checkpoints (with TorchScript sidecars) or PubChem cache records changed, naming the input (`--reuse-engine-change` keeps runs of a rebuilt engine, marked `engine_changed`); open: inference jobs as editable descriptions, parallel or remote harvest runs, resume that also sees the Geant4 shared libraries and data sets the binary loads, and Studio's Models dock exposing the engine-change choice (it always reruns). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
+- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); since 2026-12-21 resume also reruns a point whose `trech` command files, loaded model checkpoints (with TorchScript sidecars) or PubChem cache records changed, naming the input (`--reuse-engine-change` keeps runs of a rebuilt engine, marked `engine_changed`); since 2026-12-23 `--jobs N` runs several at once, resume also sees the environment variables that change results, and the Models dock exposes both the number of runs and the engine-change choice; open: inference jobs as editable descriptions, remote harvest runs, and resume that also sees the Geant4 shared libraries and data sets the binary loads. ([detail](#parallel-harvests-2026-12-23))
 - **P2** · R6 · Studio render parity across every scenario and the authoring residuals. (owned by the [studio/authoring queue](../../studio/authoring/ROADMAP.md#priority-queue))
 - **P3** · RX · Metals heat treatment as a separate family (composition, histories, microstructure, strength anchors). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **gated** · R5 · NaCl and aerodynamics quantitative validation need independent external anchors (concentration/evaporation data; shock/flow data) before any learned phase/continuum lift. ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **P2** · R7 · V8 backend residuals (other platforms, the from-source monolith, the default-engine decision, per-dispatch cost, code cache). (owned by the [engine/runtime queue](../../engine/runtime/ROADMAP.md#priority-queue))
+
+<a name="parallel-harvests-2026-12-23"></a>
+
+## Parallel harvests (2026-12-23)
+
+- [x] `trech-ml harvest --jobs N` (default 1). Runs are prepared one after another in grid order and
+  only the `trech` processes overlap, each in its own directory, so reuse, parking and moving
+  behave as before. A failure starts nothing new and keeps the runs already going; a cancel stops
+  every child and removes its directory. Eight real `config_stratify` runs: 8.4 s with one job,
+  2.7 s with four; event and score files byte-identical, provenance different only in its output
+  paths.
+- [x] The manifest and markers record `environment` (`TRECH_COMPUTE_BUDGET`, `TRECH_FIELD_MODELS`
+  with file hashes, `TRECH_JS_ENGINE`), and a changed one reruns the point. Before, a run made
+  under one compute budget was silently reused under another. Older markers are not checked for it.
+- [x] More than one job without `TRECH_COMPUTE_BUDGET` warns: learners time the host, so runs that
+  share it can differ ([lattice queue](../../engine/lattice/ROADMAP.md#priority-queue),
+  deterministic learner capacity).
+- [x] Studio's Models dock shows "runs at once" and "keep runs of a rebuilt engine" for harvest
+  files. Tests: five new cases in `tools/ml/test/harvest.test.js` (a barrier proves the overlap),
+  two in `studio/tests/test_models.py`.
+- [ ] Residual (queued above): inference jobs, remote runs, Geant4 libraries and data sets.
 
 ## Author-notes foundations: phase change, airflow and JS authoring (2026-10-30)
 

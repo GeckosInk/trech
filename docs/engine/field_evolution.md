@@ -188,8 +188,9 @@ available, which is how each method did *at this very cell* one call ago.
 
 Since 2026-12-23 the arbiter uses that evidence in exactly those two cases, once it has a ranking:
 
-1. choose the predicting method with the lowest error at this cell over the last interval;
-2. if no last error is known there (the first call, or after an ungraded one): an unseen cell
+1. choose the predicting method with the lowest error of its own at this cell, read as described
+   in [the next section](#two-readings-of-a-methods-own-errors);
+2. if no own error is known there (the first call, or after an ungraded one): an unseen cell
    takes the median, and any other cell of a restored arbiter takes the lowest predicted error
    among the laws that are not remote;
 3. otherwise, the leader order.
@@ -203,6 +204,37 @@ the cell changes by at most δ between two calls, the chosen method's error is a
 best available ([last-error law](formal_laws.md)). It needs a graded call one interval back, so
 it helps a deployment that is observed as it runs, not one left without references. The summary
 reports `last_error_selection_share` and `near_law_selection_share` when they are used.
+
+### Two readings of a method's own errors
+
+The last error is the freshest evidence, and also the noisiest. Take a furnace cell that is nearly
+steady: persistence misses by 0.10 K on every tick, while another method misses by 0.01 K on one
+tick and 0.40 K on the next. After each lucky tick the last error picks the second method, and the
+following tick pays for it. An average over earlier ticks would keep persistence. At a heating
+front the opposite holds: the average still remembers the calm before the front, and only the last
+error has seen the change.
+
+Later on 2026-12-23 the engine began to keep both readings for every cell and method:
+
+- the **last** error, from the last graded interval;
+- the **mean** error: a geometric mean of all graded errors at the cell, in which each older
+  interval counts 0.8 times the one after it.
+
+It then asks the evidence which reading to use. On every graded call it scores the two methods the
+readings would have picked, on just those cells that own errors decide, and keeps a decayed sum of
+log(squared error of the last reading's picks / squared error of the mean's picks). While that
+score is positive the mean is in use, otherwise the last error is. A new field starts with the last
+error. An ungraded interval clears both readings and keeps the score.
+
+No number was fitted for this. The factor 0.8 is the arbiter's existing `policy_forgetting`, and
+the small floor added before each logarithm is the one its scores already use. The summary reports
+`own_error_reading`: which reading is `in_use`, the `score`, and how many calls used the mean
+(`mean_calls`) or were scored (`scored_calls`).
+
+Neither reading could simply be fixed. Lean proves that each can be the wrong one
+([error-reading law](formal_laws.md)), and the synthetic test shows it: under changing errors the
+last reading's RMSE is 0.364 against 0.579 for the mean, and under noisy errors 0.753 against
+0.523. Choosing by the score gives 0.399 and 0.490.
 
 The first observation sets the clock for every lattice, including the coarser twin. For
 example, a declaration at 32 s followed by a call at 36 s advances four seconds.
@@ -241,7 +273,7 @@ For example, at 50 s the lamp's learned operator missed one cell by just 0.003 K
 error estimate extrapolated so far that the previous policy switched to persistence,
 which missed by 0.535 K. Accounting for local uncertainty lowered opening-window RMSE
 on the cells covered by the operator from 0.0552 K to **0.0401 K**. The operator alone
-scored 0.0548 K there. (These are the 2026-12-20 figures; the last-error rule below changes them.)
+scored 0.0548 K there. (These are the 2026-12-20 figures; the last-error rule above changes them.)
 
 Field exports now preserve both checks, including during frozen replay. An older state
 without the inverse Gram matrix uses the average variance factor and skips the operator's
@@ -318,23 +350,38 @@ method over its whole run. The report is still written.
 | --- | ---: | ---: | ---: |
 | Lamp 333.15 → 318 K | 0.03184 K | 0.06424 K | 0.06293 K |
 | Lamp 333.15 → 325 K | 0.04163 K | 0.08731 K | 0.08844 K |
-| Lamp 333.15 → 343 K | 0.07089 K | 0.16777 K | 0.16496 K |
+| Lamp 333.15 → 343 K | 0.07085 K | 0.16777 K | 0.16496 K |
+| Lamp 333.15 → 350 K | 0.09926 K | not run | 0.19243 K |
 | Furnace 1750 → 1600 K | 6.373 K | 11.261 K | 10.800 K |
-| Furnace 1750 → 1680 K | 7.476 K | 12.653 K | 12.553 K |
-| Furnace 1750 → 1820 K | 7.749 K | 14.287 K | 14.842 K |
-| Furnace 1750 → 1880 K | 9.236 K | 14.997 K | 13.580 K |
+| Furnace 1750 → 1680 K | 7.781 K | 12.653 K | 12.553 K |
+| Furnace 1750 → 1715 K | 7.615 K | not run | 13.013 K |
+| Furnace 1750 → 1785 K | 8.201 K | not run | 14.180 K |
+| Furnace 1750 → 1820 K | 8.224 K | 14.287 K | 14.842 K |
+| Furnace 1750 → 1850 K | 7.934 K | not run | 15.296 K |
+| Furnace 1750 → 1880 K | 9.238 K | 14.997 K | 13.580 K |
 
-The [last-error rule](#the-last-error-at-the-element) accounts for the difference. It was
-designed on the 318 K and 1820 K runs. The other five temperatures were run afterwards and
-changed nothing in it.
+The [last-error rule](#the-last-error-at-the-element) and its
+[two readings](#two-readings-of-a-methods-own-errors) account for the difference. Five more
+temperatures (lamp 312, 329 and 338 K, furnace 1550 and 1640 K) were run as well.
 
-Read the windows too. Of the 21 held-out windows, 18 beat the best full-coverage method, one ties
-it (1820 K last, where one method is chosen everywhere) and two lose to persistence: 1820 K middle
-(0.2536 against 0.2501 K) and 1680 K last (0.4462 against 0.4207 K). On the cells the learned
-operator covers, that operator alone is still more accurate in several opening windows. These are
-one-step comparisons against the scenarios' own temperature predictions. Both companions keep the
-selected field out of the simulation.
-[Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-23-last-error)
+Read the windows too. Over all 16 held-out temperatures there are 48 windows. 46 beat the best
+full-coverage method and two tie it exactly (1820 and 1850 K last, where one method is chosen
+everywhere). None loses. With the last error alone, five furnace windows lost to persistence. Add
+`--require-windows` to fail when any window is worse than the best full-coverage method.
+
+Three cautions:
+
+- **Some wins are thin.** At 1680 K the last window is 0.42060 against 0.42066 K.
+- **The furnace pays for it at the start.** Its opening window is up to 6 % worse than with the
+  last error alone (1820 K: 14.24 against 13.42 K), because the mean can come into use one call
+  before a jump. It still beats the best full-coverage method there by 10 to 31 %.
+- **One method can still be better where it predicts.** On the cells the learned operator covers,
+  that operator alone is more accurate in eight of nine frozen furnace openings and at the lamp's
+  343 and 350 K.
+
+These are one-step comparisons against the scenarios' own temperature predictions. Both companions
+keep the selected field out of the simulation.
+[Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-23-error-reading)
 
 ### Check the arbiter's laws on the recorded runs
 
@@ -345,10 +392,13 @@ checks the properties proved in Lean on the real deployment rather than on synth
 
 - each call's choice is the one the saved state makes for that call alone;
 - other references, no references, or the calls in reverse order change nothing;
-- a cell decided by last errors takes the lowest one, and its error stays within the 2δ bound;
-- an unseen cell without a last error takes the lower median.
+- both readings of the own errors equal the ones recomputed from the earlier calls' predictions and
+  references, and the one in use is the one the score names;
+- a cell decided by own errors takes the lowest one, and its error stays within the 2δ bound;
+- an unseen cell without an own error takes the lower median.
 
-All seven held-out runs pass (967 calls, 139,176 cell selections). To replay one run by hand:
+All 16 held-out runs pass (2,206 calls, 313,872 cell selections; the mean was in use on 1,031 of
+the calls). To replay one run by hand:
 
 ```sh
 build/rel/tests/test_formal_laws --recorded-arbitration build/field-lamp/held_out_318k/trech_hook_emits.jsonl build/field-lamp/state.json

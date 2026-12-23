@@ -263,10 +263,16 @@ models from `model_artifacts` with their `.io.json` sidecars, PubChem records fr
 `pubchem_inputs`; in the complete marker as `inputs`) keep their bytes (`changedInput`; models
 resolve from the root, then the scenario directory, PubChem through the engine's cache
 directories). `Orchestrator` option `reuseAcrossEngine` (CLI `--reuse-engine-change`) skips the
-engine check and marks reused runs `engine_changed`; reused entries carry `inputs_checked`
-(an edited grid relocates finished runs via `.relocate/`;
-dropped ones stay or move to `stale/`, never deleted), refuses foreign directories, keeps a
-failed run as `.failed`, and on cancel removes only the unfinished run; the manifest is
+engine check and marks reused runs `engine_changed`; reused entries carry `inputs_checked`.
+Since 2026-12-23 `jobs` (CLI `--jobs`, Studio's "runs at once") keeps up to N `trech` children
+alive: everything before a child starts stays synchronous and in grid order, `execute` never
+rejects, a failure sets `failure` and starts nothing new, and `finish` waits for the running ones
+before it writes the manifest. Keep new per-run preparation synchronous, or two runs can race for
+one parked directory. `engineEnvironment` records the variables that change results
+(`RESULT_ENVIRONMENT`); add any new such variable of the engine there. The harvest also
+relocates finished runs of an edited grid via `.relocate/`
+(dropped ones stay or move to `stale/`, never deleted), refuses foreign directories, keeps a
+failed run as `.failed`, and on cancel removes only the unfinished runs; the manifest is
 `<output>/harvest_manifest.json` (`trech_ml_harvest_v1`). The binary comes from `--trech`,
 `$TRECH_BIN`, else the newer of `build/{rel,dev}/trech` (`trechCommand`). Studio runs
 `*.harvest.js` as `ModelJob("harvest")` (`job_command`). Tests: `tools/ml/test/harvest.test.js`

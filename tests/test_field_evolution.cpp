@@ -407,9 +407,9 @@ void crossRun() {
     for (const auto& [label, calls] : {std::pair<const char*, const std::vector<trech::ml::ArbitrationRecord>*>{"same regime", &sameCalls},
                                        {"held-out regime", &heldCalls}}) {
       const auto outcome = recorded_arbitration::check(*calls, trained.at("arbiter"));
-      std::printf("recorded arbitration, %s: %zu calls, %zu cells, %zu unseen, %zu learned; by last error %zu, near law %zu, "
-                  "prior %zu; a learning restore differs on %zu\n", label, outcome.calls, outcome.elements, outcome.unseen,
-                  outcome.learned, outcome.byLastError, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
+      std::printf("recorded arbitration, %s: %zu calls, %zu cells, %zu unseen, %zu learned; by own errors %zu (mean reading on "
+                  "%zu calls), near law %zu, prior %zu; a learning restore differs on %zu\n", label, outcome.calls, outcome.elements, outcome.unseen,
+                  outcome.learned, outcome.byLastError, outcome.meanCalls, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
       check(outcome.calls == 61 && outcome.elements == 61 * 8, "a recorded deployment lost calls");
       for (const auto& law : outcome.checks)
         check(law.passed, std::string(label) + ": " + law.law + " (" + law.leanDeclaration + ") " + law.detail);

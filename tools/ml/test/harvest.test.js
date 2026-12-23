@@ -237,7 +237,7 @@ test('resume reruns a run whose engine, loaded model or PubChem record changed',
 
     const same = await run().harvest(h);
     eq([same.ran, same.reused], [0, 2]);
-    eq(same.runs[0].inputs_checked, { engine: true, models: 2, pubchem: 1 });
+    eq(same.runs[0].inputs_checked, { engine: true, models: 2, pubchem: 1, environment: true });
 
     // Each input outside the scenario sources: a changed byte reruns and says which input.
     const rerunBecause = async (change, expected) => {
@@ -358,4 +358,118 @@ test('an aborted signal before a run starts cancels the harvest without running 
   const h = evaluate(file).harvests[0];
   await assert.rejects(orchestrator(root, [], controller.signal).harvest(h), (error) => error.code === 'cancelled');
   assert.ok(!fs.existsSync(path.join(root, h.runs[0].dir)));
+});
+
+// Runs `body` with these environment variables set, then restores them.
+async function withEnv(values, body) {
+  const before = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, values);
+  try { return await body(); } finally {
+    for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}
+const eight = (root) => library().defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', params: { a: [1, 2, 3, 4] }, seeds: [1, 2] });
+function parallel(root, jobs, events = [], signal = null) {
+  return new Orchestrator(new ModelStore(path.join(root, 'store')), { root, trech: FAKE_TRECH, emit: (e) => events.push(e), signal, jobs });
+}
+
+test('--jobs runs grid points at the same time, never more than asked, with the serial results', async () => {
+  const { root } = project(GRID);
+  const serialRoot = project(GRID).root;
+  const h = eight(root);
+  const gate = path.join(root, 'gate');
+  fs.mkdirSync(gate);
+  const events = [];
+  const manifest = await withEnv({ FAKE_TRECH_BARRIER: gate + '|3' }, () => parallel(root, 3, events).harvest(h));
+  eq([manifest.ran, manifest.reused, manifest.status, manifest.jobs], [8, 0, 'complete', 3]);
+  const alive = fs.readFileSync(path.join(gate, 'alive.log'), 'utf8').trim().split('\n').map(Number);
+  assert.equal(Math.max(...alive), 3, 'three runs were alive together, and never four');
+  eq(manifest.runs.map((r) => r.name), h.runs.map((r) => r.name), 'the manifest keeps grid order');
+  eq(events.filter((e) => e.event === 'progress').map((e) => e.total), Array(8).fill(8));
+  const serial = await parallel(serialRoot, 1).harvest(h);
+  eq(manifest.runs.map((r) => r.config_hash), serial.runs.map((r) => r.config_hash));
+  for (const run of h.runs)
+    assert.equal(fs.readFileSync(path.join(root, run.dir, 'scores.json'), 'utf8'), fs.readFileSync(path.join(serialRoot, run.dir, 'scores.json'), 'utf8'));
+  // Either run resumes the other way round.
+  eq([(await parallel(root, 1).harvest(h)).reused, (await parallel(serialRoot, 4).harvest(h)).reused], [8, 8]);
+  // One at a time, the barrier for two never opens: the overlap above was real.
+  const alone = project(GRID).root;
+  fs.mkdirSync(path.join(alone, 'gate'));
+  const pair = library().defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', seeds: [1, 2] });
+  await withEnv({ FAKE_TRECH_BARRIER: path.join(alone, 'gate') + '|2|400' }, () => assert.rejects(parallel(alone, 1).harvest(pair), /trech exit 8/));
+  for (const bad of [0, 1.5, -2, 1000, NaN]) assert.throws(() => parallel(root, bad), /jobs must be a whole number/);
+});
+
+test('a failed run beside others stops new ones, and the ones already running finish and are kept', async () => {
+  const { root } = project(GRID);
+  const h = library().defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', seeds: [1, 2, 3, 4] });
+  // Seed 1 holds for a second; seed 2 fails at once beside it.
+  await withEnv({ FAKE_TRECH_SLEEP_MS: '1000', FAKE_TRECH_SLEEP_SEED: '1', FAKE_TRECH_FAIL_SEED: '2' },
+    () => assert.rejects(parallel(root, 2).harvest(h), /probe-001 failed \(trech exit 9\)/));
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runs/probe', HARVEST_MANIFEST_FILE), 'utf8'));
+  eq([manifest.status, manifest.runs.map((r) => [r.name, r.status])], ['failed', [['probe-000', 'ran'], ['probe-001', 'failed']]]);
+  assert.ok(!fs.existsSync(path.join(root, h.runs[2].dir)), 'no run started after the failure');
+  const resumed = await parallel(root, 2).harvest(h);
+  eq([resumed.reused, resumed.ran, resumed.status], [1, 3, 'complete']);
+});
+
+test('a directory that is not a run of the harvest is refused only after the runs beside it finish', async () => {
+  const { root } = project(GRID);
+  const h = library().defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', seeds: [1, 2, 3] });
+  write(root, h.runs[1].dir + '/notes.txt', 'mine');
+  await withEnv({ FAKE_TRECH_SLEEP_MS: '300' }, () => assert.rejects(parallel(root, 3).harvest(h), /is not a run of this harvest/));
+  assert.equal(fs.readFileSync(path.join(root, h.runs[1].dir, 'notes.txt'), 'utf8'), 'mine');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runs/probe', HARVEST_MANIFEST_FILE), 'utf8'));
+  eq([manifest.status, manifest.runs.map((r) => [r.name, r.status])], ['failed', [['probe-000', 'ran']]]);
+});
+
+test('cancelling a parallel harvest stops every running trech and removes their directories', async () => {
+  const { root, file } = project('{name: "probe", scenario: "scenarios/probe.js", output: "runs/probe", params: {a: 1}, seeds: [1, 2, 3, 4]}');
+  const child = spawn(process.execPath, [CLI, 'harvest', file, '--json', '--jobs', '3', '--root', root, '--store', path.join(root, 'store'),
+    '--trech', JSON.stringify(FAKE_TRECH)], { env: Object.assign({}, process.env, { FAKE_TRECH_SLEEP_MS: '20000' }) });
+  let stdout = '';
+  const started = Date.now();
+  const code = await new Promise((resolve) => {
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.split('fake trech started').length === 4 && !child.killed) child.kill('SIGTERM');
+    });
+    child.on('close', resolve);
+  });
+  assert.equal(code, 130, stdout);
+  assert.ok(Date.now() - started < 15000, 'the held runs were stopped, not waited for');
+  assert.match(JSON.parse(stdout.trim().split('\n').pop()).message, /cancelled during probe-000, probe-001, probe-002; 0 run\(s\) finished/);
+  const h = evaluate(file).harvests[0];
+  for (const run of h.runs) assert.ok(!fs.existsSync(path.join(root, run.dir)), run.name + ' left nothing behind');
+  const usage = spawnSync(process.execPath, [CLI, 'harvest', file, '--jobs', 'many', '--root', root], { encoding: 'utf8' });
+  assert.equal(usage.status, 64, usage.stderr);
+});
+
+test('resume reruns when an environment variable that changes results changed', async () => {
+  const { root } = project(GRID);
+  write(root, 'fields/f.json', '{"w": 1}\n');
+  write(root, 'fields/notes.txt', 'ignored');
+  const h = library().defineHarvest({ name: 'probe', scenario: 'scenarios/probe.js', output: 'runs/probe', seeds: [1] });
+  const because = async (env, events = []) => { const m = await withEnv(env, () => parallel(root, 2, events).harvest(h)); return m.reused ? 'reused' : m.runs[0].rerun_because || 'ran'; };
+  const clean = { TRECH_COMPUTE_BUDGET: '', TRECH_FIELD_MODELS: '', TRECH_JS_ENGINE: '' };
+  const events = [];
+  assert.equal(await because(clean, events), 'ran');
+  assert.ok(events.some((e) => e.event === 'warning' && /TRECH_COMPUTE_BUDGET is not set/.test(e.message)), 'parallel runs with an unpinned budget say so');
+  const pinned = Object.assign({}, clean, { TRECH_COMPUTE_BUDGET: '{"gflops": 300}' });
+  const quiet = [];
+  assert.equal(await because(pinned, quiet), 'the environment (TRECH_COMPUTE_BUDGET) changed');
+  assert.ok(!quiet.some((e) => e.event === 'warning'));
+  assert.equal(await because(pinned), 'reused');
+  const fields = Object.assign({}, pinned, { TRECH_FIELD_MODELS: 'fields' });
+  assert.equal(await because(fields), 'the environment (TRECH_FIELD_MODELS) changed');
+  write(root, 'fields/notes.txt', 'still ignored');
+  assert.equal(await because(fields), 'reused');
+  write(root, 'fields/f.json', '{"w": 2}\n');
+  assert.equal(await because(fields), 'the environment (TRECH_FIELD_MODELS) changed', 'the same path with other bytes');
+  // A marker from before the environment was recorded is reused as it was.
+  const marker = path.join(root, h.runs[0].dir, HARVEST_RUN_FILE);
+  const old = JSON.parse(fs.readFileSync(marker, 'utf8'));
+  delete old.environment;
+  fs.writeFileSync(marker, JSON.stringify(old));
+  assert.equal(await because(clean), 'reused');
 });

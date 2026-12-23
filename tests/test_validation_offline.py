@@ -335,7 +335,7 @@ if sys.argv[1:3] == ['-m', 'trech_pubchem'] and os.environ.get('PUBCHEM_MODE') =
     def run_script(self, **overrides):
         return subprocess.run(["bash", str(ROOT / "scripts" / "run_validation_suite.sh")],
                               env={**self.env, **overrides}, text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []

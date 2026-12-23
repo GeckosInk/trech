@@ -27,6 +27,12 @@ constexpr double kErrorFloor = 1e-6;
 double rmseOf(double sq, double n) { return n > 0 ? std::sqrt(sq / n) : kNaN; }
 }  // namespace
 
+double methodErrorFloor(const std::vector<double>& scale, std::size_t outputs) {
+  double sum = 0.0;
+  for (std::size_t k = 0; k < outputs; ++k) { const double v = scale.empty() ? 1.0 : scale[k]; sum += v * v; }
+  return kErrorFloor * std::sqrt(sum / static_cast<double>(outputs));
+}
+
 // Trech.Methods.Hysteresis.select: leave the leader exactly when p best + margin < p leader, with
 // margin = sqrt(v best + v leader) (Hysteresis.margin). Never a method predicted worse than the
 // leader (select_le_leader); a zero margin is the lowest predicted error (select_zero_margin); the
@@ -193,12 +199,9 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
   if (!b.reference.empty() && b.reference.size() != n * K) throw std::invalid_argument("method arbiter reference does not match the elements");
   if (!b.scale.empty() && b.scale.size() != K) throw std::invalid_argument("method arbiter scale needs one value per output");
   if (!b.lastError.empty() && b.lastError.size() != n * M) throw std::invalid_argument("method arbiter last errors do not match elements x methods");
+  if (!b.meanError.empty() && b.meanError.size() != n * M) throw std::invalid_argument("method arbiter mean errors do not match elements x methods");
   ++s.calls;
-  {
-    double scale2 = 0.0;
-    for (std::size_t k = 0; k < K; ++k) { const double v = b.scale.empty() ? 1.0 : b.scale[k]; scale2 += v * v; }
-    s.floor = kErrorFloor * std::sqrt(scale2 / static_cast<double>(K));
-  }
+  s.floor = methodErrorFloor(b.scale, K);
   MethodArbiterResult r;
   r.graded = !b.reference.empty();
   r.selection.assign(n, -1); r.learned.assign(n, 0); r.value.assign(n * K, kNaN); r.unseen.assign(n, 0);
@@ -262,15 +265,16 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
     }
     // The element's own evidence, where the leader's says nothing: it abstains here, or every
     // error law is remote. Trech.Methods.LastError (formal/Trech/Methods/LastError.lean): the
-    // chosen method had the lowest error here over the last interval, and while no method's error
-    // moves by more than d between intervals its error is within 2 d of the best one.
+    // chosen method had the lowest own error here, and while no method's error is further than d
+    // from that reading (the last interval's, or the decayed mean: Trech.Methods.ErrorReading) its
+    // error is within 2 d of the best one.
     int own = -1, near = -1;
     if (s.informative && (unseen || !s.predicts(b, e, order.front()))) {
-      if (!b.lastError.empty()) {
+      if (const auto& ownError = b.ownError(); !ownError.empty()) {
         double lowest = std::numeric_limits<double>::infinity();
         for (std::size_t m = 0; m < M; ++m) {
-          const double last = b.lastError[e * M + m];
-          if (std::isfinite(last) && s.predicts(b, e, m) && last < lowest) { lowest = last; own = static_cast<int>(m); }
+          const double past = ownError[e * M + m];
+          if (std::isfinite(past) && s.predicts(b, e, m) && past < lowest) { lowest = past; own = static_cast<int>(m); }
         }
       }
       if (own < 0 && !unseen) {
@@ -378,7 +382,8 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
     s.policyScore = decayedUpdate(s.o.policyForgetting, s.policyScore, std::log((policySq[0] + tiny) / (policySq[1] + tiny)));
     for (std::size_t p = 0; p < 2; ++p) s.policyTotal[p] = decayedUpdate(s.o.policyForgetting, s.policyTotal[p], policySq[p]);
     // A call distinguishes the methods when their mean squared errors on it differ above the
-    // floor. Evidence replaces the median prior once options.evidenceCalls calls have: a ranking
+    // floor. Trech.Methods.EvidenceStart (started_iff): evidence replaces the median prior exactly
+    // once options.evidenceCalls calls have: a ranking
     // from one call has no spread across calls, and a leader chosen on it (for example on a
     // call where one method's tiny mapping round-off was the only difference) decides the next
     // call blind.
@@ -494,6 +499,8 @@ nlohmann::json arbitrationRecordToJson(const MethodArbiterOptions& options, cons
           {"reference", b.reference.empty() ? nlohmann::json(nullptr) : writeValues(b.reference)},
           {"scale", writeValues(b.scale)},
           {"last_error", b.lastError.empty() ? nlohmann::json(nullptr) : writeValues(b.lastError)},
+          {"mean_error", b.meanError.empty() ? nlohmann::json(nullptr) : writeValues(b.meanError)},
+          {"error_reading", b.useMeanError ? "mean" : "last"},
           {"selection", r.selection}, {"learned", r.learned}, {"unseen", r.unseen},
           {"by_last_error", r.byLastError}, {"by_near_law", r.byNearLaw},
           {"policy", r.policy}, {"leader", r.leader}};
@@ -514,6 +521,12 @@ ArbitrationRecord arbitrationRecordFromJson(const nlohmann::json& j) {
   if (!j.at("reference").is_null()) out.batch.reference = readValues(j.at("reference"), n * K, "reference");
   out.batch.scale = readValues(j.at("scale"), j.at("scale").size(), "scale");
   if (!j.at("last_error").is_null()) out.batch.lastError = readValues(j.at("last_error"), n * M, "last_error");
+  // Records written before 2026-12-23's second reading carry the last errors only.
+  if (j.contains("mean_error") && !j.at("mean_error").is_null()) out.batch.meanError = readValues(j.at("mean_error"), n * M, "mean_error");
+  const std::string reading = j.value("error_reading", "last");
+  if (reading != "last" && (reading != "mean" || out.batch.meanError.empty()))
+    throw std::invalid_argument("arbitration record: bad error_reading");
+  out.batch.useMeanError = reading == "mean";
   out.selection = j.at("selection").get<std::vector<int>>();
   out.learned = j.at("learned").get<std::vector<std::uint8_t>>();
   out.unseen = j.at("unseen").get<std::vector<std::uint8_t>>();

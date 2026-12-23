@@ -17,9 +17,9 @@ The run measures the molecule's vibrations two ways and grades both against meas
 
 A second stage adds a second molecule and measures the
 [hydrogen-bonded water dimer](#the-hydrogen-bonded-dimer): its structure, how strongly it binds,
-and how the hydrogen bond shifts the vibrations. The final three records test the
-[cyclic trimer](#the-cyclic-trimer), [water with one deuterium](#mixed-isotope-water) and the
-[cyclic tetramer](#the-cyclic-tetramer).
+and how the hydrogen bond shifts the vibrations. The final four records test the
+[cyclic trimer](#the-cyclic-trimer), [water with one deuterium](#mixed-isotope-water), the
+[cyclic tetramer](#the-cyclic-tetramer) and the [cyclic pentamer](#the-cyclic-pentamer).
 
 ## The force field
 
@@ -138,7 +138,7 @@ The anharmonic shifts the surface produces show where it still falls short:
   needs stretch–stretch cubic terms the field does not have.
 
 Both are queued in the [north-star roadmap](../../AGENTS/project/north-star/ROADMAP.md#priority-queue),
-together with more atoms beyond the tetramer and a water operator trained from Geant4 particle data. The surface is
+together with more atoms beyond the pentamer and a water operator trained from Geant4 particle data. The surface is
 still an authored literature force field, the scenario's purity grade stays E (authored forward
 law), and the force loop remains a residual authored law in the
 [migration ledger](../../AGENTS/scenarios/migrations/ROADMAP.md).
@@ -330,6 +330,75 @@ strained ring and the diagonal pairs, not from the polarization that makes real 
 cooperative. The suite reports these gaps; its seven tetramer checks gate only the calculation
 and the ring's stability.
 
+## The cyclic pentamer
+
+Since 2026-12-23 a fifth stage builds a ring of five molecules. A regular pentagon's inner angle,
+108°, is almost the tetrahedral 109.5° that hydrogen bonds around a water molecule prefer, so this
+ring is under little strain. The run starts the oxygens on a regular pentagon with 2.75 Å sides, each donating one hydrogen to
+the next, and relaxes all 45 coordinates without restraints. It draws no random numbers, so all
+1,029 earlier records stay byte-identical.
+
+**An odd ring cannot alternate.** In the tetramer the free hydrogens go up, down, up, down. With
+five, one neighbouring pair has to share a side: up, down, up, down, up. The run does not take that
+on trust. It relaxes one ring of each of the four arrangements that differ by more than a rotation,
+a reflection or turning the ring over:
+
+| Started as | Relaxed to | Well depth De |
+| --- | --- | ---: |
+| u d u d u (one same-side pair) | u d u d u | 160.45 kJ/mol |
+| u u u d d (three pairs) | u d u d d (one pair) | 160.45 kJ/mol |
+| u u u u d (three pairs) | u d d u d (one pair) | 160.45 kJ/mol |
+| u u u u u (five pairs) | d d u u u (three pairs) | 157.34 kJ/mol |
+
+Two of them flip hydrogens on their own until one same-side pair is left, and reach the same
+minimum. The fourth stops in a shallower one.
+
+| Quantity | Run |
+| --- | ---: |
+| Oxygen out of the mean plane | up to 0.308 Å (puckered) |
+| O···O, neighbours (mean) / across the ring | 2.698 / 4.30–4.36 Å |
+| O–H···O angle | 175–180° |
+| Donated / free O–H | 0.984 / 0.959 Å |
+| Pair energy, neighbours / across | −27.5 to −28.6 / −5.5 to −5.9 kJ/mol each |
+| Well depth De | 160.45 kJ/mol |
+
+The weakest and longest bond (2.706 Å) is one of the five, so the bonds are no longer equivalent
+as they were in the tetramer. The interaction energy equals the sum of the ten separately
+evaluated pairs, the forces match a numerical gradient, and the Hessian gives 39 positive
+vibrations for both isotopes. The softest is 17 cm⁻¹ for (H₂O)₅, a slow puckering of the ring.
+
+| Products | (H₂O)₅ D₀, cm⁻¹ | (D₂O)₅ D₀, cm⁻¹ |
+| --- | ---: | ---: |
+| Five free molecules | 10,213 | 10,923 |
+| Tetramer and one free molecule | 2,537 | 2,666 |
+| Trimer and dimer | 4,291 | 4,439 |
+
+The ring is bound against all three, and the 5,000-step trajectory keeps all five links for both
+isotopes with the energy range below 0.35% of the excitation.
+
+**The model stops contracting where real water does not.** Measured rings tighten with every
+molecule added, because each hydrogen bond polarises its neighbours. Side by side, from two
+molecules to five:
+
+| Molecules | Model O···O | Measured average O···O | Model De per bond | CCSD(T) De per bond |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 2.733 Å | 2.976 Å | 26.9 kJ/mol | 20.9 kJ/mol |
+| 3 | 2.738 Å | 2.85 Å | 24.4 kJ/mol | 22.0 kJ/mol |
+| 4 | 2.698 Å | 2.79 Å | 30.7 kJ/mol | 28.6 kJ/mol |
+| 5 | 2.698 Å | 2.76 Å | 32.1 kJ/mol | 30.0 kJ/mol |
+
+From dimer to pentamer the measured spacing shrinks by 0.216 Å and the model's by 0.035 Å, with
+nothing left between four and five (0.0003 Å). The gap to the
+[measured average](https://pmc.ncbi.nlm.nih.gov/articles/PMC58500/) still closes, from 0.24 to
+0.06 Å, but only because real water moves toward the model. TIP4P was fitted to the liquid: its
+charges carry the liquid's average polarisation at every cluster size, so it is wrong for two
+molecules and nearly right for five. The well depth tells the same story: 29% too deep for the
+dimer against CCSD(T), 6.8% for the pentamer
+([35.9 ± 0.3 kcal/mol](https://doi.org/10.1063/1.4922262), 150.2 kJ/mol). A learned water operator
+has to earn this contraction from its inputs, which makes the table a direct test for it. The
+suite reports these gaps; its seven pentamer checks gate only the calculation, the arrangement of
+the free hydrogens and the ring's stability.
+
 ## Mixed-isotope water
 
 Replacing one H with D leaves the force field unchanged. For HDO the two stretches
@@ -352,8 +421,8 @@ the harmonic frequencies when H and D exchange positions.
 trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js --events 2000 --output build/dev/out_h2o_molecule
 ```
 
-The full 2,000 ticks are required for all 34 checks of `h2o_molecule_bonds_stable`.
+The full 2,000 ticks are required for all 41 checks of `h2o_molecule_bonds_stable`.
 `trech_hook_emits.jsonl` carries `molecule_summary`, `molecule_spectrum`,
 `molecule_fundamentals`, `dimer_structure`, `dimer_fundamentals`, `trimer_structure`,
-`hdo_fundamentals` and `tetramer_structure`, each with its `validation`
+`hdo_fundamentals`, `tetramer_structure` and `pentamer_structure`, each with its `validation`
 block.

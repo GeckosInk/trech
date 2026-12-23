@@ -14,7 +14,7 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 [implementation route](../../ROADMAP.md#implementation-route). When an item lands, delete it here, add a
 dated record below, and queue its residuals in the same change.
 
-- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Since 2026-12-23 the methods' last errors at a cell decide where the leader abstains or the cell is unseen: 18 of 21 held-out windows win, over seven temperatures of the lamp and the furnace, and every run wins overall. Still open: two held-out furnace windows lose to persistence (1820 K middle 0.2536 vs 0.2501 K, 1680 K last 0.4462 vs 0.4207 K). On the learned operator's own cells the arbitration trails that operator in the opening window of all four frozen furnace runs (for example 19.3 vs 14.2 K at 1820 K), in every window of the lamp at 343 K, and by 0.2 % in the learning furnace's opening window. Where one method is chosen everywhere (furnace last window) a tie is the best possible. Next: let last errors also overrule a leader that predicts, only where they say it is worse by more than their recorded drift, and grade that on temperatures not used to design it. ([detail](#2026-12-23-last-error))
+- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Since 2026-12-23 no window is lost: over 16 held-out temperatures of the lamp and the furnace, 46 of 48 windows win and two tie exactly (one method chosen everywhere). What keeps this open: (1) the furnace openings got up to 6 % worse than with the last error alone (1820 K: 14.24 vs 13.42 K), because the decayed mean can come into use one call before a jump, and the best possible per-cell choice there is 10.5 K; (2) on the learned operator's own cells the arbitration still trails that operator in eight of nine frozen furnace openings (1820 K: 19.3 vs 14.2 K; 1640 K wins) and at the lamp's 343 and 350 K (0.0049 vs 0.0027, 0.0078 vs 0.0041 K); (3) some wins are thin (1680 K last, 0.42060 vs 0.42066 K). Measured and rejected: letting last errors overrule a leader that predicts changes almost nothing on the furnace (own errors already decide about 95 % of its frozen cells) and hurts the lamp. Next: tell a coming jump from noise by the call's own context (the drives rise before the errors do), and grade it on temperatures not used to design it. ([detail](#2026-12-23-error-reading))
 - **P2** · R3 · Open question: should continuum fields emerge from the engine? Scenarios no longer declare fields (2026-11-20); only validation companions do, to grade. If fields should emerge, the engine would derive them from the declared materials, composition and structure: the region and cells from geometry volumes (the canonical config carries their shapes, placements and materials), the transport properties from the cascade over the Geant4 base, and the exchanges from contacts and conditions. The validation declarations would then grade that emergent field. Decide with the owner first. ([detail](AGENTS.md#points-to-keep-stable))
 - **P2** · R4 · The `learned_operator` forgets (default `DomainLearner` forgetting), so an exported state covers only the late phase it saw last. Deployed frozen on its own regime, it predicted 14% of cells in the opening window, against 51% while it was learning; it abstained on the rest. Its law is time-invariant by design (`tendencyPredictor` off), so give it a stationary reservoir. That changes the pinned lamp and furnace records, which must be re-pinned in the same change. ([detail](AGENTS.md#cross-run-state-2026-11-20))
 - **P2** · R4 · Teacher-only grading. On the lamp and the furnace, the reference is the scenario's own authored column or operator output. The `learned_operator`'s wins (0.067 K lamp, 2.3 K furnace on its cells) therefore measure how well it distils that teacher, not physical accuracy. The summary labels them since 2026-12-03 (`reference_kind: "teacher"`, `independent_anchor: false`, [record](#2026-12-03--convective-walls-and-the-reference-kind)). Remaining: add a teacher-free score next to them: twin self-consistency for every method, or a Geant4/measured anchor where one exists. Gate 4 (independent anchor) still blocks adoption until then. The last-error rule (2026-12-23) also needs a graded call one interval back: a deployment without references falls back to the median prior and the near laws, which no recorded run measures yet. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
@@ -52,6 +52,55 @@ dated record below, and queue its residuals in the same change.
 - **P3** · R5 · Measure the residual after overlap nudging on non-aligned grids in the lamp and furnace, including the convective twin, and compare it with their graded one-step error before changing the correction. ([detail](#overlap-projection-and-nudging))
 - **gated** · Adoption (owner): once the gates below pass, decide whether a scenario such as the lamp adopts the engine's arbitrated `field` instead of its authored column, retiring the column to a validation reference through the [migration ledger](../../scenarios/migrations/ROADMAP.md). ([detail](#promotion-gates))
 
+<a name="2026-12-23-error-reading"></a>
+
+## 2026-12-23 — Two readings of a method's own errors
+
+- [x] Diagnosis: the windows still lost to persistence were nearly steady ones. There the last
+  error is mostly noise, so the choice hopped between methods that each had a lucky tick.
+- [x] `ErrorReading` keeps, per cell and method, the last error and a decayed geometric mean
+  (forgetting = the arbiter's `policy_forgetting`, floor = its error floor; no new parameter). A
+  decayed log-ratio score of the two readings' picks decides which is in use, scored only on the
+  cells own errors decided in that call. Law pair `arbiter.error_reading`
+  ([formal record](../formal/ROADMAP.md#error-reading-and-evidence-start-2026-12-23)).
+- [x] How it was graded. The rule was designed offline on the nine runs of the record below, fixed,
+  and then scored on nine further temperatures. Scoring only decided cells was chosen afterwards,
+  from the design runs alone (it removes a 10 % opening cost on the learning lamp). The engine then
+  reproduced the offline choices exactly on all 18 runs.
+- [x] Results under the pinned 300 GFLOPS budget, RMSE in K against the scenarios' own teachers,
+  **arbitrated / best full-coverage method** († designed on; the others were not):
+
+| Run | Last error only, overall | Overall | Opening | Middle | Last |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lamp 312 K | 0.02330 | 0.02330 / 0.04334 | 0.03981 / 0.06927 | 0.00598 / 0.01260 | 0.002978 / 0.008731 |
+| Lamp 318 K † | 0.03184 | 0.03184 / 0.06293 | 0.05446 / 0.09838 | 0.00800 / 0.01777 | 0.003374 / 0.010625 |
+| Lamp 325 K † | 0.04163 | 0.04163 / 0.08844 | 0.07131 / 0.13366 | 0.01008 / 0.02206 | 0.003650 / 0.011622 |
+| Lamp 329 K | 0.04949 | 0.04949 / 0.10436 | 0.08511 / 0.15449 | 0.00945 / 0.02540 | 0.003789 / 0.013348 |
+| Lamp 338 K | 0.06342 | 0.06345 / 0.14370 | 0.10855 / 0.20147 | 0.01502 / 0.03481 | 0.008375 / 0.018168 |
+| Lamp 343 K † | 0.07089 | 0.07085 / 0.16496 | 0.12146 / 0.22891 | 0.01585 / 0.03961 | 0.007387 / 0.020515 |
+| Lamp 350 K | 0.09800 | 0.09926 / 0.19243 | 0.17061 / 0.26807 | 0.01885 / 0.04510 | 0.009730 / 0.030930 |
+| Lamp 333.15 K learning † | 0.07181 | 0.07182 / 0.12716 | 0.12370 / 0.17522 | 0.01166 / 0.03288 | 0.005854 / 0.016294 |
+| Furnace 1550 K | 5.931 | 5.914 / 10.292 | 10.240 / 11.607 | 0.28826 / 0.36180 | 0.010502 / 0.010748 |
+| Furnace 1600 K † | 6.373 | 6.373 / 10.800 | 11.038 / 12.495 | 0.13915 / 0.21434 | 0.001797 / 0.001837 |
+| Furnace 1640 K | 7.112 | 7.116 / 11.833 | 12.310 / 13.654 | 0.61091 / 0.74349 | 0.007867 / 0.007890 |
+| Furnace 1680 K † | 7.476 | 7.781 / 12.553 | 13.463 / 15.137 | 0.44908 / 0.50078 | 0.42060 / 0.42066 (was lost) |
+| Furnace 1715 K | 7.317 | 7.615 / 13.013 | 13.178 / 15.960 | 0.56489 / 0.59068 | 0.10899 / 0.11022 (was lost) |
+| Furnace 1785 K | 7.957 | 8.201 / 14.180 | 14.201 / 17.999 | 0.33019 / 0.34125 (was lost) | 0.004902 / 0.006355 |
+| Furnace 1820 K † | 7.749 | 8.224 / 14.842 | 14.242 / 19.180 | 0.24069 / 0.25010 (was lost) | 0.00000732 (tie) |
+| Furnace 1850 K | 7.934 | 7.934 / 15.296 | 13.741 / 19.919 | 0.15534 / 0.16434 (was lost) | 0.00000982 (tie) |
+| Furnace 1880 K † | 9.236 | 9.238 / 13.580 | 15.954 / 19.998 | 0.97614 / 1.00614 | 0.73704 / 0.92276 |
+| Furnace 1750 K learning † | 22.857 | 22.857 / 28.304 | 39.588 / 49.022 | 0.38854 / 0.49655 | 0.004765 (tie) |
+
+- [x] Costs: furnace openings +6.1 % (1820 K), +4.1 % (1680 and 1715 K), +3.1 % (1785 K), and
+  1880 K middle +5.6 % and last +1.8 %. Two calls make most of it: the mean came into use just
+  before a jump (1820 K call 5: 19.4 → 38.9 K; 1680 K call 6: 12.3 → 29.2 K).
+- [x] Negative results: overruling a predicting leader by its last errors (the previous next step)
+  gains nothing on the furnace and loses on the lamp; gating the mean on total error too leaves the
+  1820 K middle window lost.
+- [x] `scripts/validate_field_transfer.py` holds out four lamp and seven furnace temperatures by
+  default, and `--require-windows` fails on any window worse than the best full-coverage method.
+- [ ] Residual (queued P1 above): the opening cost, the learned operator's own cells, thin wins.
+
 <a name="2026-12-23-last-error"></a>
 
 ## 2026-12-23 — Last errors decide where the evidence cannot
@@ -85,7 +134,8 @@ dated record below, and queue its residuals in the same change.
 | Furnace 1880 K frozen | 14.997 | 9.236 / 13.580 | 15.954 / 19.998 | 0.92469 / 1.00614 | 0.72398 / 0.92276 |
 
 - [x] Both 2026-12-20 last-window losses are now a win (lamp, learned cells) and a tie (furnace).
-- [ ] Costs and what is left (queued P1 above): the two bold losses to persistence. On the learned
+- [ ] Costs and what is left (queued P1 above; the record above closes the two bold losses to
+  persistence). On the learned
   operator's own cells, the four frozen furnace runs and the 343 K lamp improved by 1.6 to more
   than 10 times, but still trail that operator in the furnace openings and at 343 K. (At 318 and
   325 K the arbitration already chose the operator on all its cells.) In the learning runs the

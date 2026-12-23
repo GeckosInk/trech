@@ -10,6 +10,7 @@ use, sizes, pin / activate, delete and the disk-space prune policy. Glue only: p
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -180,6 +181,16 @@ class ModelsPanel(QWidget):
         for button in (self.save_button, self.revert_button):
             edit_bar.addWidget(button)
         edit_bar.addStretch(1)
+        # Harvest options (2026-12-23), shown only for a *.harvest.js file.
+        self.harvest_jobs = QSpinBox(); self.harvest_jobs.setRange(1, max(1, os.cpu_count() or 1)); self.harvest_jobs.setPrefix("runs at once: ")
+        self.harvest_jobs.setToolTip("How many trech runs the harvest keeps going at the same time (trech-ml harvest --jobs).\n"
+                                     "Set TRECH_COMPUTE_BUDGET when a scenario's learners size themselves by timing the host.")
+        self.keep_engine_runs = QCheckBox("keep runs of a rebuilt engine")
+        self.keep_engine_runs.setToolTip("Reuse finished runs although the trech binary changed since; the manifest marks them\n"
+                                         "engine_changed (trech-ml harvest --reuse-engine-change). Off: such runs are run again.")
+        for option in (self.harvest_jobs, self.keep_engine_runs):
+            option.hide()
+            edit_bar.addWidget(option)
         for button in (self.dry_button, self.run_button, self.stop_button):
             edit_bar.addWidget(button)
         self.validation = QLabel("Select or create a definition file.")
@@ -310,6 +321,8 @@ class ModelsPanel(QWidget):
                 self.files.blockSignals(True)
                 self.files.setCurrentRow(i)
                 self.files.blockSignals(False)
+        for option in (self.harvest_jobs, self.keep_engine_runs):
+            option.setVisible(definition_kind(path) == "harvest")
         self.run_button.setText({"search": "Search ▶", "harvest": "Harvest ▶"}.get(definition_kind(path) or "", "Train ▶"))
         self._update_buttons()
         self._schedule_inspect(immediate=True)
@@ -472,9 +485,16 @@ class ModelsPanel(QWidget):
                 return False
             self._log(self._describe_dry_run(command, plan))
             return True
-        started = self.job.start(command, self._path, store=self.store)
+        started = self.job.start(command, self._path, *self.job_options(command), store=self.store)
         self._update_buttons()
         return started
+
+    def job_options(self, command: str) -> List[str]:
+        """The extra ``trech-ml`` arguments the dock's controls stand for (harvests only)."""
+        if command != "harvest":
+            return []
+        options = ["--jobs", str(self.harvest_jobs.value())] if self.harvest_jobs.value() > 1 else []
+        return options + (["--reuse-engine-change"] if self.keep_engine_runs.isChecked() else [])
 
     @staticmethod
     def _describe_dry_run(command: str, plan) -> str:

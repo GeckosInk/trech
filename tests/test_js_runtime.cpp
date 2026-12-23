@@ -2334,6 +2334,17 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
       failures += expect(j.at("plainHasRecord") == false && j.at("arb").at(2).at("format") == "trech_arbitration_record_v1" &&
                              lastErrors(0) == 0 && lastErrors(1) == 0 && lastErrors(2) > 0,
                          "Expected options.record_arbitration to return each call's batch with the last graded errors.");
+      // After one graded interval the decayed mean of the errors is that interval's error, and the
+      // last reading is in use until the mean has been scored (Trech.Methods.ErrorReading).
+      const auto& third = j.at("arb").at(2);
+      bool same = third.at("mean_error").is_array() && third.at("mean_error").size() == third.at("last_error").size();
+      for (std::size_t i = 0; same && i < third.at("last_error").size(); ++i) {
+        const auto& a = third.at("last_error").at(i);
+        const auto& b = third.at("mean_error").at(i);
+        same = a.is_number() == b.is_number() && (!a.is_number() || std::abs(a.get<double>() - b.get<double>()) < 1e-9);
+      }
+      failures += expect(same && third.at("error_reading") == "last" && j.at("arb").at(0).at("mean_error").is_null(),
+                         "Expected the recorded mean error to start as the last graded error, with the last reading in use.");
     }
   } catch (const std::exception& ex) {
     std::cerr << "JS ctx.evolveField export/restore error: " << ex.what() << "\n";

@@ -1,6 +1,7 @@
 #include "trech/ml/FieldEvolution.hpp"
 
 #include "trech/ml/ComputeBudget.hpp"
+#include "trech/ml/ErrorReading.hpp"
 #include "trech/ml/MethodArbiter.hpp"
 
 #include <algorithm>
@@ -78,8 +79,8 @@ struct FieldEvolution::Impl {
   std::vector<std::string> features;
   std::unique_ptr<MethodArbiter> arbiter;
   std::vector<double> state, previousState;
-  // [cell][candidate]: each method's realized error over the last graded interval (NaN unknown).
-  std::vector<double> lastError;
+  // Each method's own realized errors at each cell, as the arbiter reads them before a call.
+  std::unique_ptr<ErrorReading> ownErrors;
   double previousTime = kNaN;
   long calls = 0;
   nlohmann::json pending;  // a restored state, applied when the system is built
@@ -271,7 +272,11 @@ nlohmann::json FieldEvolution::step(const FieldEvolutionInput& in) {
       }
   }
   batch.scale = {s.sys.span};
-  batch.lastError = s.lastError;  // empty before the first graded interval
+  if (!s.ownErrors) {
+    const auto& o = s.arbiter->options();
+    s.ownErrors = std::make_unique<ErrorReading>(M, o.policyForgetting, methodErrorFloor(batch.scale, o.outputs));
+  }
+  s.ownErrors->fill(batch);  // nothing before the first graded interval
   const auto r = s.arbiter->step(batch);
   // Report.
   nlohmann::json methods = nlohmann::json::object();
@@ -298,15 +303,16 @@ nlohmann::json FieldEvolution::step(const FieldEvolutionInput& in) {
     for (std::size_t c = 0; c < C; ++c) if (std::isfinite(r.value[c])) s.state[c] = r.value[c];
   }
   // Every method predicted this interval from the same observed state, so its miss here is known
-  // before it predicts the next one. An ungraded interval leaves the last errors unknown; a call
+  // before it predicts the next one. An ungraded interval leaves the own errors unknown; a call
   // with no elapsed interval tested nothing and keeps them.
   if (interval > 0) {
     if (graded) {
-      s.lastError.assign(C * M, kNaN);
+      std::vector<double> errors(C * M, kNaN);
       for (std::size_t c = 0; c < C; ++c)
-        for (std::size_t m = 0; m < M; ++m) s.lastError[c * M + m] = std::abs(pred[m][c] - in.reference[c]);
+        for (std::size_t m = 0; m < M; ++m) errors[c * M + m] = std::abs(pred[m][c] - in.reference[c]);
+      s.ownErrors->grade(errors, r.byLastError);
     } else {
-      s.lastError.clear();
+      s.ownErrors->clear();
     }
   }
   s.previousTime = in.timeS;
@@ -357,6 +363,7 @@ nlohmann::json FieldEvolution::summary() const {
   if (!s.built) return {{"calls", s.calls}};
   auto out = s.arbiter->summary();
   out["context_features"] = s.features;
+  if (s.ownErrors) out["own_error_reading"] = s.ownErrors->summary();
   for (const auto& c : s.candidates) {
     auto m = c.method->summary();
     m["available"] = true;

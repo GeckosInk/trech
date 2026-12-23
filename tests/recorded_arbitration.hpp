@@ -1,8 +1,8 @@
 #pragma once
 
 // Checks of a RECORDED arbitration (trech_arbitration_record_v1, options.record_arbitration of
-// ctx.evolveField) against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen and
-// Trech.Methods.LastError.
+// ctx.evolveField) against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen,
+// Trech.Methods.LastError and Trech.Methods.ErrorReading.
 //
 // `records` are the calls of one deployment in order; `state` is the trech_method_arbiter_v1 state
 // that deployment was restored from, frozen. Shared by trech_field_evolution_cross_run (records of
@@ -16,12 +16,14 @@
 //  - reference_free: the same with the call's reference removed (selections_frozen_reference_free);
 //  - reversed_order: one restore stepped through the calls backwards (selections_frozen_perm);
 //  - state_const: that restore's exported state is still the restored one (run_frozen);
-//  - last_error: every element decided by last errors is one where the leader abstains or that is
-//    unseen, and took the predicting method with the lowest recorded last error; every such element
-//    with a known last error was decided that way (choice_own, both computed here independently);
-//    within twice the largest change of an error there, it is as good as the best method
-//    (lowest_le_of_drift);
-//  - unseen: every unseen element without a known last error took the lower median of the finite
+//  - last_error: every element decided by own errors is one where the leader abstains or that is
+//    unseen, and took the predicting method with the lowest recorded error of the reading in use;
+//    every such element with a known one was decided that way (choice_own, both computed here
+//    independently); within twice the largest distance of an error there from that reading, it is as
+//    good as the best method (lowest_le_of_drift, now_inUse_le);
+//  - error_reading: both recorded readings and which one was in use follow from the predictions and
+//    references of the earlier records alone (meanReading, score_pos_iff), recomputed here;
+//  - unseen: every unseen element without a known own error took the lower median of the finite
 //    predictions, computed here independently, never a learned choice, and what an arbiter with no
 //    evidence chooses on that batch (unseen_selects_lower_median, choice_unseen, choice_unseen_fresh).
 // The first call of a learning restore must choose as recorded (select_before_reference), and a
@@ -45,6 +47,7 @@ namespace recorded_arbitration {
 struct Outcome {
   std::vector<trech::formal::LawCheck> checks;
   std::size_t calls = 0, elements = 0, unseen = 0, learned = 0, abstentions = 0, learningDiverges = 0;
+  std::size_t meanCalls = 0;  // calls on which the mean reading was in use
   std::size_t byLastError = 0, byNearLaw = 0, prior = 0;  // how the elements the leader leaves were decided
   std::string policy, leader;
 };
@@ -74,6 +77,74 @@ inline int lowerMedian(const trech::ml::MethodArbiterBatch& b, std::size_t e, st
   for (const auto& v : values)
     if (distinct.empty() || distinct.back().first != v.first) distinct.push_back(v);
   return distinct.empty() ? -1 : distinct[(distinct.size() - 1) / 2].second;
+}
+
+// The two readings of the methods' own errors and the one in use, recomputed from the earlier
+// records' predictions and references (one output, elements that keep their identity). Written apart
+// from trech::ml::ErrorReading on purpose.
+struct Readings {
+  std::vector<double> lastGot, lastWant, meanGot, meanWant, useGot, useWant;
+};
+inline Readings recomputeReadings(const std::vector<trech::ml::ArbitrationRecord>& records) {
+  Readings out;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto& options = records.front().options;
+  const std::size_t M = options.methods.size(), n = records.front().batch.count, size = n * M;
+  const double lam = options.policyForgetting, floor = trech::ml::methodErrorFloor(records.front().batch.scale, 1);
+  std::vector<std::vector<double>> graded;  // log(error + floor) of every graded interval since the last gap
+  std::vector<double> last, ratios;
+  auto known = [&](double v) { return std::isfinite(v) ? std::log(v + floor) : -1e300; };
+  for (const auto& r : records) {
+    const auto& b = r.batch;
+    // The decayed mean, summed newest first.
+    std::vector<double> mean(graded.empty() ? 0 : size, nan);
+    for (std::size_t i = 0; i < mean.size(); ++i) {
+      double weight = 0.0, sum = 0.0, w = 1.0;
+      for (std::size_t k = graded.size(); k-- > 0 && w > 1e-18; w *= lam)
+        if (std::isfinite(graded[k][i])) { weight += w; sum += w * graded[k][i]; }
+      if (weight > 0) mean[i] = sum / weight;
+    }
+    double score = 0.0, w = 1.0;
+    for (std::size_t k = ratios.size(); k-- > 0; w *= lam) score += w * ratios[k];
+    if (b.lastError.size() == last.size() && b.meanError.size() == mean.size()) {
+      for (std::size_t i = 0; i < last.size(); ++i) {
+        out.lastGot.push_back(known(b.lastError[i])); out.lastWant.push_back(known(last[i]));
+        out.meanGot.push_back(known(b.meanError[i])); out.meanWant.push_back(std::isfinite(mean[i]) ? mean[i] : -1e300);
+      }
+    } else {
+      out.lastGot.push_back(1.0); out.lastWant.push_back(0.0);  // a reading is missing or extra
+    }
+    out.useGot.push_back(b.useMeanError ? 1.0 : 0.0);
+    out.useWant.push_back(score > 1e-12 && !mean.empty() ? 1.0 : 0.0);
+    if (!b.ranks) continue;  // no elapsed interval: nothing was tested
+    if (b.reference.empty()) { last.clear(); graded.clear(); continue; }
+    std::vector<double> errors(size, nan), logs(size, nan);
+    for (std::size_t i = 0; i < size; ++i) {
+      errors[i] = std::abs(b.predictions[i] - b.reference[i / M]);
+      if (std::isfinite(errors[i])) logs[i] = std::log(errors[i] + floor); else errors[i] = nan;
+    }
+    if (!last.empty()) {
+      double lastSq = 0.0, meanSq = 0.0, rows = 0.0;
+      for (std::size_t e = 0; e < n; ++e) {
+        if (!r.byLastError[e]) continue;
+        int byLast = -1, byMean = -1;
+        for (std::size_t m = 0; m < M; ++m) {
+          const std::size_t i = e * M + m;
+          if (!std::isfinite(errors[i])) continue;
+          // The recorded values decide ties exactly as the engine saw them.
+          if (std::isfinite(b.lastError[i]) && (byLast < 0 || b.lastError[i] < b.lastError[e * M + static_cast<std::size_t>(byLast)])) byLast = static_cast<int>(m);
+          if (std::isfinite(b.meanError[i]) && (byMean < 0 || b.meanError[i] < b.meanError[e * M + static_cast<std::size_t>(byMean)])) byMean = static_cast<int>(m);
+        }
+        if (byLast < 0 || byMean < 0) continue;
+        const double el = errors[e * M + static_cast<std::size_t>(byLast)], em = errors[e * M + static_cast<std::size_t>(byMean)];
+        lastSq += el * el; meanSq += em * em; rows += 1.0;
+      }
+      if (rows > 0) ratios.push_back(std::log((lastSq + rows * floor * floor) / (meanSq + rows * floor * floor)));
+    }
+    last = std::move(errors);
+    graded.push_back(std::move(logs));
+  }
+  return out;
 }
 
 inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, const nlohmann::json& state) {
@@ -150,8 +221,9 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
       out.learningDiverges += learning[t][3 * e] != recorded[t][3 * e] ? 1 : 0;
       for (std::size_t m = 0; m < M; ++m) out.abstentions += std::isfinite(r.batch.predictions[(e * M + m) * K]) ? 0 : 1;
       out.unseen += r.unseen[e]; out.byLastError += r.byLastError[e]; out.byNearLaw += r.byNearLaw[e];
-      // The lowest last error among the predicting methods, first method on a tie.
+      // The lowest own error among the predicting methods, first method on a tie.
       const auto& b = r.batch;
+      const auto& past = b.ownError();
       int own = -1;
       bool leaderPredicts = false;
       for (std::size_t m = 0; m < M; ++m) {
@@ -159,8 +231,8 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
         for (std::size_t k = 0; k < K; ++k) predicts = predicts && std::isfinite(b.predictions[(e * M + m) * K + k]);
         if (!predicts) continue;
         if (r.options.methods[m] == r.leader) leaderPredicts = true;
-        if (b.lastError.empty() || !std::isfinite(b.lastError[e * M + m])) continue;
-        if (own < 0 || b.lastError[e * M + m] < b.lastError[e * M + static_cast<std::size_t>(own)]) own = static_cast<int>(m);
+        if (past.empty() || !std::isfinite(past[e * M + m])) continue;
+        if (own < 0 || past[e * M + m] < past[e * M + static_cast<std::size_t>(own)]) own = static_cast<int>(m);
       }
       const bool applies = r.policy != "candidate_median" && own >= 0 && (r.unseen[e] || !leaderPredicts);
       flagGot.push_back(r.byLastError[e]);
@@ -172,8 +244,8 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
           double drift = 0.0, best = std::numeric_limits<double>::infinity();
           auto now = [&](std::size_t m) { return std::abs(b.predictions[e * M + m] - b.reference[e]); };
           for (std::size_t m = 0; m < M; ++m) {
-            if (!std::isfinite(b.predictions[e * M + m]) || !std::isfinite(b.lastError[e * M + m])) continue;
-            drift = std::max(drift, std::abs(now(m) - b.lastError[e * M + m]));
+            if (!std::isfinite(b.predictions[e * M + m]) || !std::isfinite(past[e * M + m])) continue;
+            drift = std::max(drift, std::abs(now(m) - past[e * M + m]));
             best = std::min(best, now(m));
           }
           driftExcess.push_back(now(static_cast<std::size_t>(own)) - best);
@@ -203,6 +275,14 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
     agree("last_error.recorded_choice", "Trech.Methods.LastError.choice_own", ownGot, ownWant);
     out.checks.push_back(formal::checkWithinBounds("last_error.recorded_drift_bound", "Trech.Methods.LastError.lowest_le_of_drift",
                                                    driftExcess, std::vector<double>(driftExcess.size(), 0.0), driftBound, 1e-9));
+  }
+  for (const auto& r : records) out.meanCalls += r.batch.useMeanError ? 1 : 0;
+  if (records.front().options.outputs == 1 && T > 1 && !records.back().batch.meanError.empty()) {
+    const auto readings = recomputeReadings(records);
+    agree("error_reading.recorded_last", "Trech.Methods.ErrorReading.inUse", readings.lastGot, readings.lastWant);
+    out.checks.push_back(formal::checkAgreement("error_reading.recorded_mean", "Trech.Methods.ErrorReading.meanReading",
+                                                readings.meanGot, readings.meanWant, 1e-9, 1e-9));
+    agree("error_reading.recorded_in_use", "Trech.Methods.ErrorReading.score_pos_iff", readings.useGot, readings.useWant);
   }
   if (out.prior) {
     agree("unseen.recorded_lower_median", "Trech.Methods.Unseen.unseen_selects_lower_median", medianGot, medianWant);

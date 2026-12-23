@@ -8,8 +8,8 @@
 //   trech-ml resolve <name> [--version N] [--definition file.js]
 //   trech-ml train <file.js> [--model name] [--role final|intermediate] [--activate] [--validate] [--dry-run] [--no-budget]
 //   trech-ml search <file.js> [--search name] [--validate] [--dry-run] [--no-budget]
-//   trech-ml harvest <file.js> [--harvest name] [--dry-run] [--trech CMD|JSON-array] [--reuse-engine-change]
-//                                                  run a defineHarvest grid with `trech run` (resumable)
+//   trech-ml harvest <file.js> [--harvest name] [--jobs N] [--dry-run] [--trech CMD|JSON-array] [--reuse-engine-change]
+//                                                  run a defineHarvest grid with `trech run` (resumable), N at once
 //   trech-ml budget [--max-bytes 2G] [--unused-days D] [--roles r,...] [--keep-last 3] | budget --clear
 //                                                  standing disk budget, enforced after every train/register/search
 //   trech-ml validate <id|name> [--definition file.js [--model n]] [--test-run dir]... [--min-r2 R]
@@ -31,7 +31,7 @@ const { ModelStore, StoreError, parseBytes } = require('../lib/store');
 const { Orchestrator, repoRoot } = require('../lib/orchestrate');
 
 const FLAGS_WITH_VALUES = new Set(['store', 'root', 'python', 'sort', 'version', 'definition', 'model', 'role', 'search', 'name',
-  'pt', 'keep-last', 'unused-days', 'roles', 'max-bytes', 'run', 'test-run', 'path', 'timeout-ms', 'min-r2', 'harvest', 'trech']);
+  'pt', 'keep-last', 'unused-days', 'roles', 'max-bytes', 'run', 'test-run', 'path', 'timeout-ms', 'min-r2', 'harvest', 'trech', 'jobs']);
 
 function parse(argv) {
   const out = { _: [], flags: {} };
@@ -135,8 +135,10 @@ async function main(argv) {
   const controller = new AbortController();
   if (['train', 'search', 'validate', 'harvest'].includes(command))
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => controller.abort());
+  const jobs = flags.jobs === undefined ? 1 : Number(flags.jobs);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 256) throw new StoreError('usage', '--jobs must be a whole number from 1 to 256');
   const orchestrator = new Orchestrator(store, { root, python: flags.python, trech: flags.trech, emit, signal: controller.signal,
-    reuseAcrossEngine: !!flags['reuse-engine-change'] });
+    reuseAcrossEngine: !!flags['reuse-engine-change'], jobs });
 
   // The store's standing budget (trech-ml budget) runs after every command that registers
   // checkpoints (train, register, search), never deleting the ones the command just made.

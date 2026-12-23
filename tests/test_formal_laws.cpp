@@ -18,6 +18,7 @@
 #include "trech/ml/DecayedScore.hpp"
 #include "trech/ml/DiscreteTransition.hpp"
 #include "trech/ml/DomainLearner.hpp"
+#include "trech/ml/ErrorReading.hpp"
 #include "trech/ml/FieldEvolution.hpp"
 #include "trech/ml/FieldMethods.hpp"
 #include "trech/ml/GenericSurrogate.hpp"
@@ -3114,10 +3115,10 @@ int recordedArbitrationMode(const char* emitsPath, const char* statePath, const 
   if (records.empty()) throw std::runtime_error(std::string("no arbitration record in ") + emitsPath);
   const auto outcome = recorded_arbitration::check(records, state);
   std::printf("recorded arbitration: %zu calls, %zu elements, %zu unseen, %zu learned, %zu abstentions; policy %s, leader %s; "
-              "decided by last errors %zu, by near laws %zu, by the prior %zu; a learning restore would choose differently "
-              "on %zu elements\n",
+              "decided by own errors %zu (mean reading in use on %zu calls), by near laws %zu, by the prior %zu; a learning restore "
+              "would choose differently on %zu elements\n",
               outcome.calls, outcome.elements, outcome.unseen, outcome.learned, outcome.abstentions, outcome.policy.c_str(),
-              outcome.leader.c_str(), outcome.byLastError, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
+              outcome.leader.c_str(), outcome.byLastError, outcome.meanCalls, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
   nlohmann::json checks = nlohmann::json::array();
   for (const auto& c : outcome.checks) { expect(c); checks.push_back(c.toJson()); }
   if (reportPath) {
@@ -3125,7 +3126,7 @@ int recordedArbitrationMode(const char* emitsPath, const char* statePath, const 
     report << nlohmann::json{{"format", "trech_recorded_arbitration_v1"}, {"passed", failures == 0}, {"calls", outcome.calls},
                              {"elements", outcome.elements}, {"unseen", outcome.unseen}, {"learned", outcome.learned},
                              {"abstentions", outcome.abstentions}, {"by_last_error", outcome.byLastError},
-                             {"by_near_law", outcome.byNearLaw}, {"by_prior", outcome.prior}, {"policy", outcome.policy}, {"leader", outcome.leader},
+                             {"mean_reading_calls", outcome.meanCalls}, {"by_near_law", outcome.byNearLaw}, {"by_prior", outcome.prior}, {"policy", outcome.policy}, {"leader", outcome.leader},
                              {"learning_restore_differs", outcome.learningDiverges}, {"checks", checks}}.dump(2) << "\n";
     if (!report) throw std::runtime_error(std::string("cannot write ") + reportPath);
   }
@@ -4415,6 +4416,172 @@ void lastErrorPairs() {
                                 std::vector<double>(nearFlag.size(), 1.0), 0.0, 0.0));
 }
 
+void errorReadingPairs() {
+  // Trech.Methods.ErrorReading on trech::ml::ErrorReading, alone. Two methods at 64 elements. In the
+  // first 40 calls the better method changes every 8 calls and holds in between (last_beats_mean);
+  // in the last 60 "steady" holds an error and "noisy" is usually far worse but sometimes tiny
+  // (mean_beats_last). Checked against closed forms computed here: the mean reading (decayed
+  // geometric mean, meanReading_within, meanReading_one), the score (decayed sum of the scored calls'
+  // log ratios of the two readings' picks) and which reading is in use (score_pos_iff), and that
+  // the pick of the reading in use is within twice that reading's own miss of the best (now_inUse_le).
+  // Each fixed reading must lose one of the two halves to the other: that is what the switch is for.
+  const std::size_t n = 64, M = 2, T = 100, half = 40;
+  const double lam = 0.8, floor = 1e-6, nan = std::numeric_limits<double>::quiet_NaN();
+  std::uint64_t state = 0x3C6EF372FE94F82BULL;
+  auto uniform = [&]() {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  trech::ml::ErrorReading reading(M, lam, floor);
+  std::vector<std::vector<double>> past;  // errors of every graded call
+  std::vector<double> meanGot, meanWant, low, high, oneGot, oneWant, scoreGot, scoreWant, useGot, useWant, excess, bound;
+  std::vector<std::pair<double, double>> logs;  // scored calls: log squared error of either reading's picks
+  std::array<std::array<double, 3>, 2> sq{};    // [half][last, mean, in use]
+  for (std::size_t t = 0; t < T; ++t) {
+    trech::ml::MethodArbiterBatch b;
+    reading.fill(b);
+    std::vector<double> now(n * M);
+    std::vector<std::uint8_t> decided(n, 0);
+    for (std::size_t e = 0; e < n; ++e) {
+      decided[e] = e % 4 != 0 ? 1 : 0;
+      const bool firstBetter = (t / 8 + e) % 2 == 0;
+      now[e * M] = t < half ? (firstBetter ? 0.1 : 1.0) * (1.0 + 0.05 * uniform()) : 0.3 * (1.0 + 0.05 * uniform());
+      now[e * M + 1] = t < half ? (firstBetter ? 1.0 : 0.1) * (1.0 + 0.05 * uniform()) : (uniform() < 0.15 ? 0.05 : 2.0);
+      if (e % 16 == 5 && t % 5 == 3) now[e * M + 1] = nan;  // an abstention: unknown there
+    }
+    if (t) {
+      double lastSq = 0.0, meanSq = 0.0, rows = 0.0;
+      for (std::size_t e = 0; e < n; ++e) {
+        std::array<int, 2> pick{-1, -1};
+        std::array<double, 2> miss{0.0, 0.0};
+        double best = std::numeric_limits<double>::infinity();
+        for (std::size_t m = 0; m < M; ++m) {
+          const std::size_t i = e * M + m;
+          double weight = 0.0, sum = 0.0, lo = std::numeric_limits<double>::infinity(), hi = 0.0;
+          for (std::size_t u = 0; u < t; ++u) {
+            const double v = past[u][i];
+            if (!std::isfinite(v)) continue;
+            const double w = std::pow(lam, static_cast<double>(t - 1 - u));
+            weight += w; sum += w * std::log(v + floor); lo = std::min(lo, v); hi = std::max(hi, v);
+          }
+          meanGot.push_back(b.meanError[i]); meanWant.push_back(std::exp(sum / weight) - floor);
+          low.push_back(lo); high.push_back(hi);
+          if (t == 1) { oneGot.push_back(b.meanError[i]); oneWant.push_back(past[0][i]); }
+          if (!std::isfinite(now[i])) continue;
+          best = std::min(best, now[i]);
+          const std::array<double, 2> value{past[t - 1][i], b.meanError[i]};
+          for (std::size_t k = 0; k < 2; ++k) {
+            if (!std::isfinite(value[k])) continue;
+            miss[k] = std::max(miss[k], std::abs(now[i] - value[k]));
+            if (pick[k] < 0 || value[k] < (k ? b.meanError : past[t - 1])[e * M + static_cast<std::size_t>(pick[k])]) pick[k] = static_cast<int>(m);
+          }
+        }
+        if (pick[0] < 0 || pick[1] < 0) continue;
+        const double el = now[e * M + static_cast<std::size_t>(pick[0])], em = now[e * M + static_cast<std::size_t>(pick[1])];
+        const double used = b.useMeanError ? em : el;
+        if (std::isfinite(past[t - 1][e * M]) && std::isfinite(past[t - 1][e * M + 1])) {
+          excess.push_back(used - best);
+          bound.push_back(2.0 * miss[b.useMeanError ? 1 : 0]);
+        }
+        if (!decided[e]) continue;
+        lastSq += el * el; meanSq += em * em; rows += 1.0;
+        auto& h = sq[t < half ? 0 : 1];
+        h[0] += el * el; h[1] += em * em; h[2] += used * used;
+      }
+      double a = 0.0, m = 0.0;  // decayed log errors of the two readings before this call
+      for (std::size_t k = 0; k < logs.size(); ++k) {
+        const double w = std::pow(lam, static_cast<double>(logs.size() - 1 - k));
+        a += w * logs[k].first; m += w * logs[k].second;
+      }
+      scoreGot.push_back(reading.score()); scoreWant.push_back(a - m);
+      useGot.push_back(b.useMeanError ? 1.0 : 0.0); useWant.push_back(m < a - 1e-12 ? 1.0 : 0.0);
+      const double tiny = rows * floor * floor;
+      logs.push_back({std::log(lastSq + tiny), std::log(meanSq + tiny)});
+    }
+    reading.grade(now, decided);
+    past.push_back(now);
+  }
+  const auto rms = [&](std::size_t h, std::size_t k) { return std::sqrt(sq[h][k] / (static_cast<double>((h ? T - half : half - 1) * 48))); };
+  std::printf("error readings: rmse last / mean / in use: changing %.4f / %.4f / %.4f, noisy %.4f / %.4f / %.4f\n", rms(0, 0), rms(0, 1),
+              rms(0, 2), rms(1, 0), rms(1, 1), rms(1, 2));
+  if (!(rms(0, 0) < 0.8 * rms(0, 1) && rms(1, 1) < 0.8 * rms(1, 0) && rms(0, 2) < 0.9 * rms(0, 1) && rms(1, 2) < 0.8 * rms(1, 0)) ||
+      !reading.usesMean()) {
+    std::fprintf(stderr, "errorReadingPairs: each fixed reading must lose one half, and the switch must follow both\n");
+    ++failures;
+  }
+  expect(formal::checkAgreement("error_reading.mean", "Trech.Methods.ErrorReading.meanReading", meanGot, meanWant, 1e-15, 1e-12));
+  expect(formal::checkWithinBounds("error_reading.mean_within", "Trech.Methods.ErrorReading.meanReading_within", meanGot, low, high, 1e-12));
+  expect(formal::checkAgreement("error_reading.first_interval", "Trech.Methods.ErrorReading.meanReading_one", oneGot, oneWant, 1e-15, 1e-12));
+  expect(formal::checkAgreement("error_reading.score", "Trech.Methods.ErrorReading.score_pos_iff", scoreGot, scoreWant, 1e-11, 1e-11));
+  expect(formal::checkAgreement("error_reading.in_use", "Trech.Methods.ErrorReading.score_pos_iff", useGot, useWant, 0.0, 0.0));
+  expect(formal::checkWithinBounds("error_reading.choice_bound", "Trech.Methods.ErrorReading.now_inUse_le", excess,
+                                   std::vector<double>(excess.size(), 0.0), bound, 1e-12));
+  reading.clear();  // an ungraded interval: nothing is known of any method's miss there
+  trech::ml::MethodArbiterBatch b;
+  reading.fill(b);
+  if (!b.lastError.empty() || !b.meanError.empty() || b.useMeanError) {
+    std::fprintf(stderr, "errorReadingPairs: an ungraded interval must leave no reading\n");
+    ++failures;
+  }
+}
+
+void evidenceStartPairs() {
+  // Trech.Methods.EvidenceStart on the classic MethodArbiter: 60 random sequences of graded calls of
+  // three kinds (methods separated, methods tied within the floor, a call that ranks nothing) for
+  // evidence_calls 1 to 4. Before every call the policy must be the prior exactly when fewer than N
+  // earlier calls counted (started_iff), whatever their order and size; until then every element
+  // takes the lower median (choice_before_start). A run of ties never starts (run_none).
+  std::uint64_t state = 0xA54FF53A5F1D36F1ULL;
+  auto uniform = [&]() {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  std::vector<double> startedGot, startedWant, priorGot, priorWant, tieGot;
+  for (std::size_t trial = 0; trial < 60; ++trial) {
+    trech::ml::MethodArbiterOptions o;
+    o.methods = {"a", "b", "c"};
+    o.features = {"x"};
+    o.evidenceCalls = 1 + trial % 4;
+    const bool onlyTies = trial % 10 == 9;
+    trech::ml::MethodArbiter arbiter(o);
+    std::size_t counted = 0;
+    for (std::size_t t = 0; t < 12; ++t) {
+      const double kind = uniform(), size = std::pow(10.0, -4.0 + 4.0 * uniform());
+      const bool ranks = kind >= 0.3, separated = !onlyTies && kind >= 0.6;
+      trech::ml::MethodArbiterBatch b;
+      b.time = static_cast<double>(t);
+      b.count = 8;
+      b.ranks = ranks;
+      for (std::size_t e = 0; e < b.count; ++e) {
+        const double truth = uniform();
+        b.features.push_back(static_cast<double>(e) / 8.0);
+        // "b" is the median. Tied calls: errors 1e-7 apart, below the 1e-6 floor.
+        b.predictions.insert(b.predictions.end(), {truth - (separated ? 3.0 * size : 2e-7), truth + (separated ? 0.1 * size : 1e-7),
+                                                   truth + (separated ? 2.0 * size : 3e-7)});
+        b.reference.push_back(truth);
+      }
+      const auto r = arbiter.step(b);
+      const bool started = r.policy != "candidate_median";
+      startedGot.push_back(started ? 1.0 : 0.0);
+      startedWant.push_back(counted >= o.evidenceCalls ? 1.0 : 0.0);
+      if (onlyTies) tieGot.push_back(started ? 1.0 : 0.0);
+      if (counted < o.evidenceCalls)
+        for (int k : r.selection) { priorGot.push_back(k); priorWant.push_back(1.0); }
+      counted += ranks && separated ? 1 : 0;
+    }
+  }
+  const double starts = std::accumulate(startedWant.begin(), startedWant.end(), 0.0);
+  std::printf("evidence start: %zu calls, %g with evidence, %zu elements on the prior\n", startedWant.size(), starts, priorGot.size());
+  if (starts < 100 || priorGot.size() < 1000 || tieGot.empty()) {
+    std::fprintf(stderr, "evidenceStartPairs: both sides of the start must be common\n");
+    ++failures;
+  }
+  expect(formal::checkAgreement("evidence_start.started", "Trech.Methods.EvidenceStart.started_iff", startedGot, startedWant, 0.0, 0.0));
+  expect(formal::checkAgreement("evidence_start.prior", "Trech.Methods.EvidenceStart.choice_before_start", priorGot, priorWant, 0.0, 0.0));
+  expect(formal::checkAgreement("evidence_start.ties", "Trech.Methods.EvidenceStart.run_none", tieGot,
+                                std::vector<double>(tieGot.size(), 0.0), 0.0, 0.0));
+}
+
 void hysteresisPairs() {
   // Trech.Methods.Hysteresis on the classic MethodArbiter. (1) arbiterLeavesLeader against
   // `select` on random inputs: it leaves exactly when best + sqrt(vb + vl) < leader, keeps the
@@ -5022,6 +5189,8 @@ int main(int argc, char** argv) {
     frozenArbiterPairs();
     unseenPriorPairs();
     lastErrorPairs();
+    errorReadingPairs();
+    evidenceStartPairs();
     decayPairs();
     javascriptPairs();
     reactionEnergyPairs();

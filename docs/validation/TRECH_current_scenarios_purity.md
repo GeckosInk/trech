@@ -1106,9 +1106,9 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 **Purity**
 
 - Status: ledger `reference_only`, companion `reference_only`.
-- Authored residual still forcing behaviour: flexible-water bond and angle force laws; TIP4P intermolecular charges and O-O Lennard-Jones in the dimer, trimer and tetramer stages
+- Authored residual still forcing behaviour: flexible-water bond and angle force laws; TIP4P intermolecular charges and O-O Lennard-Jones in the dimer, trimer, tetramer and pentamer stages
 - Inference sites: 0 · law-shaped math: 5 · inference share: 0%
-- Embedded coefficients: 31 in 906 code lines (3.4/100) · top-level literals: 25 · geometry math: 51
+- Embedded coefficients: 32 in 947 code lines (3.4/100) · top-level literals: 25 · geometry math: 54
 - Geant4 fact reads: 0 · seeded RNG draws: 5 · hooks: yes
 - Comparison-only (excluded): functions `quasiClassicalFundamentals`
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`

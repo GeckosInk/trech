@@ -12,6 +12,9 @@
 
 namespace trech::ml {
 
+// Errors are compared as log(error + floor): 1e-6 x the root mean square of the output scales.
+double methodErrorFloor(const std::vector<double>& scale, std::size_t outputs);
+
 // Engine-wide statistical arbitration among prediction METHODS.
 //
 // Any engine path that owns more than one way to predict the same quantity (algorithmic
@@ -41,8 +44,9 @@ namespace trech::ml {
 //
 // The leader is ranked on whole calls, so it says little about an element it abstains on, and
 // nothing about an unseen one. On those elements (once evidence distinguishes the methods) the
-// arbiter reads what the caller knows of the element itself: each method's realized error there
-// over the last interval (MethodArbiterBatch::lastError). The predicting method with the lowest
+// arbiter reads what the caller knows of the element itself: each method's own realized error there,
+// over the last interval (MethodArbiterBatch::lastError) or as a decayed mean of the past ones
+// (meanError), whichever the caller has in use (ErrorReading). The predicting method with the lowest
 // one is chosen under either policy (Trech.Methods.LastError). Where none is known (the first
 // interval, an ungraded deployment) an unseen element takes the prior; a restored arbiter chooses
 // the lowest predicted error among the laws that are NEAR (remoteness <= 1), because a remote law
@@ -61,7 +65,7 @@ struct MethodArbiterOptions {
   double policyForgetting = 0.8;      // per-call decay of the policy and leader scores (phases)
   // Graded calls that must distinguish the methods (their call errors differ above the floor)
   // before evidence replaces the median prior. One call ranks the methods without any spread
-  // across calls, so a single interval does not decide (2026-12-05).
+  // across calls, so a single interval does not decide (2026-12-05). Trech.Methods.EvidenceStart.
   std::size_t evidenceCalls = 2;
   std::uint64_t seed = 0;
 };
@@ -77,6 +81,12 @@ struct MethodArbiterBatch {
   // before this call (NaN = unknown, for example where it abstained); empty when the caller's
   // elements keep no identity between calls. Context, not learning: a frozen arbiter reads it too.
   std::vector<double> lastError;
+  // The same errors averaged over the past intervals (decayed geometric mean, NaN = never known), and
+  // whether that reading is the one in use. ErrorReading keeps both and chooses between them.
+  std::vector<double> meanError;
+  bool useMeanError = false;
+  // The reading in use (Trech.Methods.ErrorReading.inUse).
+  const std::vector<double>& ownError() const { return useMeanError ? meanError : lastError; }
   // false: a graded call that tests no prediction (for a field, no elapsed interval). Its rows
   // train the error laws, but it does not rank the methods (leader and policy scores, the
   // evidence count) and is left out of the run's totals and phases.
@@ -90,7 +100,7 @@ struct MethodArbiterResult {
   // (remoteness > 1, beyond the support learned in the earlier run): the element then takes the
   // median prior, as before evidence.
   std::vector<std::uint8_t> unseen;
-  // 1 when the element was decided by the methods' own last errors (MethodArbiterBatch::lastError),
+  // 1 when the element was decided by the methods' own past errors (MethodArbiterBatch::ownError),
   // and 1 when a restored arbiter decided it among its near error laws because the leader abstains.
   std::vector<std::uint8_t> byLastError, byNearLaw;
   std::vector<double> value;            // [element][output] of the selected method

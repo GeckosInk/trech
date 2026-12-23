@@ -376,7 +376,8 @@ still depend on earlier calls through the methods' own field state.
 
 Restored arbiters treat unseen contexts as unseen. Where every candidate's error law is remote
 (remoteness > 1 from the support learned in the earlier run), the element takes the method with
-the lowest last error there, or, where none is known, the median prior, the same choice as before
+the lowest own error there (the last one or the decayed mean, whichever `ErrorReading` finds has
+picked better, [record](ROADMAP.md#2026-12-23-error-reading)), or, where none is known, the median prior, the same choice as before
 any evidence. Within the run that learns them, remote laws keep
 extrapolating the system's own evidence, so non-restored arbitration is unchanged and the pinned
 lamp and furnace records stand. The summary reports `unseen_context_share` when it happened.

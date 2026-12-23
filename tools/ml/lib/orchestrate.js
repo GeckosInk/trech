@@ -114,6 +114,31 @@ function engineIdentity(command, root) {
   return files.length ? { files } : null;
 }
 
+// The environment variables that change what `trech` computes: the learners' compute budget, the
+// offline field surrogates it registers (each file by its bytes) and the default JavaScript engine.
+// Only the set ones are listed. The PubChem cache directory is not here: its records are checked.
+const RESULT_ENVIRONMENT = ['TRECH_COMPUTE_BUDGET', 'TRECH_FIELD_MODELS', 'TRECH_JS_ENGINE'];
+function engineEnvironment(root, env = process.env) {
+  const out = {};
+  for (const name of RESULT_ENVIRONMENT) {
+    if (!env[name]) continue;
+    out[name] = env[name];
+    if (name !== 'TRECH_FIELD_MODELS') continue;
+    const files = [];
+    for (const item of env[name].split(path.delimiter).filter(Boolean)) {
+      const full = path.resolve(root, item);
+      let st;
+      try { st = fs.statSync(full); } catch (_) { continue; }
+      // In a directory the engine takes *.json and *.pt (a .pt with its .io.json sidecar).
+      const found = st.isDirectory() ? fs.readdirSync(full).sort().filter((f) => /\.(json|pt)$/.test(f) && !f.endsWith('.manifest.json'))
+        .map((f) => path.join(full, f)) : [full];
+      for (const file of found) if (fs.statSync(file).isFile()) files.push(path.relative(root, file) + ' ' + cachedSha(file));
+    }
+    out[name] = { value: env[name], files };
+  }
+  return out;
+}
+
 // The inputs a run reached outside its scenario sources, from its provenance (the run_end record
 // wins): every loaded model (`model_artifacts`: declared path, SHA-256 of the file, and of a
 // TorchScript module's `.io.json` sidecar) and every PubChem cache record (`pubchem_inputs`:
@@ -299,6 +324,9 @@ class Orchestrator {
     // Reuse a finished harvest run even when the engine's files changed since (the manifest
     // marks it `engine_changed`); by default such a run is run again.
     this.reuseAcrossEngine = !!options.reuseAcrossEngine;
+    // Harvest runs at once (2026-12-23). 1 runs the grid one after another.
+    this.jobs = options.jobs === undefined ? 1 : Number(options.jobs);
+    if (!Number.isInteger(this.jobs) || this.jobs < 1 || this.jobs > 256) throw new Error('jobs must be a whole number from 1 to 256');
   }
 
   // A terminal Ctrl-C reaches the trainer's process group too, so the child may exit before the
@@ -681,7 +709,8 @@ class Orchestrator {
   // (an older scenario's, one a crash left `running`) starts clean; any other existing directory
   // is refused. Cancel (the AbortSignal) stops the running `trech` (SIGTERM, then SIGKILL),
   // removes its unfinished directory and keeps the finished runs. A failed run is kept as
-  // `<dir>.failed` (marker `failed`) and stops the harvest. Every outcome writes
+  // `<dir>.failed` (marker `failed`) and stops the harvest; runs already started beside it
+  // (`jobs` > 1) finish and are kept. Every outcome writes
   // `<output>/harvest_manifest.json`. Harvested runs are engine outputs (Geant4 where the
   // scenario transports particles), not model predictions.
   async harvest(harvest, { sourceFile = null } = {}) {
@@ -689,11 +718,13 @@ class Orchestrator {
     if (!fs.existsSync(scenario)) throw new Error('harvest ' + harvest.name + ': scenario ' + harvest.scenario + ' not found');
     const scenarioSha = sha256File(scenario);
     const engine = engineIdentity(this.trech, this.root);
+    const environment = engineEnvironment(this.root);
+    const jobs = this.jobs;
     const outputDir = path.resolve(this.root, harvest.output);
     fs.mkdirSync(outputDir, { recursive: true });
     const manifestPath = path.join(outputDir, HARVEST_MANIFEST_FILE);
     const manifest = { schema: 'trech_ml_harvest_v1', name: harvest.name, harvest_hash: harvest.harvest_hash,
-      definition_file: sourceFile, scenario: harvest.scenario, scenario_sha256: scenarioSha, trech: this.trech.slice(), engine,
+      definition_file: sourceFile, scenario: harvest.scenario, scenario_sha256: scenarioSha, trech: this.trech.slice(), engine, environment, jobs,
       axes: harvest.axes, seeds: harvest.seeds, events: harvest.events, refinement: harvest.refinement,
       started_at: this.now().toISOString(), finished_at: null, status: 'running', ran: 0, reused: 0, runs: [] };
     const save = (status) => {
@@ -751,6 +782,12 @@ class Orchestrator {
           if (!file || cachedSha(file) !== record.sha256) return 'PubChem record ' + record.file;
         }
       }
+      // A marker from before 2026-12-23 recorded no environment and is not checked for it.
+      if (marker.environment) {
+        const names = new Set(Object.keys(marker.environment).concat(Object.keys(environment)));
+        for (const name of [...names].sort())
+          if (JSON.stringify(marker.environment[name]) !== JSON.stringify(environment[name])) return 'the environment (' + name + ')';
+      }
       return this.reuseAcrossEngine ? null : engineChanged(marker);
     };
     const ours = (marker) => marker && marker.harvest === harvest.name && marker.status === 'complete' &&
@@ -775,17 +812,70 @@ class Orchestrator {
       fs.mkdirSync(relocate, { recursive: true });
       fs.renameSync(d, parked(m.run_hash));
     }
+    // Up to `jobs` runs at once (2026-12-23). Everything before a run's `trech` starts is
+    // synchronous, so runs are prepared one after another in grid order, and only the engine
+    // processes overlap; each writes its own directory. The manifest lists runs in grid order.
+    // A failed run stops the harvest from starting more; the ones already running finish and
+    // are kept. A cancel stops every running `trech`.
+    const entries = new Array(harvest.runs.length);
+    const running = new Set();
+    const cancelledRuns = [];
+    let failure = null;
+    let finished = 0;
+    const aborted = () => !!(this.signal && this.signal.aborted);
+    const finish = async (status, error) => {
+      await Promise.all(running);
+      manifest.runs = entries.filter(Boolean);
+      save(status);
+      throw error;
+    };
+    const foreign = (run) => new Error('harvest ' + harvest.name + ': ' + run.dir + ' exists and is not a run of this harvest; move it or change output');
+    const cancelError = () => new JobCancelled('harvest ' + harvest.name + ' cancelled' + (cancelledRuns.length ? ' during ' + cancelledRuns.sort().join(', ') +
+      '; ' + manifest.ran + ' run(s) finished, ' + manifest.reused + ' reused' : ''));
+    // One engine run, from its fresh directory to its final marker. Never rejects.
+    const execute = async (run, entry, dir, args, markerOf) => {
+      const markerFile = path.join(dir, HARVEST_RUN_FILE);
+      const result = await runProcess(this.trech, args, { cwd: this.root, signal: this.signal,
+        onLine: (line) => this.emit({ event: 'trech', run: run.name, line }) });
+      if (this._wasCancelled(result)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        cancelledRuns.push(run.name);
+        entries[run.index] = Object.assign(entry, { status: 'cancelled' });
+        return;
+      }
+      if (result.code !== 0) {
+        const failed = dir + '.failed';
+        fs.rmSync(failed, { recursive: true, force: true });
+        fs.writeFileSync(markerFile, markerOf('failed', { exit: result.code, finished_at: this.now().toISOString() }));
+        fs.renameSync(dir, failed);
+        entries[run.index] = Object.assign(entry, { status: 'failed', exit: result.code, kept: path.relative(this.root, failed) });
+        failure = failure || new Error('harvest ' + harvest.name + ': ' + run.name + ' failed (trech exit ' + result.code + '), kept in ' +
+          path.relative(this.root, failed) + ':\n' + result.tail.slice(-1500));
+        return;
+      }
+      const configHash = provenanceConfigHash(dir);
+      const sources = provenanceSources(dir);
+      const inputs = provenanceInputs(dir);
+      fs.writeFileSync(markerFile, markerOf('complete', Object.assign({ config_hash: configHash, finished_at: this.now().toISOString() },
+        sources ? { scenario_sources: sources } : {}, inputs ? { inputs } : {})));
+      entries[run.index] = Object.assign(entry, { status: 'ran', config_hash: configHash });
+      manifest.ran += 1;
+      finished += 1;
+      this.emit({ event: 'harvested', run: run.name, dir: run.dir, config_hash: configHash,
+        message: run.name + ' → ' + run.dir + (configHash ? ' (' + configHash + ')' : ' (no provenance config hash)') });
+    };
+    if (jobs > 1 && !environment.TRECH_COMPUTE_BUDGET)
+      this.emit({ event: 'warning', message: harvest.name + ': ' + jobs + ' runs at once share this machine, and TRECH_COMPUTE_BUDGET is not set: ' +
+        'a scenario whose learners size themselves by timing the host can come out different. Pin it (trech budget prints this machine\'s) for repeatable learned results.' });
     for (const run of harvest.runs) {
-      if (this.signal && this.signal.aborted) { save('cancelled'); throw new JobCancelled('harvest ' + harvest.name + ' cancelled'); }
+      while (running.size >= jobs && !failure && !aborted()) await Promise.race(running);
+      if (aborted() || failure) break;
       const dir = path.resolve(this.root, run.dir);
       let marker = readJson(path.join(dir, HARVEST_RUN_FILE));
       const entry = { name: run.name, dir: run.dir, run_hash: run.run_hash, params: run.params, seed: run.seed };
       let movedFrom = null;
       if (!(ours(marker) && marker.run_hash === run.run_hash) && fs.existsSync(parked(run.run_hash))) {
-        if (fs.existsSync(dir) && !(marker && marker.harvest === harvest.name)) {
-          save('failed');
-          throw new Error('harvest ' + harvest.name + ': ' + run.dir + ' exists and is not a run of this harvest; move it or change output');
-        }
+        if (fs.existsSync(dir) && !(marker && marker.harvest === harvest.name)) { failure = foreign(run); break; }
         fs.rmSync(dir, { recursive: true, force: true });
         fs.renameSync(parked(run.run_hash), dir);
         marker = readJson(path.join(dir, HARVEST_RUN_FILE));
@@ -797,14 +887,15 @@ class Orchestrator {
         const check = marker.scenario_sources ? 'sources' : 'scenario_bytes';
         const inputsChecked = { engine: !!(marker.engine && engine),
           models: marker.inputs ? (marker.inputs.models || []).length : 0,
-          pubchem: marker.inputs ? (marker.inputs.pubchem || []).length : 0 };
-        manifest.runs.push(Object.assign(entry, { status: 'reused', config_hash: marker.config_hash || null, source_check: check,
+          pubchem: marker.inputs ? (marker.inputs.pubchem || []).length : 0, environment: !!marker.environment };
+        entries[run.index] = Object.assign(entry, { status: 'reused', config_hash: marker.config_hash || null, source_check: check,
           inputs_checked: inputsChecked }, movedFrom ? { relocated_from: movedFrom } : {},
-          this.reuseAcrossEngine && engineChanged(marker) ? { engine_changed: true } : {}));
+          this.reuseAcrossEngine && engineChanged(marker) ? { engine_changed: true } : {});
         manifest.reused += 1;
-        this.emit({ event: 'progress', done: run.index, total, message: run.name + ' reused (same run hash and ' +
+        this.emit({ event: 'progress', done: finished, total, message: run.name + ' reused (same run hash and ' +
           (check === 'sources' ? 'the same bytes in every evaluated source' : 'scenario bytes; its run recorded no source list') + ')' +
           (movedFrom ? ', moved from ' + movedFrom : '') });
+        finished += 1;
         continue;
       }
       // A finished run of this point whose evaluated sources changed since: say which, then rerun.
@@ -812,53 +903,27 @@ class Orchestrator {
         marker.run_hash === run.run_hash ? (marker.scenario_sha256 !== scenarioSha ? harvest.scenario :
           changedSource(marker) || changedInput(marker)) : null;
       if (changed) entry.rerun_because = changed + ' changed';
-      if (fs.existsSync(dir) && !(marker && marker.harvest === harvest.name)) {
-        save('failed');
-        throw new Error('harvest ' + harvest.name + ': ' + run.dir + ' exists and is not a run of this harvest; move it or change output');
-      }
+      if (fs.existsSync(dir) && !(marker && marker.harvest === harvest.name)) { failure = foreign(run); break; }
       const startedAt = this.now().toISOString();
       const args = harvestArgs(harvest, run, { scenario, output: dir });
-      const markerFile = path.join(dir, HARVEST_RUN_FILE);
       const markerOf = (status, extra = {}) => JSON.stringify(Object.assign({ schema: 'trech_ml_harvest_run_v1', status,
         harvest: harvest.name, harvest_hash: harvest.harvest_hash, run: run.name, run_hash: run.run_hash, index: run.index,
         scenario: harvest.scenario, scenario_sha256: scenarioSha, params: run.params, seed: run.seed, events: harvest.events,
-        refinement: harvest.refinement, command: this.trech.concat(args), engine, definition_file: sourceFile, started_at: startedAt }, extra),
-        null, 2) + '\n';
+        refinement: harvest.refinement, command: this.trech.concat(args), engine, environment, jobs, definition_file: sourceFile,
+        started_at: startedAt }, extra), null, 2) + '\n';
       // An unfinished or outdated run of this harvest: start it clean.
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(markerFile, markerOf('running'));
-      this.emit({ event: 'progress', done: run.index, total, message: run.name + ' ' + JSON.stringify(run.params) + ' seed ' + run.seed +
+      fs.writeFileSync(path.join(dir, HARVEST_RUN_FILE), markerOf('running'));
+      this.emit({ event: 'progress', done: finished, total, message: run.name + ' ' + JSON.stringify(run.params) + ' seed ' + run.seed +
         (entry.rerun_because ? ' (rerun: ' + entry.rerun_because + ')' : '') });
-      const result = await runProcess(this.trech, args, { cwd: this.root, signal: this.signal,
-        onLine: (line) => this.emit({ event: 'trech', run: run.name, line }) });
-      if (this._wasCancelled(result)) {
-        fs.rmSync(dir, { recursive: true, force: true });
-        manifest.runs.push(Object.assign(entry, { status: 'cancelled' }));
-        save('cancelled');
-        throw new JobCancelled('harvest ' + harvest.name + ' cancelled during ' + run.name + '; ' + manifest.ran + ' run(s) finished, ' +
-          manifest.reused + ' reused');
-      }
-      if (result.code !== 0) {
-        const failed = dir + '.failed';
-        fs.rmSync(failed, { recursive: true, force: true });
-        fs.writeFileSync(markerFile, markerOf('failed', { exit: result.code, finished_at: this.now().toISOString() }));
-        fs.renameSync(dir, failed);
-        manifest.runs.push(Object.assign(entry, { status: 'failed', exit: result.code, kept: path.relative(this.root, failed) }));
-        save('failed');
-        throw new Error('harvest ' + harvest.name + ': ' + run.name + ' failed (trech exit ' + result.code + '), kept in ' +
-          path.relative(this.root, failed) + ':\n' + result.tail.slice(-1500));
-      }
-      const configHash = provenanceConfigHash(dir);
-      const sources = provenanceSources(dir);
-      const inputs = provenanceInputs(dir);
-      fs.writeFileSync(markerFile, markerOf('complete', Object.assign({ config_hash: configHash, finished_at: this.now().toISOString() },
-        sources ? { scenario_sources: sources } : {}, inputs ? { inputs } : {})));
-      manifest.runs.push(Object.assign(entry, { status: 'ran', config_hash: configHash }));
-      manifest.ran += 1;
-      this.emit({ event: 'harvested', run: run.name, dir: run.dir, config_hash: configHash,
-        message: run.name + ' → ' + run.dir + (configHash ? ' (' + configHash + ')' : ' (no provenance config hash)') });
+      const task = execute(run, entry, dir, args, markerOf).catch((error) => { failure = failure || error; }).then(() => { running.delete(task); });
+      running.add(task);
     }
+    await Promise.all(running);
+    if (aborted() || cancelledRuns.length) await finish('cancelled', cancelError());
+    if (failure) await finish('failed', failure);
+    manifest.runs = entries.filter(Boolean);
     fs.rmSync(relocate, { recursive: true, force: true });
     // This harvest's finished runs that the current grid no longer names: kept, listed.
     const staleDir = path.join(outputDir, 'stale');

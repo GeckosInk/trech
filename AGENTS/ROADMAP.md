@@ -72,7 +72,7 @@ later step regress an earlier contract.
 
 **R8 Formal laws (Lean)**
 
-- Law inventory, continued: energy conservation in recorded Geant4 secondaries. 51 law pairs cover the classic references and engine methods, and since 2026-12-23 the arbiter's are also checked on recorded deployments. — [engine/formal](engine/formal/ROADMAP.md#priority-queue)
+- Law inventory, continued: energy conservation in recorded Geant4 secondaries. 53 law pairs cover the classic references and engine methods, and since 2026-12-23 the arbiter's are also checked on recorded deployments. — [engine/formal](engine/formal/ROADMAP.md#priority-queue)
 
 ### Gated items (need a go-ahead)
 

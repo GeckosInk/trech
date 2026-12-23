@@ -33,7 +33,9 @@ node tools/ml/bin/trech-ml.cjs list
 `ml/harvests/event_step_count.harvest.js` describes the same runs as resumable harvests, one per
 split with the same seeds: `node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js`
 writes them under `build/ml_demo/harvest/<split>/` with a provenance marker per run, and running it
-again reuses them. The demo definitions still read the loop's directories above.
+again reuses them. Add `--jobs 4` to run four at a time; set `TRECH_COMPUTE_BUDGET` first if the
+scenario learns as it runs
+([why](../docs/inference/ml_models.md#harvests-the-engine-runs-a-model-learns-from)). The demo definitions still read the loop's directories above.
 
 Add `--validate` to `train`/`search` (or run `trech-ml validate <name>`) to grade the result with
 the independent validator ([gates](../docs/inference/ml_models.md#validating-a-model)).

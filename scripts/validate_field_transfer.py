@@ -4,7 +4,9 @@
 Writes the training run, one frozen run per held-out temperature, the transferred state and
 comparison.json under a new directory. The held-out runs are independent and run side by side
 (--jobs). A completed measurement can show a loss. Use --require-gain to gate on every held-out
-run's overall comparison with every full-coverage method, including persistence.
+run's overall comparison with every full-coverage method, including persistence, and
+--require-windows to also fail if any of its three windows is worse than the best of them (a tie,
+where one method is chosen everywhere, passes).
 Every run records what its arbiter saw; --law-checker (the test_formal_laws binary) replays each
 frozen run's records against the arbiter's proved laws and fails if one does not hold.
 """
@@ -22,8 +24,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 # Parameter, default, held-out temperatures (K), graded intervals, cells per interval.
 CASES = {
-    "lava_lamp": ("heater_temperature_k", 333.15, (318, 325, 343), 120, 24),
-    "glass_from_sand": ("furnace_temperature_k", 1750, (1820, 1600, 1680, 1880), 150, 216),
+    "lava_lamp": ("heater_temperature_k", 333.15, (318, 325, 343, 350), 120, 24),
+    "glass_from_sand": ("furnace_temperature_k", 1750, (1820, 1600, 1680, 1715, 1785, 1850, 1880), 150, 216),
 }
 BUDGET = dict(hardware_threads=8, torch_threads=6, memory_bytes=16 * 1024**3,
               gflops=300, memory_fraction=0.05, seconds_per_call=0.05)
@@ -104,6 +106,7 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=3, help="held-out runs side by side (default 3)")
     parser.add_argument("--law-checker", type=Path, help="test_formal_laws binary: replay the arbiter's laws")
     parser.add_argument("--require-gain", action="store_true")
+    parser.add_argument("--require-windows", action="store_true")
     args = parser.parse_args()
     name = args.scenario
     param, default, held, _, _ = CASES[name]
@@ -154,7 +157,12 @@ def main() -> int:
     for label in labels:
         show(label, report["held_out"][label])
     (out / "comparison.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    return int(args.require_gain and not all(r["overall"]["beats_best_full"] for r in report["held_out"].values()))
+    held_out = report["held_out"].values()
+    if (args.require_gain or args.require_windows) and not all(r["overall"]["beats_best_full"] for r in held_out):
+        return 1
+    worse = [w for r in held_out for w in r["phases"]
+             if w["arbitrated_rmse"] > w["best_full_rmse"] * (1 + 1e-12)]
+    return int(args.require_windows and bool(worse))
 
 
 if __name__ == "__main__":

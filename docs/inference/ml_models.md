@@ -330,13 +330,33 @@ TRECH_ML.defineModel({ name: "deposit_probe", /* … */ training: { runs: h.dirs
   costly when it has not: `--reuse-engine-change` keeps runs of an older engine and marks each
   `engine_changed: true` in the manifest. Markers written before this date carry neither field,
   so those runs are checked as before.
+- **Several runs at once (since 2026-12-23).** `--jobs N` keeps up to N `trech` processes going at
+  the same time, each in its own directory; the default is 1. The manifest still lists runs in grid
+  order and records `jobs`. For example, eight runs of `config_stratify` took 2.7 s with
+  `--jobs 4` against 8.4 s one at a time, with byte-identical event and score files; the
+  provenance differed only in its output paths. If one run fails, no new one starts, and the runs
+  already going finish and are kept. Stopping ends all of them and removes their directories.
+
+  **Set `TRECH_COMPUTE_BUDGET` first when the scenario learns as it runs.** The engine's learners
+  choose their size by timing the machine, so runs that share it can come out different from runs
+  that had it alone. The command warns when it is not set. For example:
+
+  ```bash
+  TRECH_COMPUTE_BUDGET='{"gflops":300}' node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js --jobs 4
+  ```
+- **The environment counts too (since 2026-12-23).** Three environment variables change what
+  `trech` computes: `TRECH_COMPUTE_BUDGET`, `TRECH_FIELD_MODELS` (each model file by its SHA-256)
+  and `TRECH_JS_ENGINE`. The manifest and each marker record the ones that are set, as
+  `environment`. If one differs on resume, the run is run again:
+  `rerun: the environment (TRECH_COMPUTE_BUDGET) changed`. Markers written before this date carry
+  no `environment` and are reused as before.
 - **Nothing finished is deleted.** A finished run that the edited grid no longer names stays
   where it is, or moves to `<output>/stale/<name>-<hash>` when its name is needed; the manifest
   lists such runs under `stale`. A directory that is not this harvest's (no marker, or another
   harvest's) is refused rather than overwritten. A run that `trech` failed is kept as
   `<dir>.failed` (marker `failed`) and stops the harvest.
-- **Stopping.** Ctrl-C or SIGTERM stops the running `trech` (SIGTERM, then SIGKILL after 3 s),
-  removes that one unfinished run, keeps the finished ones, marks the manifest `cancelled` and
+- **Stopping.** Ctrl-C or SIGTERM stops every running `trech` (SIGTERM, then SIGKILL after 3 s),
+  removes those unfinished runs, keeps the finished ones, marks the manifest `cancelled` and
   exits 130. The next `trech-ml harvest` carries on from there.
 - `--dry-run` prints each run's command and runs nothing; `--harvest <name>` picks one harvest
   of a file that defines several.
@@ -349,7 +369,9 @@ does with one harvest per split.
 
 In Studio's **Models** dock, **New harvest…** writes a template under `ml/harvests/`, the
 outline lists the grid run by run, **Dry run** shows the commands, **Harvest ▶** runs it and
-**Stop** cancels it as above.
+**Stop** cancels it as above. Two controls appear for a harvest file (since 2026-12-23): **runs at
+once** is `--jobs`, and **keep runs of a rebuilt engine** is `--reuse-engine-change`, which is off
+by default, so a rebuilt engine runs everything again.
 
 ## Validating a model
 
@@ -565,7 +587,7 @@ node tools/ml/bin/trech-ml.cjs inspect ml/searches/event_step_count.search.js
 node tools/ml/bin/trech-ml.cjs train ml/definitions/event_step_count.model.js [--dry-run] [--activate [--validate]]
 node tools/ml/bin/trech-ml.cjs search ml/searches/event_step_count.search.js [--validate] [--dry-run]
 node tools/ml/bin/trech-ml.cjs validate event_step_count_search [--test-run DIR]... [--min-r2 0.5]
-node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--dry-run] [--trech BIN] [--reuse-engine-change]
+node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--jobs N] [--dry-run] [--trech BIN] [--reuse-engine-change]
 node tools/ml/bin/trech-ml.cjs register data/cascade_demo/meso_response.json --name cascade_meso   # import
 node tools/ml/bin/trech-ml.cjs list --sort uses|recent|name|size
 node tools/ml/bin/trech-ml.cjs prune --roles candidate --unused-days 30 [--yes]
@@ -621,10 +643,10 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
 
 ## Limits
 
-- A harvest runs its `trech run`s one after another on this machine; there is no parallel or
-  remote execution yet. Resuming sees the files the run's JavaScript included or read, the
-  `trech` command's files, the models it loaded and the PubChem records it read (since
-  2026-12-21), not the shared libraries the binary loads (Geant4) or the Geant4 data sets: after
+- A harvest runs on this machine only (`--jobs` runs several at once); there is no remote
+  execution yet. Resuming sees the files the run's JavaScript included or read, the
+  `trech` command's files, the models it loaded, the PubChem records it read (since
+  2026-12-21) and the environment variables above (since 2026-12-23), not the shared libraries the binary loads (Geant4) or the Geant4 data sets: after
   updating those, delete the runs or change the harvest. Inference jobs are not editable
   descriptions yet.
 

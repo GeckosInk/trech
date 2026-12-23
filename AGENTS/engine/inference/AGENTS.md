@@ -467,7 +467,13 @@ A restored `MethodArbiter` (any path) whose error laws are all remote at an elem
 Since 2026-12-23 a caller may pass each method's error at each element over the last interval
 (`MethodArbiterBatch::lastError`). It decides first where the leader abstains or the element is
 unseen, in learning and restored runs alike. Only `FieldEvolution` supplies it: its elements are
-fixed cells. The four rival pools do not, so they are unchanged.
+fixed cells. The four rival pools do not, so they are unchanged. It may pass the decayed mean of
+those errors too (`meanError`) and say which one to use (`useMeanError`); `ownError()` returns it.
+`FieldEvolution` fills both through [`ErrorReading`](../../../include/trech/ml/ErrorReading.hpp),
+which scores the two readings only on elements that own errors decided in that call. Score it on
+every element and the furnace's learned cells drown the evidence (lamp learning run, opening
+window: 0.136 against 0.124 K). It has no parameter of its own: forgetting is the arbiter's
+`policyForgetting`, the floor `methodErrorFloor`.
 
 Rival arbiters persist across runs. `MethodArbiter::exportState`/`fromState` save and restore the
 options, the per-candidate `DomainLearner`s, and the leader and policy scores (run totals are not

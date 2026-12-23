@@ -253,7 +253,7 @@ needs.
   [`glass_of_water_shaken.js`](../../../examples/scenarios/glass_of_water_shaken/glass_of_water_shaken.js),
   [`testscenario_pascal.js`](../../../examples/scenarios/testscenario_pascal/testscenario_pascal.js)).
   First consolidate the duplicate flexible-water bond/angle force loops, the single-molecule
-  scenario's TIP4P intermolecular terms (the hydrogen-bonded dimer, cyclic trimer and cyclic tetramer stages) and the shared
+  scenario's TIP4P intermolecular terms (the hydrogen-bonded dimer, cyclic trimer, tetramer and pentamer stages) and the shared
   rigid-SPC/E LJ+Coulomb/DSF force loop behind pair inference; SHAKE/RATTLE, Verlet, temperature control and
   periodic/boundary projection become reusable engine algorithms. Train atom/pair increments from
   the current force-field teachers first (`measured:false`), then replace them with independent

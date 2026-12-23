@@ -448,6 +448,22 @@
       "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["last_error.choice", "last_error.frozen_choice", "last_error.leader_predicts", "last_error.drift_bound", "last_error.near_law", "last_error.near_law_used"]}
     },
     {
+      "id": "arbiter.error_reading",
+      "role": "method_property",
+      "statement": "The methods' own past errors at an element are read either as the error of the last graded interval or as the decayed geometric mean of all graded ones, and the mean is in use exactly while the decayed sum of the scored calls' log ratios (last reading's picks over the mean's) is positive, that is while the mean's picks have the lower decayed log error. The mean lies between any bounds of the errors it remembers and equals the last error after one interval. While no method's error now is further than d from the reading in use, the method lowest on it is within 2 d of the best one, whatever the other reading says. Neither reading can be fixed: after a jump the last error picks the better method and the mean does not, and under alternating noise the reverse.",
+      "lean": {"file": "formal/Trech/Methods/ErrorReading.lean", "declarations": ["Trech.Methods.ErrorReading.decayedMean", "Trech.Methods.ErrorReading.decayedMean_within", "Trech.Methods.ErrorReading.meanReading", "Trech.Methods.ErrorReading.meanReading_within", "Trech.Methods.ErrorReading.meanReading_one", "Trech.Methods.ErrorReading.inUse", "Trech.Methods.ErrorReading.lowest_le_of_reading", "Trech.Methods.ErrorReading.now_inUse_le", "Trech.Methods.ErrorReading.score_pos_iff", "Trech.Methods.ErrorReading.score_const_pos", "Trech.Methods.ErrorReading.last_beats_mean", "Trech.Methods.ErrorReading.mean_beats_last"]},
+      "classic": [{"path": "src/ml/ErrorReading.cpp", "cites": "Trech.Methods.ErrorReading"}, {"path": "include/trech/ml/ErrorReading.hpp", "cites": "Trech.Methods.ErrorReading"}],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["error_reading.mean", "error_reading.mean_within", "error_reading.first_interval", "error_reading.score", "error_reading.in_use", "error_reading.choice_bound"]}
+    },
+    {
+      "id": "arbiter.evidence_start",
+      "role": "method_property",
+      "statement": "Before its evidence starts the arbiter gives every element the median prior, under either policy and whatever the leader order, the predicted errors and the hysteresis. A graded call counts towards the start when it ranks the methods and their largest and smallest mean squared errors on it differ by more than the squared error floor; evidence has started exactly when at least evidence_calls (N >= 1) calls have counted, so only how many calls separated the methods matters, not by how much, and once started it never stops. Fewer than N calls of any kind never start it (with the default 2 a single interval cannot decide the next), a call that does not count changes nothing, and methods that tie within the floor on every call never start it.",
+      "lean": {"file": "formal/Trech/Methods/EvidenceStart.lean", "declarations": ["Trech.Methods.EvidenceStart.Separates", "Trech.Methods.EvidenceStart.tie_not_separates", "Trech.Methods.EvidenceStart.separates_floor", "Trech.Methods.EvidenceStart.step", "Trech.Methods.EvidenceStart.run", "Trech.Methods.EvidenceStart.run_fst", "Trech.Methods.EvidenceStart.started_iff", "Trech.Methods.EvidenceStart.started_mono", "Trech.Methods.EvidenceStart.not_started_of_lt", "Trech.Methods.EvidenceStart.one_call_never_starts", "Trech.Methods.EvidenceStart.step_not_counting", "Trech.Methods.EvidenceStart.run_none", "Trech.Methods.EvidenceStart.choice_before_start"]},
+      "classic": [{"path": "src/ml/MethodArbiter.cpp", "cites": "Trech.Methods.EvidenceStart"}, {"path": "include/trech/ml/MethodArbiter.hpp", "cites": "Trech.Methods.EvidenceStart"}],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["evidence_start.started", "evidence_start.prior", "evidence_start.ties"]}
+    },
+    {
       "id": "domains.routing_partition",
       "role": "method_property",
       "statement": "The domain learner's routing tree sends every row to exactly one current domain: the leaves' regions are disjoint and cover the input, so the per-domain row counts add up to the batch; replacing one leaf by a subtree (a split) or a split node by a leaf (a merge) changes the domain only of rows that were in the replaced domains.",

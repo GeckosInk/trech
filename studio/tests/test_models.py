@@ -541,6 +541,51 @@ def test_harvest_template_inspects_cleanly():
     assert [len(h["runs"]) for h in inspection.harvests] == [4]
 
 
+def test_harvest_options_show_only_for_harvests_and_reach_the_command(tmp_path, monkeypatch):
+    """"Runs at once" and "keep runs of a rebuilt engine" become --jobs and --reuse-engine-change."""
+    for name in ("m.model.js", "g.harvest.js"):
+        (tmp_path / name).write_text("// draft\n", encoding="utf-8")
+    dock = ModelsPanel(repo_root=REPO, ml_root=tmp_path, store=tmp_path / "store")
+    started = []
+    monkeypatch.setattr(dock.job, "start", lambda command, path, *args, store=None: started.append((command, args)) or True)
+    dock.load_definition(tmp_path / "g.harvest.js")
+    assert not dock.harvest_jobs.isHidden() and not dock.keep_engine_runs.isHidden()
+    assert dock.start_job() and started.pop() == ("harvest", ())
+    dock.harvest_jobs.setMaximum(8)
+    dock.harvest_jobs.setValue(4)
+    dock.keep_engine_runs.setChecked(True)
+    assert dock.start_job() and started.pop() == ("harvest", ("--jobs", "4", "--reuse-engine-change"))
+    dock.load_definition(tmp_path / "m.model.js")
+    assert dock.harvest_jobs.isHidden() and dock.keep_engine_runs.isHidden()
+    assert dock.start_job() and started.pop() == ("train", ()), "a model never gets harvest options"
+
+
+@needs_node
+def test_a_harvest_started_with_several_jobs_overlaps_its_runs(tmp_path, monkeypatch):
+    """The job surface's --jobs reaches the engine processes: three runs are alive together."""
+    fake = [NODE, str(REPO / "tools/ml/test/fake_trech.cjs")]
+    (tmp_path / "probe.js").write_text("// scenario stand-in\n")
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    definition = tmp_path / "probe.harvest.js"
+    definition.write_text(f'TRECH_ML.defineHarvest({{name: "probe", scenario: {json.dumps(str(tmp_path / "probe.js"))}, '
+                          f'output: {json.dumps(str(tmp_path / "runs"))}, seeds: [1, 2, 3]}});', encoding="utf-8")
+    monkeypatch.setenv("FAKE_TRECH_BARRIER", f"{gate}|3")
+    job = bridge.ModelJob(REPO)
+    done = []
+    job.finished.connect(lambda ok, summary: done.append((ok, summary)))
+    assert job.start("harvest", definition, "--jobs", "3", "--trech", json.dumps(fake), store=tmp_path / "store")
+    app = QApplication.instance()
+    deadline = time.monotonic() + 15
+    while not done and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert done and done[0][0] is True, done
+    assert max(int(n) for n in (gate / "alive.log").read_text().split()) == 3
+    manifest = json.loads((tmp_path / "runs" / "harvest_manifest.json").read_text())
+    assert (manifest["status"], manifest["jobs"], manifest["ran"]) == ("complete", 3, 3)
+
+
 @needs_node
 def test_stopping_a_harvest_job_removes_the_unfinished_run_and_keeps_finished_ones(tmp_path, monkeypatch):
     """Stop on a ``trech-ml harvest`` job: the running trech is stopped, its unfinished run removed,

@@ -28,7 +28,8 @@
 // Since 2026-12-19 a comparison stage puts two molecules on this surface, bound by TIP4P intermolecular
 // terms, and measures the hydrogen-bonded dimer: its minimum, binding energy, normal modes and
 // quasi-classical fundamentals (`dimer_structure`, `dimer_fundamentals`).
-// The same comparison now includes a cyclic trimer and the local stretches of HDO.
+// The same comparison now includes a cyclic trimer, the local stretches of HDO, the S4 tetramer and,
+// since 2026-12-23, the cyclic pentamer.
 // Run:
 //   trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js \
 //        --events 2000 --output build/dev/out_h2o_molecule
@@ -850,7 +851,7 @@ function trimerStart() {
   });
 }
 
-// Observe every directed link of a ring (three in the trimer, four in the tetramer). The donated
+// Observe every directed link of a ring (three in the trimer, five in the pentamer). The donated
 // and free bond labels refer to the seed.
 function ringLinks(x) {
   const atoms = x.length / 3;
@@ -920,28 +921,42 @@ function waterTrimer(dimer) {
   return out;
 }
 
-// Reference only. Seed a square ring whose free H alternate above and below the oxygen plane
-// (up, down, up, down: the S4 pattern of the measured and ab initio tetramer minimum). No
-// restraints survive initialisation, and the diagonal pairs interact like the adjacent ones.
-function tetramerStart() {
-  const edge = 2.8;
-  const oxygen = [v(0, 0, 0), v(edge, 0, 0), v(edge, edge, 0), v(0, edge, 0)];
+// Reference only. Seed a planar regular ring of the given edge whose free H point to the sides
+// named by `pattern` (u: above the oxygen plane, d: below), one letter per molecule. No restraints
+// survive initialisation, and the diagonal pairs interact like the adjacent ones.
+function ringSeed(oxygen, pattern) {
   return oxygen.flatMap((O, k) => {
-    const along = unit(sub(oxygen[(k + 1) % 4], O));
+    const along = unit(sub(oxygen[(k + 1) % oxygen.length], O));
     const outward = v(along.y, -along.x, 0);
-    const side = add(scale(outward, 0.6), v(0, 0, k % 2 === 1 ? -0.8 : 0.8));
+    const side = add(scale(outward, 0.6), v(0, 0, pattern[k] === "d" ? -0.8 : 0.8));
     const free = add(scale(along, Math.cos(THETA0)), scale(side, Math.sin(THETA0)));
     return flatten({ O, H1: add(O, scale(along, R0)), H2: add(O, scale(free, R0)) });
   });
 }
 
+// The square of the tetramer, and the regular pentagon of the pentamer.
+function squareOxygens(edge) {
+  return [v(0, 0, 0), v(edge, 0, 0), v(edge, edge, 0), v(0, edge, 0)];
+}
+function pentagonOxygens(edge) {
+  const radius = edge / (2 * Math.sin(Math.PI / 5));
+  return [0, 1, 2, 3, 4].map((k) => v(radius * Math.cos(2 * Math.PI * k / 5), radius * Math.sin(2 * Math.PI * k / 5), 0));
+}
+
 // Which side of the oxygens' mean plane each free H lies on ("u" or "d", in ring order), and how
-// far the oxygens lie from that plane. The plane's normal is the cross product of the diagonals.
+// far the oxygens lie from that plane. The normal is the ring's vector area: for four oxygens the
+// cross product of the diagonals, for any other ring the sum over its triangles.
 function ringFreeSides(x) {
   const n = x.length / 9;
   const oxygens = Array.from({ length: n }, (_, k) => atomAt(x, 3 * k));
   const centre = scale(oxygens.reduce((sum, O) => add(sum, O), v(0, 0, 0)), 1 / n);
-  const normal = unit(cross(sub(oxygens[2], oxygens[0]), sub(oxygens[3], oxygens[1])));
+  let area = cross(sub(oxygens[2], oxygens[0]), sub(oxygens[3], oxygens[1]));
+  if (n !== 4) {
+    area = v(0, 0, 0);
+    for (let k = 1; k + 1 < n; k += 1)
+      area = add(area, cross(sub(oxygens[k], oxygens[0]), sub(oxygens[k + 1], oxygens[0])));
+  }
+  const normal = unit(area);
   const height = (p) => { const d = sub(p, centre); return d.x * normal.x + d.y * normal.y + d.z * normal.z; };
   return {
     pattern: Array.from({ length: n }, (_, k) => (height(atomAt(x, 3 * k + 2)) > 0 ? "u" : "d")).join(""),
@@ -949,21 +964,26 @@ function ringFreeSides(x) {
   };
 }
 
-// The cyclic tetramer, appended after every earlier stage (it draws no random numbers). Its
-// zero-point-corrected dissociation is graded against three channels: four monomers, a trimer
-// plus a monomer, and two dimers.
-function waterTetramer(dimer, trimer) {
-  const min = minimizeCluster(tetramerStart());
+// A hydrogen-bonded ring of four or more molecules: its minimum, every pair's share of the
+// interaction, the zero-point-corrected dissociation of both isotopologues and a free trajectory.
+// It draws no random numbers. `ring.channels(name, D0)` gives the energies of the fragmentation
+// channels beyond separate monomers, from the smaller clusters' own dissociation.
+function waterRing(dimer, seed, ring) {
+  const min = minimizeCluster(seed);
   const energy = clusterForces(min.x);
   const links = ringLinks(min.x);
-  const molecules = [0, 1, 2, 3].map((k) => min.x.slice(9 * k, 9 * (k + 1)));
+  const n = links.length;
+  const molecules = links.map((_, k) => min.x.slice(9 * k, 9 * (k + 1)));
   const pair = (i, j) => clusterForces(molecules[i].concat(molecules[j])).peInter * KJ_PER_MOL;
   const sides = ringFreeSides(min.x);
+  const diagonals = [];
+  for (let i = 0; i < n; i += 1)
+    for (let j = i + 2; j < n; j += 1) if (i !== 0 || j !== n - 1) diagonals.push([i, j]);
   const out = {
     model: dimer.model, links,
-    pair_interactions_kj_mol: [0, 1, 2, 3].map((i) => pair(i, (i + 1) % 4)),
-    diagonal_pair_interactions_kj_mol: [pair(0, 2), pair(1, 3)],
-    diagonal_r_oo_A: [bondLength(min.x, 0, 6), bondLength(min.x, 3, 9)],
+    pair_interactions_kj_mol: links.map((_, i) => pair(i, (i + 1) % n)),
+    diagonal_pair_interactions_kj_mol: diagonals.map(([i, j]) => pair(i, j)),
+    diagonal_r_oo_A: diagonals.map(([i, j]) => bondLength(min.x, 3 * i, 3 * j)),
     free_h_pattern: sides.pattern, oxygen_max_out_of_plane_A: sides.oxygen_max_out_of_plane_A,
     mean_r_oo_A: links.reduce((sum, link) => sum + link.r_oo_A, 0) / links.length,
     De_kj_mol: -energy.pe * KJ_PER_MOL,
@@ -978,15 +998,47 @@ function waterTetramer(dimer, trimer) {
     const frequencies = vibrations.map((mode) => mode.cm1).reverse();
     const zpe = frequencies.reduce((sum, w) => sum + 0.5 * w, 0);
     const mono = dimer.isotopologues[name].zero_point_monomer_cm1;
-    const dissociation = -energy.pe / CM1 - (zpe - 4 * mono);
-    out.isotopologues[name] = {
+    const dissociation = -energy.pe / CM1 - (zpe - n * mono);
+    out.isotopologues[name] = Object.assign({
       harmonic_cm1: frequencies, rigid_body_max_abs_cm1: rigidMaxCm1,
-      zero_point_tetramer_cm1: zpe, D0_to_monomers_harmonic_cm1: dissociation,
-      D0_to_trimer_harmonic_cm1: dissociation - trimer.isotopologues[name].D0_to_monomers_harmonic_cm1,
-      D0_to_two_dimers_harmonic_cm1: dissociation - 2 * dimer.isotopologues[name].D0_harmonic_cm1,
-      trajectory: ringTrajectory(min.x, m, energy.pe)
-    };
+      ["zero_point_" + ring.name + "_cm1"]: zpe, D0_to_monomers_harmonic_cm1: dissociation
+    }, ring.channels(name, dissociation), { trajectory: ringTrajectory(min.x, m, energy.pe) });
   }
+  return out;
+}
+
+// The cyclic tetramer, appended after every earlier stage. Its free H alternate (up, down, up,
+// down: the S4 pattern of the measured and ab initio minimum). Its dissociation is graded against
+// four monomers, a trimer plus a monomer, and two dimers.
+function waterTetramer(dimer, trimer) {
+  return waterRing(dimer, ringSeed(squareOxygens(2.8), "udud"), {
+    name: "tetramer",
+    channels: (name, D0) => ({
+      D0_to_trimer_harmonic_cm1: D0 - trimer.isotopologues[name].D0_to_monomers_harmonic_cm1,
+      D0_to_two_dimers_harmonic_cm1: D0 - 2 * dimer.isotopologues[name].D0_harmonic_cm1
+    })
+  });
+}
+
+// The cyclic pentamer, appended after the tetramer. Five free H cannot alternate around a ring, so
+// one neighbouring pair must share a side. `free_h_arrangements` relaxes one ring of each of the
+// four arrangements that differ by more than a rotation, a reflection or a flip, so the reported
+// one is the lowest of them and not only the one that was seeded.
+function waterPentamer(dimer, trimer, tetramer) {
+  const seed = (pattern) => ringSeed(pentagonOxygens(2.75), pattern);
+  const out = waterRing(dimer, seed("ududu"), {
+    name: "pentamer",
+    channels: (name, D0) => ({
+      D0_to_tetramer_harmonic_cm1: D0 - tetramer.isotopologues[name].D0_to_monomers_harmonic_cm1,
+      D0_to_trimer_and_dimer_harmonic_cm1: D0 - trimer.isotopologues[name].D0_to_monomers_harmonic_cm1 -
+        dimer.isotopologues[name].D0_harmonic_cm1
+    })
+  });
+  out.free_h_arrangements = ["ududu", "uuudd", "uuuud", "uuuuu"].map((pattern) => {
+    const min = minimizeCluster(seed(pattern));
+    return { seeded: pattern, relaxed: ringFreeSides(min.x).pattern, De_kj_mol: -clusterForces(min.x).pe * KJ_PER_MOL,
+             residual_force_kj_mol_A: min.residualForce * KJ_PER_MOL };
+  });
   return out;
 }
 
@@ -1125,6 +1177,10 @@ globalThis.TRECH_HOOKS = {
       const tetramer = waterTetramer(dimer.structure, trimer);
       tetramer.validation = checks.tetramer0(tetramer, trimer);
       ctx.emit("tetramer_structure", tetramer);
+
+      const pentamer = waterPentamer(dimer.structure, trimer, tetramer);
+      pentamer.validation = checks.pentamer0(pentamer, tetramer, trimer, dimer.structure);
+      ctx.emit("pentamer_structure", pentamer);
     }
   }
 };

@@ -46,7 +46,9 @@ and `Finset.sum_le_sum`; it has nothing on choosing by a previous error
 (`lean_mathlib_search.py`).
 
 Classic implementation (the running path): `src/ml/MethodArbiter.cpp` (`own` and `near` in
-`MethodArbiter::step`; the input is `lastError` in `include/trech/ml/MethodArbiter.hpp`);
+`MethodArbiter::step`; the input is `ownError()` in `include/trech/ml/MethodArbiter.hpp`: the last
+interval's errors here, or their decayed mean where that reading has done better, for which
+`Trech.Methods.ErrorReading` restates the bound);
 `src/ml/FieldEvolution.cpp` supplies the last errors of a field's cells.
 
 Conformance: `tests/test_formal_laws.cpp` (`lastErrorPairs`) on a synthetic run, and

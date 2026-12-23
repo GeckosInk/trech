@@ -1360,11 +1360,14 @@ With `record_field_arbitration=true` (since 2026-12-23), every record includes
 chose on that call:
 
 - `options`, `time`, `count` (cells), `ranks` (false on a call with no elapsed interval);
-- `features`, `predictions` (one per cell and method), `reference` (or null), `scale` and
-  `last_error` (each method's error at each cell over the last graded interval, or null), as flat
+- `features`, `predictions` (one per cell and method), `reference` (or null), `scale`,
+  `last_error` (each method's error at each cell over the last graded interval, or null) and
+  `mean_error` (the decayed geometric mean of its graded errors there, or null), as flat
   row-major arrays where `null` means none and `"inf"`/`"-inf"` are infinities;
 - the result: `selection` (-1 for none), `policy`, `leader`, and per cell the flags `learned`,
-  `unseen`, `by_last_error` and `by_near_law`.
+  `unseen`, `by_last_error` (decided by the methods' own errors) and `by_near_law`;
+- `error_reading`: `"last"` or `"mean"`, which of the two own errors the call decided by. A record
+  from before the second reading has neither `mean_error` nor `error_reading` and is read as `last`.
 
 The final record adds `summary`:
 
@@ -1380,8 +1383,11 @@ The final record adds `summary`:
 - `best_single_method` (on common cells), `arbitrated_rmse`, `arbitrated_rmse_learned` and
   `oracle_rmse`;
 - `learned_selection_share` and `learned_policy_share`; where used, `unseen_context_share`,
-  `last_error_selection_share` (cells decided by the methods' last errors there) and
+  `last_error_selection_share` (cells decided by the methods' own errors there) and
   `near_law_selection_share` (by the lowest predicted error among laws that are not remote);
+- `own_error_reading`: which [reading of the methods' own errors](field_evolution.md#two-readings-of-a-methods-own-errors)
+  is `in_use` (`last` or `mean`), its decayed log-ratio `score` (positive: the mean has done better),
+  `scored_calls` and `mean_calls` (calls the mean decided);
 - `final_domains`: each method's error domains;
 - `phases`: three consecutive windows with the same per-method figures;
 - per method, in the summary and in each phase (since 2026-12-05): `arbitrated_rmse_own`, the
