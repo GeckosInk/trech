@@ -108,9 +108,10 @@ function glassChargeFieldEnabled() {
     const field = GLASS_CHARGE_FIELD;
     field.enabled = !!TRECH_PARAMETER("engine_field_evolution");
     field.exportState = TRECH_PARAMETER("export_field_state");
+    field.recordArbitration = TRECH_PARAMETER("record_field_arbitration");
     const path = TRECH_PARAMETER("frozen_field_state");
-    if (!field.enabled && (field.exportState || path))
-      throw new Error("Field validation state requires engine_field_evolution=true");
+    if (!field.enabled && (field.exportState || field.recordArbitration || path))
+      throw new Error("Field validation state and arbitration records require engine_field_evolution=true");
     if (path) {
       field.frozen = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
       if (!field.frozen) throw new Error("Missing field validation state in " + path);
@@ -118,8 +119,10 @@ function glassChargeFieldEnabled() {
   }
   return GLASS_CHARGE_FIELD.enabled;
 }
-// Reserve room for the final validation state only when requested.
-TRECH_CHECKS["glass_from_sand"].observePayloadBytes = function() { return GLASS_CHARGE_FIELD.exportState ? 16777216 : 0; };
+// Reserve room for the final validation state and the arbitration records only when requested.
+TRECH_CHECKS["glass_from_sand"].observePayloadBytes = function() {
+  return GLASS_CHARGE_FIELD.exportState || GLASS_CHARGE_FIELD.recordArbitration ? 16777216 : 0;
+};
 // Emits per tick the observer adds (the scenario reserves them in its hook budget).
 TRECH_CHECKS["glass_from_sand"].observeFrameEmits = function() { return glassChargeFieldEnabled() ? 1 : 0; };
 TRECH_CHECKS["glass_from_sand"].observeFrame = function(ctx, observed) {
@@ -151,6 +154,7 @@ TRECH_CHECKS["glass_from_sand"].observeFrame = function(ctx, observed) {
       // force) is inferred, so none is declared.
       properties: {diffusivity_m2_s: 1e-6 * c * CELL_PITCH_MM * CELL_PITCH_MM}});
     if (GLASS_CHARGE_FIELD.frozen) spec.options = {warm_start: GLASS_CHARGE_FIELD.frozen, frozen: true};
+    if (GLASS_CHARGE_FIELD.recordArbitration) spec.options = Object.assign({record_arbitration: true}, spec.options);
   }
   if (final && GLASS_CHARGE_FIELD.exportState) spec.export_state = true;
   const record = ctx.evolveField(spec);

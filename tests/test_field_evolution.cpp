@@ -31,6 +31,8 @@
 //     per-cell damped oscillator, which the learned operator represents exactly), and emerges on
 //     a travelling pulse and on the slosh of a basin set into constant horizontal acceleration
 //     from rest, where no per-cell or first-order law carries the wave.
+#include "recorded_arbitration.hpp"
+
 #include "trech/ml/FieldEvolution.hpp"
 #include "trech/ml/FieldMethods.hpp"
 #include "trech/ml/MethodArbiter.hpp"
@@ -171,7 +173,8 @@ void arbiterDomains() {
 // optionally restoring an exported state first. Returns the summary; `exported` receives the
 // final state (through text, as a later run reads it).
 nlohmann::json runRegime(double rate, double target, const nlohmann::json* warm, bool frozen,
-                         nlohmann::json* exported, nlohmann::json* restoredBefore = nullptr) {
+                         nlohmann::json* exported, nlohmann::json* restoredBefore = nullptr,
+                         std::vector<trech::ml::ArbitrationRecord>* recorded = nullptr) {
   const int cells = 8;
   const double heightMm = 120, slab = heightMm / cells, kappa = 1e-5;
   std::vector<std::array<double, 3>> lo, hi;
@@ -182,6 +185,7 @@ nlohmann::json runRegime(double rate, double target, const nlohmann::json* warm,
   props.kinematicViscosityM2S = 1e-5; props.diffusivityM2S = kappa;
   trech::ml::FieldEvolutionOptions opt;
   opt.cellMm = 5; opt.minElements = 16; opt.seed = 7;
+  opt.recordArbitration = recorded != nullptr;
   FieldEvolution evolution(region, lo, hi, props, std::vector<double>(cells, 0.0), opt);
   if (warm) evolution.restore(*warm, frozen);
   Column column{std::vector<double>(cells, 0.0), slab * 1e-3, kappa};
@@ -192,7 +196,11 @@ nlohmann::json runRegime(double rate, double target, const nlohmann::json* warm,
     in.rate.assign(cells, 0.0); in.rate[0] = rate;
     in.target.assign(cells, 0.0); in.target[0] = target;
     in.reference = column.t;
-    evolution.step(in);
+    const auto out = evolution.step(in);
+    check(out.contains("arbitration_record") == (recorded != nullptr), "an arbitration record was returned unasked, or not at all");
+    // Through text, as a run's emits are read back.
+    if (recorded)
+      recorded->push_back(trech::ml::arbitrationRecordFromJson(nlohmann::json::parse(out.at("arbitration_record").dump())));
     if (frame == 0 && restoredBefore) *restoredBefore = nlohmann::json::parse(evolution.exportState(true).dump());
   }
   if (exported) *exported = nlohmann::json::parse(evolution.exportState(true).dump());
@@ -340,9 +348,10 @@ void crossRun() {
           "field export lost the operator's extrapolation guard");
     for (const auto& learner : trained.at("arbiter").at("learners"))
       check(learner.at("pooled").contains("gram_inverse"), "field export lost the error law's fit statistics");
-    const auto same = runRegime(0.2, 10.0, &trained, true, &afterSame, &atSame);
+    std::vector<trech::ml::ArbitrationRecord> sameCalls, heldCalls;
+    const auto same = runRegime(0.2, 10.0, &trained, true, &afterSame, &atSame, &sameCalls);
     const auto fresh = runRegime(0.5, 4.0, nullptr, false, nullptr);
-    const auto held = runRegime(0.5, 4.0, &trained, true, &afterHeld, &atHeld);
+    const auto held = runRegime(0.5, 4.0, &trained, true, &afterHeld, &atHeld, &heldCalls);
     const auto more = runRegime(0.5, 4.0, &trained, false, &continued);
     auto window = [](const nlohmann::json& s, int w) { return s.at("phases").at(w).at("arbitrated_rmse").get<double>(); };
     std::printf("across runs, first/last window arbitrated rmse: learning %.4f/%.4f; same regime frozen %.4f/%.4f; "
@@ -357,29 +366,19 @@ void crossRun() {
     print("held-out regime, restored frozen", held);
     check(same.at("restored") == "frozen" && same.value("frozen", false),
           "a frozen restore was not reported in the summary");
-    // Where its evidence is mature (the last window) the carried choice beats learning from
-    // scratch, and over the run it is no worse. The opening window is decided by calls 1-2,
-    // where neighbour_set_operator has no law yet in the learning run: a frozen arbiter
-    // carries no evidence for it there, while a run learning from scratch fits it by call 3
-    // (2026-12-04: frozen 0.162 vs scratch 0.160 in that window; 0.159 vs 0.194 before the
-    // operator existed).
-    check(window(same, 2) < window(learning, 2) &&
-              same.at("arbitrated_rmse").get<double>() < 1.05 * learning.at("arbitrated_rmse").get<double>(),
+    // The carried choice beats learning from scratch in the opening and the last window, and so
+    // over the run. The restored evidence says little about neighbour_set_operator, which had no
+    // law in the exporting run's first calls; since 2026-12-23 the methods' last errors at the
+    // cell choose it there (frozen 0.136 vs scratch 0.163; before the rule 0.150 vs 0.158).
+    check(window(same, 0) < window(learning, 0) && window(same, 2) < window(learning, 2) &&
+              same.at("arbitrated_rmse").get<double>() < learning.at("arbitrated_rmse").get<double>(),
           "a restored frozen arbiter did not beat learning from scratch on its own regime");
     // Held out: where the restored error laws are all remote (the opening step of a stronger
-    // exchange), the median prior is used, so the frozen arbiter beats every lattice; restored
-    // and still learning, the carried evidence does no worse than learning from scratch. Until
-    // 2026-12-04 this was "within 1.15x the oracle" (0.142 vs 0.130); neighbour_set_operator
-    // then lowered the oracle to 0.069 by predicting the opening calls well, which a frozen
-    // arbiter has no evidence for (see the same-regime check).
-    // Until 2026-12-05 the frozen window was also held to "no worse than scratch". It passed
-    // (0.1409 vs 0.1439) only because the scratch run's second call was chosen blind, from
-    // the mapping round-off of its zero-interval first call. Once that call ranks nothing, the
-    // scratch run gives the median prior to calls 2-3 (0.1391), while the frozen window is
-    // unchanged (0.1410). The difference is the frozen methods, not the arbiter: from call 5
-    // both give most rows to neighbour_set_operator, whose frozen law does not adapt to the
-    // stronger exchange (call 5: 0.061 frozen vs 0.054 learning; call 20: 0.029 vs 0.021).
-    // That gap is queued in the lattice roadmap.
+    // exchange), the methods' last errors or the median prior decide, so the frozen arbiter
+    // beats every lattice. Restored, frozen or still learning, it does no worse than learning
+    // from scratch (0.1338 and 0.1339 vs 0.1372). From 2026-12-05 to 2026-12-23 only the
+    // learning restore did (frozen 0.1410 vs 0.1391). neighbour_set_operator alone predicts this
+    // window better still (0.081): queued in the lattice roadmap.
     auto best = [](const nlohmann::json& s, int w, const char* m) {
       return s.at("phases").at(w).at("methods").at(m).at("rmse").get<double>();
     };
@@ -388,6 +387,8 @@ void crossRun() {
           "a restored frozen arbiter did not fall back to the prior in contexts its evidence never covered");
     check(window(more, 0) <= window(fresh, 0),
           "a restored arbiter that keeps learning did worse than learning from scratch on a held-out regime");
+    check(window(held, 0) <= window(fresh, 0),
+          "a restored frozen arbiter did worse than learning from scratch on a held-out regime");
     check(held.at("arbitrated_rmse").get<double>() < 0.5 * held.at("methods").at("persistence").at("rmse").get<double>(),
           "a restored frozen arbiter did not beat persistence on a held-out regime");
     check(afterSame.at("arbiter") == atSame.at("arbiter") && afterSame.at("method_states") == atSame.at("method_states") &&
@@ -398,6 +399,34 @@ void crossRun() {
           "the restored state was not applied at build");
     check(more.at("restored") == "continued" && !more.contains("frozen") && continued.at("arbiter") != trained.at("arbiter"),
           "a continued restore did not keep learning");
+
+    // Every recorded call of both frozen deployments against Trech.Methods.Frozen and
+    // Trech.Methods.Unseen: a fresh restore on that call alone, no reference, reversed order, and
+    // each unseen cell against the lower median and an arbiter without evidence.
+    std::size_t unseen = 0, diverges = 0;
+    for (const auto& [label, calls] : {std::pair<const char*, const std::vector<trech::ml::ArbitrationRecord>*>{"same regime", &sameCalls},
+                                       {"held-out regime", &heldCalls}}) {
+      const auto outcome = recorded_arbitration::check(*calls, trained.at("arbiter"));
+      std::printf("recorded arbitration, %s: %zu calls, %zu cells, %zu unseen, %zu learned; by last error %zu, near law %zu, "
+                  "prior %zu; a learning restore differs on %zu\n", label, outcome.calls, outcome.elements, outcome.unseen,
+                  outcome.learned, outcome.byLastError, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
+      check(outcome.calls == 61 && outcome.elements == 61 * 8, "a recorded deployment lost calls");
+      for (const auto& law : outcome.checks)
+        check(law.passed, std::string(label) + ": " + law.law + " (" + law.leanDeclaration + ") " + law.detail);
+      unseen += outcome.unseen; diverges += outcome.learningDiverges;
+    }
+    check(unseen > 0 && diverges > 0, "the recorded deployments must meet unseen contexts and differ from a learning restore");
+    // The checks see a wrong record: one changed choice fails the call-alone comparison.
+    std::vector<trech::ml::ArbitrationRecord> forged(heldCalls.end() - 3, heldCalls.end());
+    forged.back().selection.back() = (forged.back().selection.back() + 1) % static_cast<int>(forged.back().options.methods.size());
+    const auto refuted = recorded_arbitration::check(forged, trained.at("arbiter"));
+    check(!refuted.checks.front().passed, "a forged choice passed the call-alone check");
+    bool badRecord = false;
+    try {
+      auto broken = trech::ml::arbitrationRecordToJson(heldCalls[0].options, heldCalls[0].batch, trech::ml::MethodArbiterResult{});
+      trech::ml::arbitrationRecordFromJson(broken);
+    } catch (const std::invalid_argument&) { badRecord = true; }
+    check(badRecord, "an arbitration record without its choices was accepted");
 
     // A state that does not fit the declared system fails the first step and builds nothing.
     nlohmann::json wrong = trained;

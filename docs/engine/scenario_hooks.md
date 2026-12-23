@@ -161,9 +161,12 @@ choice is statistical); strict mode returns `null`. The arbiter persists across 
   that call throws and leaves no field behind. Physical method state (the lattices) and the
   engine's current field are not carried: they restart from the declared values. Where every
   candidate's restored error law is remote from the context (a regime the earlier run never
-  reached), the restored arbiter uses the median prior there, as before any evidence, and the
-  summary reports `unseen_context_share` (stated in Lean as `Trech.Methods.Unseen`, see
-  [formal laws](formal_laws.md)). `options.record_transitions: true` (since
+  reached), the cell is *unseen*. The restored arbiter then takes the method with the lowest
+  error at that cell over the last graded interval, or the median prior where none is known, and
+  the summary reports `unseen_context_share` (stated in Lean as `Trech.Methods.Unseen` and
+  `Trech.Methods.LastError`, see [formal laws](formal_laws.md)). `options.record_arbitration: true`
+  (since 2026-12-23) adds `arbitration_record` to every result: the arbiter's exact input batch
+  and choice, for offline replay. It changes no prediction or selection. `options.record_transitions: true` (since
   2026-12-05) makes every later call return its training rows for an offline field surrogate
   (see below); it changes no prediction or selection.
 
@@ -247,6 +250,10 @@ policies are scored on every graded call:
   [leverage](field_evolution.md#leverage-extrapolation-the-box-cannot-see) with a floor set
   by the effective sample size of the fit;
 - the recent leader: the method with the lowest decayed log error.
+
+Where the leader abstains, or a restored arbiter meets an unseen cell, both policies first use the
+methods' own errors at that cell over the last graded interval
+([rule and results](field_evolution.md#the-last-error-at-the-element)).
 
 The learned policy is applied only while it is better on both the decayed log-ratio and the
 decayed total squared error. Before any evidence separates the methods, the lower median of the
@@ -1141,7 +1148,9 @@ how). [Method and limits](../../AGENTS/engine/solids/AGENTS.md)
     lineage records predecessors, birth and retirement calls.
   - **Prequential grading.** Each call predicts before learning, so reported errors are
     out-of-sample. Every graded row is also predicted by a pooled single-domain law fed the same
-    rows (`metrics.routed_rmse` vs `metrics.pooled_rmse`). Per domain and per context (inside
+    rows (`metrics.routed_rmse` vs `metrics.pooled_rmse`). `metrics.routed_mean_error` is the mean
+    signed error (prediction minus outcome) of the same rows: scatter averages out of it, a
+    systematic error does not. Per domain and per context (inside
     the domain's envelope or extrapolating), the predictor is chosen from the domain's ridge law,
     ridge plus an online LibTorch residual network (when the capacity allows one) and the pooled
     law by exponentially weighted prequential error; a fourth candidate adds the forecast of the

@@ -899,9 +899,11 @@ function chemistryOdds(ctx, features, dt, subStepIndex) {
 function recordChemistryShadow(reaction, withheld) {
   const s = state.chemistryShadow = state.chemistryShadow || {
     calls: 0, driven: 0, withheld: 0, claimed: 0, clamped: 0, renormalized: 0,
-    sq: {}, signed: {}, maxAbs: {}, phases: [], fired: { learned: {}, operator_expected: {} }
+    sq: {}, signed: {}, maxAbs: {}, phases: [], perCall: [], fired: { learned: {}, operator_expected: {} }
   };
   s.calls += 1;
+  const call = { rows: 0, sum: {} };
+  s.perCall.push(call);
   s.driven += reaction.elementsDriven || 0;
   s.withheld += withheld;
   s.clamped += reaction.drivenClamped || 0;
@@ -913,6 +915,7 @@ function recordChemistryShadow(reaction, withheld) {
     if (operator[CHANNELS[0].name] === undefined || operator[CHANNELS[0].name][i] === null) continue;
     s.claimed += 1;
     phase.n += 1;
+    call.rows += 1;
     for (const channel of CHANNELS) {
       const name = channel.name;
       const p = drawn[name][i], q = operator[name][i];
@@ -920,6 +923,7 @@ function recordChemistryShadow(reaction, withheld) {
       const e = p - q;
       s.sq[name] = (s.sq[name] || 0) + e * e;
       s.signed[name] = (s.signed[name] || 0) + e;
+      call.sum[name] = (call.sum[name] || 0) + e;
       s.maxAbs[name] = Math.max(s.maxAbs[name] || 0, Math.abs(e));
       phase.sq[name] = (phase.sq[name] || 0) + e * e;
       phase.signed[name] = (phase.signed[name] || 0) + e;
@@ -946,6 +950,8 @@ function chemistryShadowSummary() {
     rmse: rms(s.sq, s.claimed), mean_signed: per(s.signed, s.claimed), max_abs: s.maxAbs,
     rmse_by_third: s.phases.map((p) => p ? rms(p.sq, p.n) : null),
     mean_signed_by_third: s.phases.map((p) => p ? per(p.signed, p.n) : null),
+    // The same mean with its standard error over contiguous batches of calls.
+    signed_error: TRECH_DOMAIN_LEARNING.signedError(s.perCall),
     expected_firings: s.fired
   };
 }

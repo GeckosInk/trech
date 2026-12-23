@@ -17,6 +17,10 @@ in the same position as before any evidence. So it gets the prior: the lower med
 candidates' distinct predictions (`Trech.Methods.Prior`), and is not counted as a learned
 selection.
 
+The theorems here assume the caller supplied no last errors at the element. Where it did, the
+arbiter has evidence from the element itself and uses that first (`Trech.Methods.LastError`,
+`choice_own` and `choice_unseen_without_last`).
+
 The per-element choice is modelled as the engine computes it, with methods `ι`, `none` for "no
 method" (the engine's `-1`):
 

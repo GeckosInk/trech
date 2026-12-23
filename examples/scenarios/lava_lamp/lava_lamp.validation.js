@@ -108,9 +108,10 @@ function lavaLampFieldEnabled() {
     const field = LAVA_LAMP_FIELD;
     field.enabled = !!TRECH_PARAMETER("engine_field_evolution");
     field.exportState = TRECH_PARAMETER("export_field_state");
+    field.recordArbitration = TRECH_PARAMETER("record_field_arbitration");
     const path = TRECH_PARAMETER("frozen_field_state");
-    if (!field.enabled && (field.exportState || path))
-      throw new Error("Field validation state requires engine_field_evolution=true");
+    if (!field.enabled && (field.exportState || field.recordArbitration || path))
+      throw new Error("Field validation state and arbitration records require engine_field_evolution=true");
     if (path) {
       field.frozen = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
       if (!field.frozen) throw new Error("Missing field validation state in " + path);
@@ -118,8 +119,10 @@ function lavaLampFieldEnabled() {
   }
   return LAVA_LAMP_FIELD.enabled;
 }
-// Reserve room for the final validation state only when requested.
-TRECH_CHECKS["lava_lamp"].observePayloadBytes = function() { return LAVA_LAMP_FIELD.exportState ? 16777216 : 0; };
+// Reserve room for the final validation state and the arbitration records only when requested.
+TRECH_CHECKS["lava_lamp"].observePayloadBytes = function() {
+  return LAVA_LAMP_FIELD.exportState || LAVA_LAMP_FIELD.recordArbitration ? 16777216 : 0;
+};
 // Emits per output frame the observer adds (the scenario reserves them in its hook budget).
 TRECH_CHECKS["lava_lamp"].observeFrameEmits = function() { return lavaLampFieldEnabled() ? 1 : 0; };
 TRECH_CHECKS["lava_lamp"].observeFrame = function(ctx, observed) {
@@ -149,6 +152,7 @@ TRECH_CHECKS["lava_lamp"].observeFrame = function(ctx, observed) {
         expansion_per_unit: state.params.carrierThermalExpansionPerK,
         body_acceleration_m_s2: [0.0, 0.0, -9.81]}});
     if (LAVA_LAMP_FIELD.frozen) spec.options = {warm_start: LAVA_LAMP_FIELD.frozen, frozen: true};
+    if (LAVA_LAMP_FIELD.recordArbitration) spec.options = Object.assign({record_arbitration: true}, spec.options);
   }
   if (final && LAVA_LAMP_FIELD.exportState) spec.export_state = true;
   const record = ctx.evolveField(spec);

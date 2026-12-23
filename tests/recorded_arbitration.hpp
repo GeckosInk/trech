@@ -1,0 +1,215 @@
+#pragma once
+
+// Checks of a RECORDED arbitration (trech_arbitration_record_v1, options.record_arbitration of
+// ctx.evolveField) against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen and
+// Trech.Methods.LastError.
+//
+// `records` are the calls of one deployment in order; `state` is the trech_method_arbiter_v1 state
+// that deployment was restored from, frozen. Shared by trech_field_evolution_cross_run (records of
+// its own restores) and `test_formal_laws --recorded-arbitration` (records of a scenario run, used by
+// scripts/validate_field_transfer.py).
+//
+// Checked, each against what the deployment recorded:
+//  - call_alone: a fresh frozen restore given only that call's batch chooses the same
+//    (selections_frozen), and the restored policy and leader never change (frozen_gate,
+//    frozen_invariant);
+//  - reference_free: the same with the call's reference removed (selections_frozen_reference_free);
+//  - reversed_order: one restore stepped through the calls backwards (selections_frozen_perm);
+//  - state_const: that restore's exported state is still the restored one (run_frozen);
+//  - last_error: every element decided by last errors is one where the leader abstains or that is
+//    unseen, and took the predicting method with the lowest recorded last error; every such element
+//    with a known last error was decided that way (choice_own, both computed here independently);
+//    within twice the largest change of an error there, it is as good as the best method
+//    (lowest_le_of_drift);
+//  - unseen: every unseen element without a known last error took the lower median of the finite
+//    predictions, computed here independently, never a learned choice, and what an arbiter with no
+//    evidence chooses on that batch (unseen_selects_lower_median, choice_unseen, choice_unseen_fresh).
+// The first call of a learning restore must choose as recorded (select_before_reference), and a
+// learning restore stepped through all calls is the control: `learningDiverges` counts the elements
+// it chose differently, so a reader sees whether learning would have changed anything.
+
+#include "trech/core/FormalLaws.hpp"
+#include "trech/ml/MethodArbiter.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace recorded_arbitration {
+
+struct Outcome {
+  std::vector<trech::formal::LawCheck> checks;
+  std::size_t calls = 0, elements = 0, unseen = 0, learned = 0, abstentions = 0, learningDiverges = 0;
+  std::size_t byLastError = 0, byNearLaw = 0, prior = 0;  // how the elements the leader leaves were decided
+  std::string policy, leader;
+};
+
+// Selection, learned and unseen flags of every element, as one vector.
+inline std::vector<double> flat(const std::vector<int>& selection, const std::vector<std::uint8_t>& learned,
+                                const std::vector<std::uint8_t>& unseen) {
+  std::vector<double> v;
+  v.reserve(3 * selection.size());
+  for (std::size_t e = 0; e < selection.size(); ++e)
+    v.insert(v.end(), {static_cast<double>(selection[e]), static_cast<double>(learned[e]), static_cast<double>(unseen[e])});
+  return v;
+}
+inline std::vector<double> flat(const trech::ml::MethodArbiterResult& r) { return flat(r.selection, r.learned, r.unseen); }
+
+// The lower median of the distinct finite predictions (first output), the first method among equal
+// values; -1 when no method predicts the element. Written apart from the engine on purpose.
+inline int lowerMedian(const trech::ml::MethodArbiterBatch& b, std::size_t e, std::size_t M, std::size_t K) {
+  std::vector<std::pair<double, int>> values;
+  for (std::size_t m = 0; m < M; ++m) {
+    bool finite = true;
+    for (std::size_t k = 0; k < K; ++k) finite = finite && std::isfinite(b.predictions[(e * M + m) * K + k]);
+    if (finite) values.push_back({b.predictions[(e * M + m) * K], static_cast<int>(m)});
+  }
+  std::sort(values.begin(), values.end());
+  std::vector<std::pair<double, int>> distinct;
+  for (const auto& v : values)
+    if (distinct.empty() || distinct.back().first != v.first) distinct.push_back(v);
+  return distinct.empty() ? -1 : distinct[(distinct.size() - 1) / 2].second;
+}
+
+inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, const nlohmann::json& state) {
+  namespace formal = trech::formal;
+  using trech::ml::MethodArbiter;
+  Outcome out;
+  const std::size_t T = records.size();
+  out.calls = T;
+  if (!T) return out;
+  out.policy = records.front().policy;
+  out.leader = records.front().leader;
+  std::vector<std::vector<double>> recorded(T), alone(T), blind(T), reversed(T), fresh(T), learning(T);
+  std::vector<double> gateGot(2 * T, 0.0);
+  std::string restoredText;
+  std::vector<double> stateChanged(1, 1.0);
+
+  // The five replays are independent of one another, so they run side by side.
+  std::vector<std::function<void()>> replays;
+  replays.push_back([&] {
+    for (std::size_t t = 0; t < T; ++t) {
+      auto one = MethodArbiter::fromState(state, true);
+      const auto r = one.step(records[t].batch);
+      alone[t] = flat(r);
+      gateGot[2 * t] = r.policy == records[t].policy && records[t].policy == out.policy ? 1.0 : 0.0;
+      gateGot[2 * t + 1] = r.leader == records[t].leader && records[t].leader == out.leader ? 1.0 : 0.0;
+    }
+  });
+  replays.push_back([&] {
+    auto one = MethodArbiter::fromState(state, true);
+    for (std::size_t t = 0; t < T; ++t) {
+      auto batch = records[t].batch;
+      batch.reference.clear();
+      blind[t] = flat(one.step(batch));
+    }
+  });
+  replays.push_back([&] {
+    auto one = MethodArbiter::fromState(state, true);
+    const auto before = one.exportState();
+    for (std::size_t t = T; t-- > 0;) reversed[t] = flat(one.step(records[t].batch));
+    stateChanged[0] = one.exportState() == before ? 0.0 : 1.0;
+  });
+  replays.push_back([&] {
+    for (std::size_t t = 0; t < T; ++t) {
+      MethodArbiter none(records[t].options);
+      fresh[t] = flat(none.step(records[t].batch));
+    }
+  });
+  replays.push_back([&] {
+    auto one = MethodArbiter::fromState(state, false);
+    for (std::size_t t = 0; t < T; ++t) learning[t] = flat(one.step(records[t].batch));
+  });
+  std::vector<std::thread> threads;
+  std::vector<std::exception_ptr> errors(replays.size());
+  for (std::size_t i = 0; i < replays.size(); ++i)
+    threads.emplace_back([&, i] {
+      try { replays[i](); } catch (...) { errors[i] = std::current_exception(); }
+    });
+  for (auto& t : threads) t.join();
+  for (const auto& e : errors) if (e) std::rethrow_exception(e);
+
+  std::vector<double> want, aloneAll, blindAll, reversedAll, medianGot, medianWant, learnedGot, freshGot, freshWant;
+  std::vector<double> ownGot, ownWant, flagGot, flagWant, driftExcess, driftBound;
+  for (std::size_t t = 0; t < T; ++t) {
+    const auto& r = records[t];
+    recorded[t] = flat(r.selection, r.learned, r.unseen);
+    want.insert(want.end(), recorded[t].begin(), recorded[t].end());
+    aloneAll.insert(aloneAll.end(), alone[t].begin(), alone[t].end());
+    blindAll.insert(blindAll.end(), blind[t].begin(), blind[t].end());
+    reversedAll.insert(reversedAll.end(), reversed[t].begin(), reversed[t].end());
+    const std::size_t M = r.options.methods.size(), K = r.options.outputs;
+    out.elements += r.batch.count;
+    for (std::size_t e = 0; e < r.batch.count; ++e) {
+      out.learned += r.learned[e];
+      out.learningDiverges += learning[t][3 * e] != recorded[t][3 * e] ? 1 : 0;
+      for (std::size_t m = 0; m < M; ++m) out.abstentions += std::isfinite(r.batch.predictions[(e * M + m) * K]) ? 0 : 1;
+      out.unseen += r.unseen[e]; out.byLastError += r.byLastError[e]; out.byNearLaw += r.byNearLaw[e];
+      // The lowest last error among the predicting methods, first method on a tie.
+      const auto& b = r.batch;
+      int own = -1;
+      bool leaderPredicts = false;
+      for (std::size_t m = 0; m < M; ++m) {
+        bool predicts = true;
+        for (std::size_t k = 0; k < K; ++k) predicts = predicts && std::isfinite(b.predictions[(e * M + m) * K + k]);
+        if (!predicts) continue;
+        if (r.options.methods[m] == r.leader) leaderPredicts = true;
+        if (b.lastError.empty() || !std::isfinite(b.lastError[e * M + m])) continue;
+        if (own < 0 || b.lastError[e * M + m] < b.lastError[e * M + static_cast<std::size_t>(own)]) own = static_cast<int>(m);
+      }
+      const bool applies = r.policy != "candidate_median" && own >= 0 && (r.unseen[e] || !leaderPredicts);
+      flagGot.push_back(r.byLastError[e]);
+      flagWant.push_back(applies ? 1.0 : 0.0);
+      if (applies) {
+        ownGot.push_back(r.selection[e]);
+        ownWant.push_back(own);
+        if (K == 1 && !b.reference.empty() && std::isfinite(b.reference[e])) {
+          double drift = 0.0, best = std::numeric_limits<double>::infinity();
+          auto now = [&](std::size_t m) { return std::abs(b.predictions[e * M + m] - b.reference[e]); };
+          for (std::size_t m = 0; m < M; ++m) {
+            if (!std::isfinite(b.predictions[e * M + m]) || !std::isfinite(b.lastError[e * M + m])) continue;
+            drift = std::max(drift, std::abs(now(m) - b.lastError[e * M + m]));
+            best = std::min(best, now(m));
+          }
+          driftExcess.push_back(now(static_cast<std::size_t>(own)) - best);
+          driftBound.push_back(2.0 * drift);
+        }
+      }
+      if (!r.unseen[e] || applies) continue;
+      ++out.prior;
+      medianGot.push_back(r.selection[e]);
+      medianWant.push_back(lowerMedian(r.batch, e, M, K));
+      learnedGot.push_back(r.learned[e]);
+      freshGot.push_back(r.selection[e]);
+      freshWant.push_back(fresh[t][3 * e]);
+    }
+  }
+  const auto agree = [&](const char* law, const char* lean, const std::vector<double>& a, const std::vector<double>& b) {
+    out.checks.push_back(formal::checkAgreement(law, lean, a, b, 0.0, 0.0));
+  };
+  agree("frozen.recorded_call_alone", "Trech.Methods.Frozen.selections_frozen", aloneAll, want);
+  agree("frozen.recorded_gate_and_leader", "Trech.Methods.Frozen.frozen_gate", gateGot, std::vector<double>(gateGot.size(), 1.0));
+  agree("frozen.recorded_reference_free", "Trech.Methods.Frozen.selections_frozen_reference_free", blindAll, want);
+  agree("frozen.recorded_reversed_order", "Trech.Methods.Frozen.selections_frozen_perm", reversedAll, want);
+  agree("frozen.recorded_state_const", "Trech.Methods.Frozen.run_frozen", stateChanged, {0.0});
+  agree("frozen.recorded_learning_first_call", "Trech.Methods.Frozen.select_before_reference", learning[0], recorded[0]);
+  agree("last_error.recorded_where", "Trech.Methods.LastError.choice", flagGot, flagWant);
+  if (out.byLastError) {
+    agree("last_error.recorded_choice", "Trech.Methods.LastError.choice_own", ownGot, ownWant);
+    out.checks.push_back(formal::checkWithinBounds("last_error.recorded_drift_bound", "Trech.Methods.LastError.lowest_le_of_drift",
+                                                   driftExcess, std::vector<double>(driftExcess.size(), 0.0), driftBound, 1e-9));
+  }
+  if (out.prior) {
+    agree("unseen.recorded_lower_median", "Trech.Methods.Unseen.unseen_selects_lower_median", medianGot, medianWant);
+    agree("unseen.recorded_not_learned", "Trech.Methods.Unseen.choice_unseen", learnedGot, std::vector<double>(out.prior, 0.0));
+    agree("unseen.recorded_fresh_choice", "Trech.Methods.Unseen.choice_unseen_fresh", freshGot, freshWant);
+  }
+  return out;
+}
+
+}  // namespace recorded_arbitration

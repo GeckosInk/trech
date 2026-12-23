@@ -3,6 +3,8 @@
 // Lean is not needed here: every check runs the classic C++/JS implementation against the
 // statement of its Lean pair, checks the hypotheses the Lean theorem assumes, and checks that
 // the C++ and JavaScript classic implementations agree.
+#include "recorded_arbitration.hpp"
+
 #include "TemporaryDirectory.hpp"
 
 #include "trech/core/FormalLaws.hpp"
@@ -3092,6 +3094,44 @@ int occupancyBinsMode(const char* path) {
   return 0;
 }
 
+int recordedArbitrationMode(const char* emitsPath, const char* statePath, const char* reportPath) {
+  // For scripts/validate_field_transfer.py: the calls a frozen field deployment recorded
+  // (`arbitration_record` in its field_evolution emits, --param record_field_arbitration=true)
+  // against the state it was restored from (tests/recorded_arbitration.hpp).
+  std::ifstream stateIn(statePath);
+  if (!stateIn) throw std::runtime_error(std::string("cannot read ") + statePath);
+  auto state = nlohmann::json::parse(stateIn);
+  if (state.value("format", "") == "trech_field_evolution_v1") state = state.at("arbiter");
+  std::ifstream in(emitsPath);
+  if (!in) throw std::runtime_error(std::string("cannot read ") + emitsPath);
+  std::vector<trech::ml::ArbitrationRecord> records;
+  std::string line;
+  while (std::getline(in, line)) {
+    // Skip the other tags unparsed: a scenario's own frames are most of the file.
+    if (line.find("trech_arbitration_record_v1") == std::string::npos) continue;
+    records.push_back(trech::ml::arbitrationRecordFromJson(nlohmann::json::parse(line).at("payload").at("arbitration_record")));
+  }
+  if (records.empty()) throw std::runtime_error(std::string("no arbitration record in ") + emitsPath);
+  const auto outcome = recorded_arbitration::check(records, state);
+  std::printf("recorded arbitration: %zu calls, %zu elements, %zu unseen, %zu learned, %zu abstentions; policy %s, leader %s; "
+              "decided by last errors %zu, by near laws %zu, by the prior %zu; a learning restore would choose differently "
+              "on %zu elements\n",
+              outcome.calls, outcome.elements, outcome.unseen, outcome.learned, outcome.abstentions, outcome.policy.c_str(),
+              outcome.leader.c_str(), outcome.byLastError, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
+  nlohmann::json checks = nlohmann::json::array();
+  for (const auto& c : outcome.checks) { expect(c); checks.push_back(c.toJson()); }
+  if (reportPath) {
+    std::ofstream report(reportPath);
+    report << nlohmann::json{{"format", "trech_recorded_arbitration_v1"}, {"passed", failures == 0}, {"calls", outcome.calls},
+                             {"elements", outcome.elements}, {"unseen", outcome.unseen}, {"learned", outcome.learned},
+                             {"abstentions", outcome.abstentions}, {"by_last_error", outcome.byLastError},
+                             {"by_near_law", outcome.byNearLaw}, {"by_prior", outcome.prior}, {"policy", outcome.policy}, {"leader", outcome.leader},
+                             {"learning_restore_differs", outcome.learningDiverges}, {"checks", checks}}.dump(2) << "\n";
+    if (!report) throw std::runtime_error(std::string("cannot write ") + reportPath);
+  }
+  return failures ? 1 : 0;
+}
+
 void routePairs() {
   // Trech.Methods.Route on DomainLearner: three affine regimes (splits), then one shared law
   // (merges). Per call: every routed row is in a current domain, the domains' element counts add
@@ -4260,6 +4300,121 @@ void unseenPriorPairs() {
          false);
 }
 
+void lastErrorPairs() {
+  // Trech.Methods.LastError on the classic MethodArbiter. Elements keep their identity between calls.
+  // "scout" is the best method but abstains on every third element; the others' errors there follow
+  // the element's own slowly varying state, which no context feature shows: "low" is right on one half
+  // of those elements and "high" on the other, and the halves swap midway. Checked, where the leader
+  // abstains and a last error is known: the choice is the lowest last error (choice_own), its error
+  // is within twice the largest change of an error there (lowest_le_of_drift), and it does not
+  // depend on the arbiter's evidence (a fresh informative arbiter without error laws, and the same
+  // run restored frozen, choose alike). Where the leader predicts, last errors change nothing
+  // (choice_leader_predicts). Without them the leader order cannot follow the swap (negative control).
+  trech::ml::MethodArbiterOptions o;
+  o.methods = {"scout", "low", "high"};
+  o.features = {"x"};
+  std::uint64_t state = 0x7F4A7C159E3779B9ULL;
+  auto noise = [&]() {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return 2.0 * (static_cast<double>(state >> 11) / 9007199254740992.0) - 1.0;
+  };
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::size_t n = 96, M = 3, T = 40;
+  trech::ml::MethodArbiter with(o), without(o);
+  std::vector<double> last(n * M, nan), ownGot, ownWant, excess, bound, elsewhereGot, elsewhereWant, frozenGot, frozenWant;
+  double sqWith = 0.0, sqWithout = 0.0;
+  std::size_t left = 0, controlDiffers = 0;
+  for (std::size_t t = 0; t < T; ++t) {
+    trech::ml::MethodArbiterBatch b;
+    b.time = static_cast<double>(t);
+    b.count = n;
+    for (std::size_t e = 0; e < n; ++e) {
+      const double x = (static_cast<double>(e) + 0.5) / static_cast<double>(n), truth = std::sin(4.0 * x + 0.1 * static_cast<double>(t));
+      const bool lowIsRight = (e % 2 == 0) == (t < T / 2);
+      b.features.push_back(x);
+      b.predictions.insert(b.predictions.end(), {e % 3 == 0 ? nan : truth + 0.001 * noise(),
+                                                 truth - (lowIsRight ? 0.05 : 0.4) * (1.0 + 0.1 * noise()),
+                                                 truth + (lowIsRight ? 0.4 : 0.05) * (1.0 + 0.1 * noise())});
+      b.reference.push_back(truth);
+    }
+    const auto plain = without.step(b);
+    b.lastError = last;
+    const auto restored = trech::ml::MethodArbiter::fromState(with.exportState(), true).step(b);
+    const auto r = with.step(b);
+    for (std::size_t e = 0; e < n; ++e) {
+      auto now = [&](std::size_t m) { return std::abs(b.predictions[e * M + m] - b.reference[e]); };
+      const bool leaderHere = e % 3 != 0;
+      if (r.policy != "candidate_median" && r.leader == "scout") {
+        if (leaderHere) {
+          elsewhereGot.push_back(r.byLastError[e]);
+          elsewhereWant.push_back(0.0);
+        } else {
+          const std::size_t best = last[e * M + 1] <= last[e * M + 2] ? 1 : 2;
+          ++left;
+          ownGot.push_back(r.selection[e]);
+          ownWant.push_back(static_cast<double>(best));
+          frozenGot.push_back(restored.selection[e]);
+          frozenWant.push_back(static_cast<double>(best));
+          excess.push_back(now(static_cast<std::size_t>(r.selection[e])) - std::min(now(1), now(2)));
+          bound.push_back(2.0 * std::max(std::abs(now(1) - last[e * M + 1]), std::abs(now(2) - last[e * M + 2])));
+          sqWith += now(static_cast<std::size_t>(r.selection[e])) * now(static_cast<std::size_t>(r.selection[e]));
+          sqWithout += now(static_cast<std::size_t>(plain.selection[e])) * now(static_cast<std::size_t>(plain.selection[e]));
+          controlDiffers += plain.selection[e] != static_cast<int>(best) ? 1 : 0;
+        }
+      }
+      for (std::size_t m = 0; m < M; ++m) last[e * M + m] = now(m);
+    }
+  }
+  const double rmseWith = std::sqrt(sqWith / static_cast<double>(left)), rmseWithout = std::sqrt(sqWithout / static_cast<double>(left));
+  std::printf("last errors: %zu elements the leader leaves, rmse %.4f with last errors, %.4f without; the control differs on %zu\n",
+              left, rmseWith, rmseWithout, controlDiffers);
+  if (left < 1000 || !(rmseWith < 0.5 * rmseWithout) || !controlDiffers) {
+    std::fprintf(stderr, "lastErrorPairs: the leader must abstain often and last errors must halve the error there\n");
+    ++failures;
+  }
+  expect(formal::checkAgreement("last_error.choice", "Trech.Methods.LastError.choice_own", ownGot, ownWant, 0.0, 0.0));
+  expect(formal::checkAgreement("last_error.frozen_choice", "Trech.Methods.LastError.choice_own", frozenGot, frozenWant, 0.0, 0.0));
+  expect(formal::checkAgreement("last_error.leader_predicts", "Trech.Methods.LastError.choice_leader_predicts", elsewhereGot,
+                                elsewhereWant, 0.0, 0.0));
+  expect(formal::checkWithinBounds("last_error.drift_bound", "Trech.Methods.LastError.lowest_le_of_drift", excess,
+                                   std::vector<double>(excess.size(), 0.0), bound, 1e-12));
+
+  // Near laws: "a" and "b" learn on x in [0, 1], "lead" everywhere. Restored where only "a" is near and
+  // "b" (accurate in training) is remote, with "lead" abstaining and no last error, the engine takes a
+  // law that is not remote; an unseen element without last errors keeps the prior.
+  trech::ml::MethodArbiterOptions p;
+  p.methods = {"lead", "a", "b"};
+  p.features = {"x"};
+  trech::ml::MethodArbiter trainer(p);
+  auto batchOf = [&](double lo, double hi, bool leadAbstains, bool bNarrow) {
+    trech::ml::MethodArbiterBatch b;
+    b.count = n;
+    for (std::size_t e = 0; e < n; ++e) {
+      const double x = lo + (hi - lo) * (static_cast<double>(e) + 0.5) / static_cast<double>(n), truth = std::sin(4.0 * x);
+      b.features.push_back(x);
+      b.predictions.insert(b.predictions.end(), {leadAbstains ? nan : truth + 1e-4 * noise(), truth + 0.2 * noise(),
+                                                 bNarrow && x > 0.5 ? nan : truth + 0.01 * noise()});
+      b.reference.push_back(truth);
+    }
+    return b;
+  };
+  for (int call = 0; call < 40; ++call) { auto b = batchOf(0.0, 1.0, false, true); b.time = call; trainer.step(b); }
+  auto deployed = trech::ml::MethodArbiter::fromState(trainer.exportState(), true);
+  auto far = batchOf(0.7, 1.0, true, false);  // inside "a"'s support, beyond "b"'s
+  far.time = 40;
+  const auto rn = deployed.step(far);
+  std::vector<double> nearGot, nearWant, nearFlag;
+  for (std::size_t e = 0; e < n; ++e) {
+    if (rn.unseen[e]) continue;
+    nearGot.push_back(rn.selection[e]); nearWant.push_back(1.0); nearFlag.push_back(rn.byNearLaw[e]);
+  }
+  std::printf("near laws: %zu of %zu elements seen\n", nearGot.size(), n);
+  if (nearGot.size() < n / 2) { std::fprintf(stderr, "lastErrorPairs: too few elements near a restored law\n"); ++failures; }
+  expect(formal::checkAgreement("last_error.near_law", "Trech.Methods.LastError.near_not_remote", nearGot, nearWant, 0.0, 0.0));
+  expect(formal::checkAgreement("last_error.near_law_used", "Trech.Methods.LastError.near_nonempty_iff", nearFlag,
+                                std::vector<double>(nearFlag.size(), 1.0), 0.0, 0.0));
+}
+
 void hysteresisPairs() {
   // Trech.Methods.Hysteresis on the classic MethodArbiter. (1) arbiterLeavesLeader against
   // `select` on random inputs: it leaves exactly when best + sqrt(vb + vl) < leader, keeps the
@@ -4811,6 +4966,14 @@ globalThis.TRECH_CONFIG = {reaction: {accepted: step.accepted && coupled.accepte
 
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--occupancy-bins") return occupancyBinsMode(argv[2]);
+  if ((argc == 4 || argc == 5) && std::string(argv[1]) == "--recorded-arbitration") {
+    try {
+      return recordedArbitrationMode(argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "%s\n", error.what());
+      return 1;
+    }
+  }
   try {
     comptonPairs();
     energyBalancePairs();
@@ -4858,6 +5021,7 @@ int main(int argc, char** argv) {
     policyGatePairs();
     frozenArbiterPairs();
     unseenPriorPairs();
+    lastErrorPairs();
     decayPairs();
     javascriptPairs();
     reactionEnergyPairs();

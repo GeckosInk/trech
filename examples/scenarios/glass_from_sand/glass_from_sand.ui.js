@@ -101,6 +101,11 @@ TRECH_PARAMETERS({
   type: "string", label: "Frozen field validation state", group: "Inference", default: "",
   description: "Grade using a saved trech_field_evolution_v1 JSON file. Repository-relative or absolute. Validation only."
 }; },
+"record_field_arbitration": function() { return {
+  type: "boolean", label: "Record field arbitration", group: "Inference", default: false,
+  description: "Include each call's arbitration record (the exact batch the engine's arbiter saw and what it chose) " +
+               "in the field_evolution records, for offline replay. Validation only."
+}; },
 "engine_field_evolution": function() { return {
   type: "boolean", label: "Validate engine field methods", group: "Inference", default: true,
   description: "Validation only: the validation companion declares the charge temperature to " +

@@ -78,6 +78,8 @@ struct FieldEvolution::Impl {
   std::vector<std::string> features;
   std::unique_ptr<MethodArbiter> arbiter;
   std::vector<double> state, previousState;
+  // [cell][candidate]: each method's realized error over the last graded interval (NaN unknown).
+  std::vector<double> lastError;
   double previousTime = kNaN;
   long calls = 0;
   nlohmann::json pending;  // a restored state, applied when the system is built
@@ -269,6 +271,7 @@ nlohmann::json FieldEvolution::step(const FieldEvolutionInput& in) {
       }
   }
   batch.scale = {s.sys.span};
+  batch.lastError = s.lastError;  // empty before the first graded interval
   const auto r = s.arbiter->step(batch);
   // Report.
   nlohmann::json methods = nlohmann::json::object();
@@ -294,6 +297,18 @@ nlohmann::json FieldEvolution::step(const FieldEvolutionInput& in) {
   } else {
     for (std::size_t c = 0; c < C; ++c) if (std::isfinite(r.value[c])) s.state[c] = r.value[c];
   }
+  // Every method predicted this interval from the same observed state, so its miss here is known
+  // before it predicts the next one. An ungraded interval leaves the last errors unknown; a call
+  // with no elapsed interval tested nothing and keeps them.
+  if (interval > 0) {
+    if (graded) {
+      s.lastError.assign(C * M, kNaN);
+      for (std::size_t c = 0; c < C; ++c)
+        for (std::size_t m = 0; m < M; ++m) s.lastError[c * M + m] = std::abs(pred[m][c] - in.reference[c]);
+    } else {
+      s.lastError.clear();
+    }
+  }
   s.previousTime = in.timeS;
   nlohmann::json out = {{"time_s", in.timeS}, {"call", s.calls}, {"graded", graded},
                         {"reference_kind", graded ? nlohmann::json(s.sys.options.referenceKind) : nlohmann::json(nullptr)},
@@ -304,6 +319,8 @@ nlohmann::json FieldEvolution::step(const FieldEvolutionInput& in) {
     out["transitions"] = std::move(transitions);
     out["field_span"] = s.sys.span;
   }
+  if (s.sys.options.recordArbitration)
+    out["arbitration_record"] = arbitrationRecordToJson(s.arbiter->options(), batch, r);
   // Kept for readers of the earlier emit: the convective lattice's twin evidence.
   if (methods.contains("lattice_convective") && methods["lattice_convective"].contains("self_consistency"))
     out["self_consistency"] = methods["lattice_convective"]["self_consistency"];

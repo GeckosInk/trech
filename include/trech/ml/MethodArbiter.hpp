@@ -37,7 +37,18 @@ namespace trech::ml {
 // learned on in the earlier run: remoteness > 1, the learner's own boundary), that evidence says
 // nothing about the context, so the element takes the same prior as before any evidence. Within
 // the run that learns them, remote laws still extrapolate the system's own evidence and are used
-// as before. Before any evidence distinguishes the methods, the lower
+// as before.
+//
+// The leader is ranked on whole calls, so it says little about an element it abstains on, and
+// nothing about an unseen one. On those elements (once evidence distinguishes the methods) the
+// arbiter reads what the caller knows of the element itself: each method's realized error there
+// over the last interval (MethodArbiterBatch::lastError). The predicting method with the lowest
+// one is chosen under either policy (Trech.Methods.LastError). Where none is known (the first
+// interval, an ungraded deployment) an unseen element takes the prior; a restored arbiter chooses
+// the lowest predicted error among the laws that are NEAR (remoteness <= 1), because a remote law
+// extrapolates another run's evidence; and an arbiter in its own run follows the leader order.
+//
+// Before any evidence distinguishes the methods, the lower
 // median of the candidates' distinct predictions is used (a prior that privileges no method). Errors are learned as log(error + 1e-6 x scale). A method
 // with a non-finite prediction for an element is not a candidate for that element.
 struct MethodArbiterOptions {
@@ -62,6 +73,10 @@ struct MethodArbiterBatch {
   std::vector<double> predictions;  // element-major: [element][method][output]
   std::vector<double> reference;    // [element][output], empty when ungraded; NaN skips an element
   std::vector<double> scale;        // per output scale (sets the 1e-6 error floor), empty = 1
+  // [element][method]: the method's realized error at this element over the last interval, known
+  // before this call (NaN = unknown, for example where it abstained); empty when the caller's
+  // elements keep no identity between calls. Context, not learning: a frozen arbiter reads it too.
+  std::vector<double> lastError;
   // false: a graded call that tests no prediction (for a field, no elapsed interval). Its rows
   // train the error laws, but it does not rank the methods (leader and policy scores, the
   // evidence count) and is left out of the run's totals and phases.
@@ -75,6 +90,9 @@ struct MethodArbiterResult {
   // (remoteness > 1, beyond the support learned in the earlier run): the element then takes the
   // median prior, as before evidence.
   std::vector<std::uint8_t> unseen;
+  // 1 when the element was decided by the methods' own last errors (MethodArbiterBatch::lastError),
+  // and 1 when a restored arbiter decided it among its near error laws because the leader abstains.
+  std::vector<std::uint8_t> byLastError, byNearLaw;
   std::vector<double> value;            // [element][output] of the selected method
   std::vector<double> predictedError;   // [element][method], NaN when no law yet
   // [element][method]: variance (log units) of the predicted mean log error, the squared
@@ -146,5 +164,23 @@ class MethodArbiter {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+// One arbiter call as data (`trech_arbitration_record_v1`): the options it was built with, the
+// exact batch it saw and what it chose. A fresh MethodArbiter given the same options (or restored
+// from the same state) and the recorded batches makes the recorded choices again, so a deployment
+// can be checked call by call offline (Trech.Methods.Frozen, Trech.Methods.Unseen) and another
+// selection rule can be measured on the same evidence. Every number survives JSON text exactly;
+// NaN is null and an infinity the string "inf" or "-inf".
+struct ArbitrationRecord {
+  MethodArbiterOptions options;
+  MethodArbiterBatch batch;
+  std::vector<int> selection;               // per element: method index, -1 when none predicts it
+  std::vector<std::uint8_t> learned, unseen, byLastError, byNearLaw;
+  std::string policy, leader;
+};
+nlohmann::json arbitrationRecordToJson(const MethodArbiterOptions& options, const MethodArbiterBatch& batch,
+                                       const MethodArbiterResult& result);
+// Throws std::invalid_argument on another format or on arrays that do not fit the counts.
+ArbitrationRecord arbitrationRecordFromJson(const nlohmann::json& record);
 
 }  // namespace trech::ml

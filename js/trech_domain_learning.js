@@ -110,6 +110,42 @@
     return out;
   }
 
+  // Mean signed error of a run and its standard error by batch means. `calls` lists, in order,
+  // {rows, sum: {name: summed (prediction - outcome) of the call's graded rows}}. Successive
+  // calls of a simulation repeat almost the same elements, so their errors are correlated and
+  // the row count overstates the evidence. The calls are cut into SIGNED_BATCHES contiguous
+  // batches, each batch counts as one observation, and a batch weighs by its rows:
+  //   mean = sum E_k / N,  standard_error^2 = K / (K - 1) * sum (E_k - mean N_k)^2 / N^2.
+  // Batches without graded rows are left out; fewer than two leave the standard error null.
+  const SIGNED_BATCHES = 20;
+  function signedError(calls) {
+    const batches = [];
+    for (let k = 0; k < SIGNED_BATCHES; ++k) {
+      const first = Math.floor(k * calls.length / SIGNED_BATCHES);
+      const end = Math.floor((k + 1) * calls.length / SIGNED_BATCHES);
+      const batch = { rows: 0, sum: {} };
+      for (let i = first; i < end; ++i) {
+        batch.rows += calls[i].rows;
+        for (const [name, e] of Object.entries(calls[i].sum)) batch.sum[name] = (batch.sum[name] || 0) + e;
+      }
+      if (batch.rows) batches.push(batch);
+    }
+    const rows = batches.reduce((n, b) => n + b.rows, 0);
+    const names = [...new Set(batches.flatMap((b) => Object.keys(b.sum)))].sort();
+    const out = { calls: calls.length, rows, batches: batches.length, mean: {}, standard_error: {} };
+    for (const name of names) {
+      const mean = batches.reduce((e, b) => e + (b.sum[name] || 0), 0) / rows;
+      const spread = batches.reduce((q, b) => {
+        const gap = (b.sum[name] || 0) - mean * b.rows;
+        return q + gap * gap;
+      }, 0);
+      out.mean[name] = mean;
+      out.standard_error[name] = batches.length > 1
+        ? Math.sqrt(batches.length / (batches.length - 1) * spread) / rows : null;
+    }
+    return out;
+  }
+
   // Run-level prequential accumulator (sums of squares over every graded row).
   function accumulator() {
     return { calls: 0, scored: 0, routed: {}, pooled: {}, covered: {}, events: {}, contingency: {}, seconds: 0,
@@ -120,7 +156,7 @@
     acc.calls += 1;
     acc.seconds += report.seconds;
     acc.scored += report.scored;
-    const record = { scored: report.scored, routed: {}, pooled: {} };
+    const record = { scored: report.scored, routed: {}, pooled: {}, signed: {} };
     for (const name of report.targets) {
       const r = report.metrics.routed_rmse[name], p = report.metrics.pooled_rmse[name];
       if (report.scored && r !== null && p !== null) {
@@ -128,6 +164,7 @@
         acc.pooled[name] = (acc.pooled[name] || 0) + p * p * report.scored;
         record.routed[name] = r * r * report.scored;
         record.pooled[name] = p * p * report.scored;
+        record.signed[name] = report.metrics.routed_mean_error[name] * report.scored;
         const c = (report.metrics.interval_coverage || {})[name];
         if (c !== null && c !== undefined) acc.covered[name] = (acc.covered[name] || 0) + c * report.scored;
       }
@@ -158,7 +195,8 @@
     const lateRmse = (sums) => Object.fromEntries(Object.entries(sums).map(([k, v]) =>
       [k, late.scored ? Math.sqrt(v / late.scored) : null]));
     const steady = { skipped_calls: skip, scored: late.scored, routed_rmse: lateRmse(late.routed),
-                     pooled_rmse: lateRmse(late.pooled), gain: {} };
+                     pooled_rmse: lateRmse(late.pooled), gain: {},
+                     signed_error: signedError(acc.perCall.slice(skip).map((c) => ({ rows: c.scored, sum: c.signed }))) };
     for (const k of Object.keys(steady.routed_rmse)) {
       steady.gain[k] = steady.pooled_rmse[k] > 0 ? 1 - steady.routed_rmse[k] / steady.pooled_rmse[k] : null;
     }
@@ -202,5 +240,5 @@
   }
 
   globalThis.TRECH_DOMAIN_LEARNING = { agreement, scores, merge, summarize, accumulator,
-                                       accumulate, finish, applyRates };
+                                       accumulate, finish, signedError, applyRates };
 })();

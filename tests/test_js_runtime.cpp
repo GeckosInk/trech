@@ -2275,7 +2275,11 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
       out << " const recOpts={cell_mm:5,min_elements:8,record_transitions:true};\n";
       out << " const rec0=ctx.evolveField(decl(\"rec\",4,{options:recOpts,time_s:0,exchanges:ex(4),reference:[0,0,0,0]}));\n";
       out << " const rec1=ctx.evolveField(decl(\"rec\",4,{time_s:2,exchanges:ex(4),reference:[1,0,0,0]}));\n";
-      out << " ctx.emit(\"field_carry\",{format:st.format,methods:st.methods,restored:dep.summary.restored,frozen:dep.summary.frozen===true,\n";
+      out << " const arbOpts={cell_mm:5,min_elements:8,record_arbitration:true};\n";
+      out << " const arb0=ctx.evolveField(decl(\"arb\",4,{options:arbOpts,time_s:0,exchanges:ex(4),reference:[0,0,0,0]})).arbitration_record;\n";
+      out << " const arb1=ctx.evolveField(decl(\"arb\",4,{time_s:2,exchanges:ex(4),reference:[1,0,0,0]})).arbitration_record;\n";
+      out << " const arb2=ctx.evolveField(decl(\"arb\",4,{time_s:4,exchanges:ex(4),reference:[1,0,0,0]})).arbitration_record;\n";
+      out << " ctx.emit(\"field_carry\",{arb:[arb0,arb1,arb2],plainHasRecord:(\"arbitration_record\" in last),format:st.format,methods:st.methods,restored:dep.summary.restored,frozen:dep.summary.frozen===true,\n";
       out << "  unchanged:JSON.stringify(dep.state.arbiter.ew_log)===JSON.stringify(st.arbiter.ew_log),bad,afterName:after.name,\n";
       out << "  walledDirichlet:walled.summary.methods.lattice_dirichlet.available===true,\n";
       out << "  openDirichlet:dep.summary.methods.lattice_dirichlet.reason,badWall,\n";
@@ -2319,6 +2323,17 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
                              std::abs(row.at("d_field_span").get<double>() - 1.0 / j.at("recSpan").get<double>()) < 1e-12 &&
                              row.contains("diffusive_drive") && row.contains("exchange_drive"),
                          "Expected options.record_transitions to return one transition row per graded cell.");
+      // record_arbitration: the batch each call's arbiter saw. The methods' last errors are known
+      // only after a graded interval, so they appear on the third call.
+      const auto lastErrors = [&](int call) {
+        std::size_t known = 0;
+        const auto& last = j.at("arb").at(call).at("last_error");
+        if (last.is_array()) for (const auto& v : last) known += v.is_number();
+        return known;
+      };
+      failures += expect(j.at("plainHasRecord") == false && j.at("arb").at(2).at("format") == "trech_arbitration_record_v1" &&
+                             lastErrors(0) == 0 && lastErrors(1) == 0 && lastErrors(2) > 0,
+                         "Expected options.record_arbitration to return each call's batch with the last graded errors.");
     }
   } catch (const std::exception& ex) {
     std::cerr << "JS ctx.evolveField export/restore error: " << ex.what() << "\n";
@@ -2536,9 +2551,19 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
     const auto path = fixture.path() / "domain_learning.js";
     {
       std::ofstream out(path);
+      out << "TRECH_INCLUDE(" << nlohmann::json(std::string(TRECH_SOURCE_DIR) + "/js/trech_domain_learning.js").dump()
+          << ");\n";
       out << R"JS(
         globalThis.TRECH_CONFIG = {run: {nEvents: 1}};
-        let call = 0;
+        let call = 0, own = null;
+        // Batch means: 20 batches of two calls. A constant error has no spread whatever the
+        // row counts; errors that alternate by batch have mean 1/40 and a known spread.
+        const constant = [], alternating = [], single = [{rows: 0, sum: {}}, {rows: 4, sum: {y: 2}}];
+        for (let i = 0; i < 40; ++i) {
+          constant.push({rows: 1 + i, sum: {y: 0.25 * (1 + i)}});
+          alternating.push({rows: 10, sum: {y: Math.floor(i / 2) % 2 ? 0 : 0.5}});
+        }
+        const signed = [constant, alternating, single].map(TRECH_DOMAIN_LEARNING.signedError);
         globalThis.TRECH_HOOKS = { onEventEnd(ctx) {
           const a = [], b = [], y = [];
           for (let i = 0; i < 240; ++i) {
@@ -2552,6 +2577,10 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
                         report: call === 12 ? "full" : "summary"};
           const report = ctx.learnDomains(spec);
           if (report === null) { ctx.emit("strict", {}); return; }
+          if (report.scored) {
+            own = {rows: 0, sum: 0};
+            report.predictions.y.forEach((p, i) => { if (p !== null) { own.rows += 1; own.sum += p - y[i]; } });
+          }
           if (call < 12) return;
           const frozen = ctx.learnDomains({name: "frozen", features: {a, b},
                                            options: {warm_start: report.state, frozen: true}});
@@ -2565,7 +2594,7 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
           ]) {
             try { ctx.learnDomains(invalid); } catch (_) { ++rejected; }
           }
-          ctx.emit("learning", {report, frozen, rejected});
+          ctx.emit("learning", {report, frozen, rejected, own, signed});
         }};
       )JS";
     }
@@ -2586,6 +2615,25 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
       const double routed = report.at("metrics").at("routed_rmse").at("y").get<double>();
       const double pooled = report.at("metrics").at("pooled_rmse").at("y").get<double>();
       failures += expect(routed < 0.1 * pooled, "Routed prequential error beats the pooled law.");
+      const auto& own = payload.at("own");
+      const double meanError = report.at("metrics").at("routed_mean_error").at("y").get<double>();
+      failures += expect(own.at("rows") == report.at("scored") && std::abs(meanError) <= routed &&
+                             std::abs(meanError - own.at("sum").get<double>() / own.at("rows").get<double>()) < 1e-12,
+                         "The mean signed error is prediction minus outcome over the graded rows.");
+      const auto& constant = payload.at("signed").at(0);
+      const auto& alternating = payload.at("signed").at(1);
+      const auto& single = payload.at("signed").at(2);
+      failures += expect(constant.at("batches") == 20 && constant.at("rows") == 820 &&
+                             std::abs(constant.at("mean").at("y").get<double>() - 0.25) < 1e-15 &&
+                             constant.at("standard_error").at("y").get<double>() < 1e-15,
+                         "A constant signed error has no batch spread.");
+      failures += expect(std::abs(alternating.at("mean").at("y").get<double>() - 0.025) < 1e-15 &&
+                             std::abs(alternating.at("standard_error").at("y").get<double>() -
+                                      std::sqrt(20.0 / 19.0 * 5.0) / 400.0) < 1e-15,
+                         "The signed error's standard error follows the spread of batch means.");
+      failures += expect(single.at("batches") == 1 && single.at("mean").at("y") == 0.5 &&
+                             single.at("standard_error").at("y").is_null(),
+                         "One graded batch gives a mean and no standard error.");
       failures += expect(report.contains("state") && report.contains("budget") && report.contains("capacity"),
                          "Full reports carry the state, budget and capacity.");
       failures += expect(frozen.at("frozen") == true && frozen.at("scored") == 0 &&

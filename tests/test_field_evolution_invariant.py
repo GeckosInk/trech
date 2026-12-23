@@ -7,6 +7,8 @@ replaying the exported state frozen. Checks, per scenario:
 - the `false` run writes no `field_evolution` emit; the `true` run writes one per frame or tick,
   each with `feeds_back: false`, and its final summary labels the grading
   `reference_kind: "teacher"` with `independent_anchor: false`;
+- `record_field_arbitration` (on in the exporting run) adds one `arbitration_record` per frame or
+  tick and changes nothing else in the field records;
 - the final state travels through a JSON file without reservoir rows or changes on replay;
 - every other emit is byte-identical across all four runs, in the same order (the normal path:
   the scenario's states, frames and summaries);
@@ -18,6 +20,7 @@ Usage: test_field_evolution_invariant.py <path to trech>
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -30,6 +33,11 @@ SCENARIOS = {
 }
 # Score fields the companion's own emits and lattice builds change by design.
 COMPANION_SCORE_FIELDS = {"hook_emit_count", "hooks_guardrail_max_emits_per_callback", "law_checks"}
+
+# Learner capacity is timed on the host unless pinned, so only pinned runs repeat their field
+# records exactly. The two runs whose records are compared use this budget.
+BUDGET = dict(hardware_threads=4, torch_threads=1, memory_bytes=16 * 1024**3,
+              gflops=300, memory_fraction=0.05, seconds_per_call=0.05)
 
 failures: list[str] = []
 
@@ -47,9 +55,14 @@ def run(trech: str, name: str, mode: str, out: Path) -> Path:
            "--param", f"engine_field_evolution={json.dumps(mode != 'off')}", "--output", str(target)]
     if mode in ("export", "frozen"):
         cmd.extend(["--param", "export_field_state=true"])
+    if mode == "export":
+        cmd.extend(["--param", "record_field_arbitration=true"])
     if mode == "frozen":
         cmd.extend(["--param", f"frozen_field_state={json.dumps(str(out / (name + '.json')))}"])
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    env = dict(os.environ)
+    if mode in ("on", "export"):
+        env["TRECH_COMPUTE_BUDGET"] = json.dumps(BUDGET)
+    result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(f"{name} (field evolution {mode}) failed:\n{result.stderr[-2000:]}")
     return target
@@ -67,7 +80,17 @@ def records(target: Path) -> tuple[list[str], list[dict]]:
     return normal, fields
 
 
-def transfer(trech: str, name: str, out: Path, normal: list[str], count: int) -> None:
+def without_timing(value):
+    """The record without wall-clock fields, the only ones two identical runs may differ in."""
+    if isinstance(value, dict):
+        return {k: without_timing(v) for k, v in value.items() if "seconds" not in k and "wall" not in k}
+    if isinstance(value, list):
+        return [without_timing(v) for v in value]
+    return value
+
+
+def transfer(trech: str, name: str, out: Path, normal: list[str], plain: list[dict]) -> None:
+    count = len(plain)
     for mode in ("export", "frozen"):
         other, fields = records(run(trech, name, mode, out))
         check(other == normal, f"{name}: {mode} changed the scenario's own emits")
@@ -77,6 +100,12 @@ def transfer(trech: str, name: str, out: Path, normal: list[str], count: int) ->
         state = fields[-1]["state"]
         summary = fields[-1]["summary"]
         if mode == "export":
+            taken = [r.pop("arbitration_record", None) for r in fields]
+            check(all(t and t["format"] == "trech_arbitration_record_v1" for t in taken),
+                  f"{name}: record_field_arbitration did not record every call")
+            fields[-1].pop("state")
+            check(without_timing(fields) == without_timing(plain),
+                  f"{name}: recording the arbitration changed the field records")
             check(state["format"] == "trech_field_evolution_v1", f"{name}: wrong field state format")
             learners = [state["method_states"]["learned_operator"]["learner"], *state["arbiter"]["learners"]]
             for learner in learners:
@@ -111,7 +140,8 @@ def main() -> int:
                   f"{name}: the final summary does not label its teacher reference")
             check(normal == off_lines,
                   f"{name}: the normal-path emits differ with engine field evolution on ({len(normal)} vs {len(off_lines)} lines)")
-            transfer(trech, name, out, normal, len(field))
+            check(all("arbitration_record" not in r for r in field), f"{name}: arbitration recorded without being asked")
+            transfer(trech, name, out, normal, field)
             score_on = json.loads((on / "trech_scores.jsonl").read_text().splitlines()[-1])
             score_off = json.loads((off / "trech_scores.jsonl").read_text().splitlines()[-1])
             differing = {k for k in set(score_on) | set(score_off) if score_on.get(k) != score_off.get(k)}

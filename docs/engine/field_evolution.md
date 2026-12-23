@@ -178,6 +178,32 @@ have (the arbiter's `evidence_calls` option), each with mean squared errors diff
 than the error floor. A ranking from one call has no spread across calls, so one call does not
 decide alone.
 
+### The last error at the element
+
+Two situations leave the arbiter without a good choice. The leader may **abstain** at a cell, or
+the cell may be **unseen**: the arbiter was restored from an earlier run and every method's error
+law is far outside the conditions it learned. Until 2026-12-23 the first case went to the next
+method in the global order and the second to the median prediction. Both ignore the best evidence
+available, which is how each method did *at this very cell* one call ago.
+
+Since 2026-12-23 the arbiter uses that evidence in exactly those two cases, once it has a ranking:
+
+1. choose the predicting method with the lowest error at this cell over the last interval;
+2. if no last error is known there (the first call, or after an ungraded one): an unseen cell
+   takes the median, and any other cell of a restored arbiter takes the lowest predicted error
+   among the laws that are not remote;
+3. otherwise, the leader order.
+
+For example, a furnace trained at 1750 K is replayed at 1600 K, where 90 % of cell selections are
+unseen. If at one cell persistence missed by 0.2 K last tick and the set operator by 3 K, this tick
+takes persistence there, while a cell at the heating front can take the set operator.
+
+The rule has no tuning parameter. Its guarantee is proved in Lean: if every method's error at
+the cell changes by at most δ between two calls, the chosen method's error is at most 2δ above the
+best available ([last-error law](formal_laws.md)). It needs a graded call one interval back, so
+it helps a deployment that is observed as it runs, not one left without references. The summary
+reports `last_error_selection_share` and `near_law_selection_share` when they are used.
+
 The first observation sets the clock for every lattice, including the coarser twin. For
 example, a declaration at 32 s followed by a call at 36 s advances four seconds.
 A call over **no elapsed interval** tests no prediction. Every
@@ -215,8 +241,7 @@ For example, at 50 s the lamp's learned operator missed one cell by just 0.003 K
 error estimate extrapolated so far that the previous policy switched to persistence,
 which missed by 0.535 K. Accounting for local uncertainty lowered opening-window RMSE
 on the cells covered by the operator from 0.0552 K to **0.0401 K**. The operator alone
-scored 0.0548 K there. In the last window the arbiter still trails it slightly on those
-cells (0.001214 K vs 0.001194 K).
+scored 0.0548 K there. (These are the 2026-12-20 figures; the last-error rule below changes them.)
 
 Field exports now preserve both checks, including during frozen replay. An older state
 without the inverse Gram matrix uses the average variance factor and skips the operator's
@@ -267,13 +292,16 @@ with a built engine and a fresh output directory for each case. It fixes the com
 300 GFLOPS and excludes optional offline models so the candidate set stays the same.
 
 ```sh
-python3 scripts/validate_field_transfer.py build/rel/trech lava_lamp build/field-lamp
-python3 scripts/validate_field_transfer.py build/rel/trech glass_from_sand build/field-furnace
+python3 scripts/validate_field_transfer.py build/rel/trech lava_lamp build/field-lamp --law-checker build/rel/tests/test_formal_laws
+python3 scripts/validate_field_transfer.py build/rel/trech glass_from_sand build/field-furnace --law-checker build/rel/tests/test_formal_laws
 ```
 
+Each scenario trains once at its default temperature, then replays the frozen state at several
+held-out temperatures side by side (`--jobs`, default 3; choose others with `--held-out 320 340`).
+
 The first run sets `--param export_field_state=true`. The validator saves the final
-`field_evolution` record's `payload.state` as `state.json`, without training rows. The
-second sets `frozen_field_state` to that file and exports again to verify the learned
+`field_evolution` record's `payload.state` as `state.json`, without training rows. Every
+held-out run sets `frozen_field_state` to that file and exports again to verify the learned
 state stayed identical. The validator checks the saved file’s SHA-256 against the run’s
 recorded data inputs. For a manual replay, pass a JSON string, for example
 `--param 'frozen_field_state="build/field-lamp/state.json"'`. Both options require
@@ -283,19 +311,48 @@ conditions. Each prediction is graded before the methods observe the new referen
 Read `comparison.json` for the overall and three consecutive phase scores. A method
 with `coverage` below 1 skipped cells. Compare its RMSE with `arbitrated_rmse_own` on
 the same cells. The best **full-coverage** method must predict every graded cell.
-Add `--require-gain` to exit with a failure if the frozen selection fails to beat that
-method over the whole run. The report is still written.
+Add `--require-gain` to exit with a failure if any frozen selection fails to beat that
+method over its whole run. The report is still written.
 
-| Training → held-out temperature | Frozen RMSE | Best full-coverage RMSE | Persistence RMSE |
+| Training → held-out temperature | Frozen RMSE | Before 2026-12-23 | Best full-coverage RMSE |
 | --- | ---: | ---: | ---: |
-| Lamp 333.15 → 318 K | 0.06424 K | 0.06293 K | 0.19340 K |
-| Furnace 1750 → 1820 K | 14.287 K | 14.842 K | 29.975 K |
+| Lamp 333.15 → 318 K | 0.03184 K | 0.06424 K | 0.06293 K |
+| Lamp 333.15 → 325 K | 0.04163 K | 0.08731 K | 0.08844 K |
+| Lamp 333.15 → 343 K | 0.07089 K | 0.16777 K | 0.16496 K |
+| Furnace 1750 → 1600 K | 6.373 K | 11.261 K | 10.800 K |
+| Furnace 1750 → 1680 K | 7.476 K | 12.653 K | 12.553 K |
+| Furnace 1750 → 1820 K | 7.749 K | 14.287 K | 14.842 K |
+| Furnace 1750 → 1880 K | 9.236 K | 14.997 K | 13.580 K |
 
-The neighbour-set operator was the best full-coverage method overall in both runs.
-The lamp lost its opening window and won the next two. The furnace won overall but
-lost each window to a different best method. These are one-step comparisons against
-the scenarios' own temperature predictions. Both companions keep the selected field
-out of the simulation. [Phase results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
+The [last-error rule](#the-last-error-at-the-element) accounts for the difference. It was
+designed on the 318 K and 1820 K runs. The other five temperatures were run afterwards and
+changed nothing in it.
+
+Read the windows too. Of the 21 held-out windows, 18 beat the best full-coverage method, one ties
+it (1820 K last, where one method is chosen everywhere) and two lose to persistence: 1820 K middle
+(0.2536 against 0.2501 K) and 1680 K last (0.4462 against 0.4207 K). On the cells the learned
+operator covers, that operator alone is still more accurate in several opening windows. These are
+one-step comparisons against the scenarios' own temperature predictions. Both companions keep the
+selected field out of the simulation.
+[Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-23-last-error)
+
+### Check the arbiter's laws on the recorded runs
+
+Each run also sets `record_field_arbitration=true`, so every `field_evolution` record carries an
+`arbitration_record`: the exact inputs the arbiter saw on that call and what it chose. With
+`--law-checker`, the validator replays those records through a fresh copy of the saved state and
+checks the properties proved in Lean on the real deployment rather than on synthetic data:
+
+- each call's choice is the one the saved state makes for that call alone;
+- other references, no references, or the calls in reverse order change nothing;
+- a cell decided by last errors takes the lowest one, and its error stays within the 2δ bound;
+- an unseen cell without a last error takes the lower median.
+
+All seven held-out runs pass (967 calls, 139,176 cell selections). To replay one run by hand:
+
+```sh
+build/rel/tests/test_formal_laws --recorded-arbitration build/field-lamp/held_out_318k/trech_hook_emits.jsonl build/field-lamp/state.json
+```
 
 ## Add a trained model as a candidate
 

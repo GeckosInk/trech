@@ -114,6 +114,17 @@ void regimesEmerge() {
   check(last.routedRmse[0] < 0.05 * last.pooledRmse[0],
         "routed prequential RMSE " + std::to_string(last.routedRmse[0]) + " << pooled " +
             std::to_string(last.pooledRmse[0]));
+  // The mean signed error is prediction minus outcome over the same graded rows.
+  {
+    const auto batch = makeBatch(rng, 400, 30);
+    last = learner.update(batch);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < 400; ++i) sum += last.predictions[i] - batch.targets[i];
+    check(last.scored == 400 && std::abs(last.routedMeanError[0] - sum / 400.0) < 1e-15,
+          "the mean signed prequential error averages prediction - outcome");
+    check(last.routedMeanError[0] != 0.0 && std::abs(last.routedMeanError[0]) <= last.routedRmse[0],
+          "the mean signed error never exceeds the RMSE");
+  }
   bool tendencies = false;
   for (const auto& d : last.domains) {
     for (const auto& e : d.tendencies) tendencies |= e.series == "sensitivity:y/a";

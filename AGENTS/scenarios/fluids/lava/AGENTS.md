@@ -29,9 +29,10 @@ the validation reference. Nothing feeds back, and the normal-path emits are byte
 
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
-disabled. Both require `engine_field_evolution=true` and leave the lamp's own state
-untouched. The [transfer check](../../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
-grades against the lamp's teacher at 318 K.
+disabled. `record_field_arbitration=true` adds the arbiter's exact inputs and choice to every
+record. All three require `engine_field_evolution=true` and leave the lamp's own state
+untouched. The [transfer check](../../../engine/lattice/ROADMAP.md#2026-12-23-last-error)
+grades against the lamp's teacher at 318, 325 and 343 K.
 
 `learn_domains=learn|evaluate` drives `ctx.learnDomains` on the frame-scale parcel response:
 features at the start of an output interval (height, radius, wax temperature, molten fraction,

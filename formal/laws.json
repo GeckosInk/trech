@@ -390,7 +390,7 @@
     {
       "id": "arbiter.unseen_prior",
       "role": "method_property",
-      "statement": "A restored arbiter treats an element as unseen when at least one method has an error law there and every one of those laws is remote (the context lies beyond the support it was learned on); the engine's count test (remote laws equal laws) is that subset test. An unseen element's choice is the prior, the lower median of the candidates' distinct predictions, under either policy and whatever the leader order, the predicted errors and the hysteresis, so it equals the choice of an arbiter with no evidence and is never a learned selection. The restored hypothesis is needed: within the run that learned them remote laws are kept, and one law that is not remote, or no law at all, leaves the element seen. Without the rule a restored arbiter on its learned policy takes its best remote law instead of the prior.",
+      "statement": "A restored arbiter treats an element as unseen when at least one method has an error law there and every one of those laws is remote (the context lies beyond the support it was learned on); the engine's count test (remote laws equal laws) is that subset test. Unless the caller supplied the methods' last errors there (arbiter.last_error), an unseen element's choice is the prior, the lower median of the candidates' distinct predictions, under either policy and whatever the leader order, the predicted errors and the hysteresis, so it equals the choice of an arbiter with no evidence and is never a learned selection. The restored hypothesis is needed: within the run that learned them remote laws are kept, and one law that is not remote, or no law at all, leaves the element seen. Without the rule a restored arbiter on its learned policy takes its best remote law instead of the prior.",
       "lean": {
         "file": "formal/Trech/Methods/Unseen.lean",
         "declarations": [
@@ -416,6 +416,36 @@
         {"path": "src/ml/MethodArbiter.cpp", "cites": "Trech.Methods.Unseen"}
       ],
       "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["unseen.lower_median", "unseen.not_learned", "unseen.fresh_choice", "unseen.needs_restore", "unseen.rule_negative_control"]}
+    },
+    {
+      "id": "arbiter.last_error",
+      "role": "method_property",
+      "statement": "Once evidence distinguishes the methods, an element on which the leader abstains, or that is unseen, is decided by the methods' own realized errors there over the last interval, which the caller knows before the call: the predicting method with the lowest one is chosen, whatever the policy, the leader order, the error laws and the prior. While no method's error at the element moves by more than d between two intervals, the chosen method's error is within 2 d of the best one's (the factor 2 is attained; without a bound on the drift the choice can be worse by any amount), and the bound adds up over the elements. With no last error known, an unseen element keeps the prior, and a seen element of a restored arbiter takes the lowest predicted error among the laws that are not remote, of which there is one exactly because the element is not unseen. Where the leader predicts a seen element, or before evidence, the rule changes nothing.",
+      "lean": {
+        "file": "formal/Trech/Methods/LastError.lean",
+        "declarations": [
+          "Trech.Methods.LastError.IsLowest",
+          "Trech.Methods.LastError.exists_isLowest",
+          "Trech.Methods.LastError.lowest_le_of_drift",
+          "Trech.Methods.LastError.lowest_of_constant",
+          "Trech.Methods.LastError.sum_lowest_le_of_drift",
+          "Trech.Methods.LastError.drift_bound_attained",
+          "Trech.Methods.LastError.drift_needed",
+          "Trech.Methods.LastError.choice",
+          "Trech.Methods.LastError.choice_own",
+          "Trech.Methods.LastError.choice_unseen_without_last",
+          "Trech.Methods.LastError.choice_leader_predicts",
+          "Trech.Methods.LastError.choice_no_evidence",
+          "Trech.Methods.LastError.near_nonempty_iff",
+          "Trech.Methods.LastError.near_not_remote",
+          "Trech.Methods.LastError.rule_changes_choice"
+        ]
+      },
+      "classic": [
+        {"path": "src/ml/MethodArbiter.cpp", "cites": "Trech.Methods.LastError"},
+        {"path": "include/trech/ml/MethodArbiter.hpp", "cites": "Trech.Methods.LastError"}
+      ],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["last_error.choice", "last_error.frozen_choice", "last_error.leader_predicts", "last_error.drift_bound", "last_error.near_law", "last_error.near_law_used"]}
     },
     {
       "id": "domains.routing_partition",

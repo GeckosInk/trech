@@ -10,7 +10,7 @@ Read the root principles and the parent handbook first; then open only the subca
 ([`formal/laws.json`](../../../formal/laws.json)) are Compton kinematics, the Compton relation
 from four-momentum conservation, the energy balance of a recorded step, Beer–Lambert attenuation, lattice mass conservation, the flow lattice's Guo body force, its moving walls, the convective coupling's mean-reference buoyancy and its step order, the lattice's stop on a nonphysical cell, the moment tables of its four velocity sets, its relaxation rates, the field methods' timestep choice and overlap projection, the neighbour-set operator's pair conservation, scalar-lattice conservation, the scalar lattice's Dirichlet walls, its relaxation source and its advection flux, `ctx.react` step
 probabilities, declared count conservation and the detailed balance of its `log_balance` channels (`Trech.Methods.DetailedBalance`), the running moments behind the statistical stop (`Trech.Methods.Welford`), antisymmetric `ctx.interact` exchange, its capacity-weighted form and its bound-keeping limiter, the bounded explicit step of `ctx.evolve` and `ctx.interact`, the order independence of set networks, the coverage of `ctx.lift`'s absent slots, learned models' `exp`/`sigmoid` output transforms, `ctx.lift` group assembly, its recursion to any depth and its lineage flags, the domain learner's split score, the
-method arbiter's proper squared score, its decayed prequential scores, its policy gate, its frozen deployment (`Trech.Methods.Frozen`) and its unseen rule for restored laws (`Trech.Methods.Unseen`), stage order inside a `ctx.evolve` band, `ctx.learnDomains` routing and its `withhold_extrapolated` gate, the registration order of `ctx.cascade`, the pruned joint-coverage scan of learned models, their per-feature domain verdict and occupancy bin, and the reaction-enthalpy accounting of process bindings (`Trech.Methods.ReactionEnergy`, classic side in `js/trech_process_operators.js`). Their classic C++/JS code is
+method arbiter's proper squared score, its decayed prequential scores, its policy gate, its frozen deployment (`Trech.Methods.Frozen`), its unseen rule for restored laws (`Trech.Methods.Unseen`) and its choice by last errors (`Trech.Methods.LastError`), stage order inside a `ctx.evolve` band, `ctx.learnDomains` routing and its `withhold_extrapolated` gate, the registration order of `ctx.cascade`, the pruned joint-coverage scan of learned models, their per-feature domain verdict and occupancy bin, and the reaction-enthalpy accounting of process bindings (`Trech.Methods.ReactionEnergy`, classic side in `js/trech_process_operators.js`). Their classic C++/JS code is
 checked against each Lean statement by `trech_formal_laws`, and the pair links by
 `trech_formal_law_pairs` (both in the normal suite, no Lean needed). The 350 Lean theorems
 compile with Lean `v4.37.0-rc2` and Mathlib `f32678fb` and depend only on the standard
@@ -244,14 +244,27 @@ conservation, exponential attenuation from a constant interaction rate, energy c
   2026-12-14): no dependence on the call's reference, earlier calls or their order. Any new
   per-call state that influences selection (a cache, a counter, a time-dependent policy) breaks
   `frozen.call_alone`; keep it out of the frozen path or update the pair.
-- **A restored arbiter's unseen elements take the prior under every policy.** `unseen` in
-  `MethodArbiter::step` sets both the leader choice and the learned choice to the lower median,
-  so hysteresis and the policy gate cannot move it (`Trech.Methods.Unseen`, 2026-12-16;
-  `unseenPriorPairs`). A change that lets a learned law, the leader order or hysteresis act on
+- **A restored arbiter's unseen elements take the prior under every policy, unless last errors
+  are known there.** `unseen` in `MethodArbiter::step` sets both the leader choice and the learned
+  choice to the lower median, so hysteresis and the policy gate cannot move it
+  (`Trech.Methods.Unseen`, 2026-12-16; `unseenPriorPairs`). Since 2026-12-23 a caller that supplies
+  the methods' errors of the last interval (`MethodArbiterBatch::lastError`) decides the element
+  first (next point). A change that lets a learned law, the leader order or hysteresis act on
   an unseen element, or that marks elements unseen in the run that learned the laws, breaks
   `unseen.lower_median`, `unseen.fresh_choice` or `unseen.needs_restore`. The law covers the
   arbiter only: under `ctx.evolveField` the frozen methods still step the field, so their
   predictions depend on earlier calls.
+- **Last errors decide where the leader abstains or the element is unseen.**
+  `Trech.Methods.LastError` (2026-12-23): the predicting method with the lowest error at that
+  element over the last interval, whatever the policy; then the prior (unseen) or the lowest
+  predicted error among near laws (restored, seen); then the leader order. `lastError` is an input
+  of the call, like the context, so the frozen law still holds. Never fill it from the call's own
+  reference. `last_error.leader_predicts` fails if the rule reaches an element the leader predicts.
+- **Laws are also checked on recorded deployments.** `test_formal_laws --recorded-arbitration
+  <emits.jsonl> <state.json> [report.json]` replays every `arbitration_record`
+  ([`recorded_arbitration.hpp`](../../../tests/recorded_arbitration.hpp), shared with
+  `trech_field_evolution_cross_run`, which also forges a choice and expects the check to fail). A new
+  arbiter input must enter the record, or `frozen.recorded_call_alone` breaks.
 - **A nudge keeps the flux.** `Lattice::addScalar` adds `w_q δ` (the resting equilibrium of
   `δ`), so a cell's scalar rises by exactly `δ` and its flux is unchanged
   (`Trech.Methods.AddScalar`). At a velocity `u` the kept flux lags the shifted equilibrium flux

@@ -61,6 +61,9 @@ struct FieldEvolutionOptions {
   // Return each graded call's transitions (the training rows of an offline field surrogate, see
   // registerFieldSurrogate) in the step output. Off by default: a step output is unchanged.
   bool recordTransitions = false;
+  // Return each call's arbitration (MethodArbiter's `trech_arbitration_record_v1`: the exact batch
+  // the arbiter saw and what it chose) in the step output, for offline replay. Off by default.
+  bool recordArbitration = false;
 };
 
 // The reference kinds FieldEvolutionOptions::referenceKind accepts, and whether each is

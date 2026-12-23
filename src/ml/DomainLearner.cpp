@@ -1361,6 +1361,7 @@ struct DomainLearner::Impl {
     result.extrapolated.assign(n, 0);
     result.routedRmse.assign(t, kNaN);
     result.pooledRmse.assign(t, kNaN);
+    result.routedMeanError.assign(t, kNaN);
     result.intervalCoverage.assign(t, kNaN);
     std::vector<double> covered(t, 0.0);
 
@@ -1380,7 +1381,7 @@ struct DomainLearner::Impl {
     }
     std::map<int, std::vector<std::size_t>> members;
     std::vector<std::size_t> learnRows;
-    std::vector<double> routedSq(t, 0.0), pooledSq(t, 0.0);
+    std::vector<double> routedSq(t, 0.0), pooledSq(t, 0.0), routedSum(t, 0.0);
     std::vector<double> out(t), alt(4 * t);
     std::array<bool, 4> available{};
     for (std::size_t i = 0; i < n; ++i) {
@@ -1419,6 +1420,7 @@ struct DomainLearner::Impl {
         if (std::abs(e) <= 1.96 * result.predictionStd[i * t + k]) covered[k] += 1.0;
         if (outside) leaf.debugOutsideSq += e * e / (leaf.yScale.empty() ? 1.0 : leaf.yScale[k] * leaf.yScale[k]);
         routedSq[k] += e * e;
+        routedSum[k] += e;
         leaf.sqErrNow[k] += e * e;
         const double pe = alt[2 * t + k] - y[k];
         pooledSq[k] += pe * pe;
@@ -1443,6 +1445,7 @@ struct DomainLearner::Impl {
       for (std::size_t k = 0; k < t; ++k) {
         result.routedRmse[k] = std::sqrt(routedSq[k] / static_cast<double>(result.scored));
         result.pooledRmse[k] = std::sqrt(pooledSq[k] / static_cast<double>(result.scored));
+        result.routedMeanError[k] = routedSum[k] / static_cast<double>(result.scored);
         result.intervalCoverage[k] = covered[k] / static_cast<double>(result.scored);
       }
     }

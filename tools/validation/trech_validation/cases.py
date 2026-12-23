@@ -6504,6 +6504,45 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
         own = (record.get("own_error") or {}).get("steady_prequential_rmse") or {}
         return {target[2:]: float(value) for target, value in own.items()
                 if target.startswith("p_") and isinstance(value, (int, float)) and value > 0}
+    # Signed-odds gates (since 2026-12-23), for a learner that is wrong the same way everywhere:
+    # an RMSE cannot tell that from scatter. Standard errors come from 20 contiguous batches of
+    # calls (TRECH_DOMAIN_LEARNING.signedError), since successive steps repeat almost the same cells.
+    #  * training limit: |mean| at most the learner's own |mean| plus SIGNED_SE of its standard
+    #    errors in its final training run (build record);
+    #  * systematic: |mean| at most SIGNED_SE of the deployed run's own standard errors, unless it
+    #    moves the run's expected number of reactions by less than one.
+    SIGNED_SE = 3.0
+
+    @classmethod
+    def signed_odds_limits(cls) -> Dict[str, float]:
+        """Per-channel limits on |mean signed odds error| from the learner's training record."""
+        if not cls.learner_odds_gates():  # the record does not describe the committed state
+            return {}
+        root = Path(__file__).resolve().parents[3]
+        own = json.loads((root / cls.LEARNER_RECORD).read_text())["own_error"].get("steady_signed_error") or {}
+        mean, error = own.get("mean") or {}, own.get("standard_error") or {}
+        return {target[2:]: abs(float(mean[target])) + cls.SIGNED_SE * float(error[target])
+                for target in mean if target.startswith("p_") and isinstance(error.get(target), (int, float))}
+
+    @classmethod
+    def grade_signed(cls, signed: Dict) -> Tuple[Dict[str, bool], Dict[str, dict]]:
+        """The signed-odds checks of one deployed run and the numbers behind them."""
+        limits = cls.signed_odds_limits()
+        checks = {"signed_odds_limits_from_learner_record": len(limits) == 3}
+        report: Dict[str, dict] = {}
+        for channel, limit in sorted(limits.items()):
+            mean = (signed.get("mean") or {}).get(channel)
+            error = (signed.get("standard_error") or {}).get(channel)
+            measured = isinstance(mean, (int, float)) and isinstance(error, (int, float))
+            shift = abs(mean) * (signed.get("rows") or 0) if measured else None
+            checks[f"signed_odds_{channel}_within_training_limit"] = measured and abs(mean) <= limit
+            checks[f"signed_odds_{channel}_not_systematic"] = \
+                measured and (abs(mean) <= cls.SIGNED_SE * error or shift < 1.0)
+            report[channel] = {"mean": mean, "standard_error": error, "training_limit": limit,
+                               "standard_errors_from_zero": round(abs(mean) / error, 3) if measured and error else None,
+                               "expected_reactions_shift": round(shift, 4) if measured else None}
+        return checks, report
+
     # Per-tick product band. It was 5% until 2026-12-14, when the negative-control sweep
     # (glass_chemistry_learner_deploy_negative_control_1820k) showed it admitted a learner whose
     # odds were 25% too high (per-tick glass gap 2.8%): at 1820 K the charge reacts completely
@@ -6517,7 +6556,9 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
         "stay with the declared operator. ctx.react returns the declared operator's odds of the "
         "same call as a shadow. Gates: at least 90% of the cell-steps the operator claims are "
         "driven; the per-step odds RMSE per channel stays at most the committed learner's own steady "
-        "prequential RMSE in its final training run (build record own_error); against "
+        "prequential RMSE in its final training run (build record own_error), and its mean signed "
+        "odds error stays within that run's own signed error plus three standard errors and within "
+        "three of its own standard errors of zero (or shifts the expected reactions by less than one); against "
         "the declared 1820 K run of the same seed, every created-product and temperature "
         "observable stays within the scenario's operator tolerances, and at every output tick the "
         "glass units and released CO2 stay within 1% of the declared run's final values, so a "
@@ -6579,9 +6620,11 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
         for channel, limit in gates.items():
             value = rmse.get(channel)
             checks[f"odds_rmse_{channel}"] = isinstance(value, (int, float)) and value <= limit
+        signed_checks, signed = cls.grade_signed(shadow.get("signed_error") or {})
+        checks.update(signed_checks)
         checks["scenario_checks_pass"] = bool(deployed.get("validation")) and all(deployed["validation"].values())
         return {"checks": checks, "gaps": gaps, "horizon": horizon, "shadow": shadow, "learning": learning,
-                "tolerances": tolerances, "observables": (d_obs, r_obs)}
+                "signed": signed, "tolerances": tolerances, "observables": (d_obs, r_obs)}
 
     def evaluate(self, ctx: "RunContext") -> CaseResult:
         for name in self.required_runs():
@@ -6602,8 +6645,11 @@ class GlassChemistryLearnerDeployHeldOut(ValidationCase):
             summary=(f"checks={sum(checks.values())}/{len(checks)} driven={shadow.get('driven_fraction')} "
                      f"odds RMSE={rmse}; glass {d_obs.get('glass_units')}->{r_obs.get('glass_units')}, "
                      f"max per-tick gap {glass.get('max_relative_gap')} at tick {glass.get('tick_of_max')}"),
-            measured={"checks": checks, "gaps": graded["gaps"], "horizon": horizon, "shadow": shadow},
+            measured={"checks": checks, "gaps": graded["gaps"], "horizon": horizon, "shadow": shadow,
+                      "signed_odds": graded["signed"]},
             expected={"tolerances": graded["tolerances"], "odds_rmse": self.learner_odds_gates(),
+                      "signed_odds_training_limit": self.signed_odds_limits(),
+                      "signed_odds_standard_errors": f"<= {self.SIGNED_SE} or under one expected reaction",
                       "odds_rmse_previous_pooled_half": self.POOLED_HALF_ODDS_RMSE,
                       "trajectory_relative_gap": f"<= {self.TRAJECTORY_RELATIVE} at every tick",
                       "driven_fraction": ">= 0.9"},
@@ -6628,7 +6674,7 @@ class GlassChemistryLearnerDeployNegativeControl(ValidationCase):
         "support and trust unchanged, and each copy drives the same 1820 K furnace. The trust gate "
         "cannot see an output error, so each control must be driven on the same cell-steps as the "
         "committed learner (within 0.1%); the deploy case's gates must then reject each control, "
-        "through the paired shadow-odds RMSE and through the per-tick glass trajectory, while the "
+        "through the paired shadow-odds RMSE, both signed-odds gates and the per-tick glass trajectory, while the "
         "committed learner passes every gate."
     )
 
@@ -6666,9 +6712,11 @@ class GlassChemistryLearnerDeployNegativeControl(ValidationCase):
             checks[f"{key}_is_a_scaled_control"] = recorded_factor == factor
             checks[f"{key}_driven_like_the_committed_learner"] = abs(driven - base_driven) <= 1e-3
             checks[f"{key}_rejected_by_shadow_odds"] = any(k.startswith("odds_rmse_") for k in rejected)
+            checks[f"{key}_rejected_by_signed_training_limit"] = any(k.endswith("_within_training_limit") for k in rejected)
+            checks[f"{key}_rejected_as_systematic"] = any(k.endswith("_not_systematic") for k in rejected)
             checks[f"{key}_rejected_by_glass_trajectory"] = "glass_units_within_band_every_tick" in rejected
             controls[key] = {"factor": factor, "rejected_by": rejected, "driven_fraction": driven,
-                             "odds_rmse": graded["shadow"].get("rmse"),
+                             "odds_rmse": graded["shadow"].get("rmse"), "signed_odds": graded["signed"],
                              "glass_max_per_tick_gap": (graded["horizon"].get("glass_units") or {}).get("max_relative_gap"),
                              "end_state_gaps": graded["gaps"]}
         ok = all(checks.values())
@@ -6683,7 +6731,8 @@ class GlassChemistryLearnerDeployNegativeControl(ValidationCase):
                                     "glass_max_per_tick_gap": (committed["horizon"].get("glass_units") or {})
                                     .get("max_relative_gap")}},
             expected={"factors": [f for _, f in self.CONTROLS], "driven_fraction": "committed +- 0.001",
-                      "rejected_by": ["an odds_rmse gate", "glass_units_within_band_every_tick"]},
+                      "rejected_by": ["an odds_rmse gate", "a signed training limit", "a not_systematic gate",
+                                      "glass_units_within_band_every_tick"]},
             notes=["A scaled law is the simplest wrong law the trust gate cannot flag: it routes and "
                    "extrapolates exactly like the original. The end-state observables do not reject it "
                    "(at 1820 K the charge reacts completely either way); the shadow odds and the "
@@ -6707,10 +6756,12 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
         "The trust gate cannot see it, so the control must be driven on the same cell-steps as the "
         "committed learner (within 0.1%); its shadow odds must differ measurably from the committed "
         "learner's in at least one channel (RMSE at least twice the committed learner's); and the "
-        "deploy case's per-tick glass band must reject it while the committed learner passes every "
-        "gate. Whether the odds-RMSE gates reject it is reported, not required: they did not on "
-        "2026-12-16 (half the pooled law's RMSE, 30-40x above both learners' errors) nor on 2026-12-21 "
-        "(the committed learner's own training error, which is above this control's fusion error)."
+        "deploy case's per-tick glass band and its not_systematic signed-odds gate must reject it while "
+        "the committed learner passes every gate. Whether the odds-RMSE gates or the signed training "
+        "limits reject it is reported, not required: the RMSE gates did not on 2026-12-16 (half the "
+        "pooled law's RMSE, 30-40x above both learners' errors) nor on 2026-12-21 (the committed "
+        "learner's own training error, above this control's fusion error), and the signed training "
+        "limits did not on 2026-12-23 (its soda and lime means reach 0.87 of them)."
     )
 
     def required_runs(self) -> List[str]:
@@ -6752,6 +6803,7 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
             "driven_like_the_committed_learner": abs(driven - base_driven) <= 1e-3,
             "shadow_odds_differ_from_the_committed_learner": any(r >= 2.0 for r in ratios.values()),
             "rejected_by_glass_trajectory": "glass_units_within_band_every_tick" in rejected,
+            "rejected_as_systematic": any(k.endswith("_not_systematic") for k in rejected),
         }
         odds_gates = sorted(k for k in rejected if k.startswith("odds_rmse_"))
         glass = control["horizon"].get("glass_units") or {}
@@ -6765,9 +6817,10 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
                      f"{(committed['horizon'].get('glass_units') or {}).get('max_relative_gap')})"),
             measured={"checks": checks, "rejected_by": rejected, "odds_gates_rejecting": odds_gates,
                       "odds_rmse": rmse, "committed_odds_rmse": base_rmse, "odds_rmse_ratio": ratios,
+                      "signed_odds": control["signed"], "committed_signed_odds": committed["signed"],
                       "driven_fraction": driven, "glass_horizon": glass, "end_state_gaps": control["gaps"]},
             expected={"driven_fraction": "committed +- 0.001", "odds_rmse_ratio": ">= 2 in some channel",
-                      "rejected_by": ["glass_units_within_band_every_tick"],
+                      "rejected_by": ["glass_units_within_band_every_tick", "a not_systematic gate"],
                       "odds_rmse_gates": GlassChemistryLearnerDeployHeldOut.learner_odds_gates()},
             notes=["The reference maps are the teacher the deployed operator family was distilled from, so this "
                    "learner is wrong by a realistic fit error rather than a chosen factor. On 2026-12-16 its "
@@ -6775,8 +6828,10 @@ class GlassChemistryLearnerDeployWrongTeacher(ValidationCase):
                    "lime odds were closer to the operator's than the committed learner's; the end state matched "
                    "(the charge reacts completely at 1820 K). Only the per-tick glass band rejected it. Since "
                    "2026-12-21 the odds gates are the committed learner's own steady training RMSE; its "
-                   "fusion error (6.1e-5) is still below that gate (1.6e-4), so a fit error this small is "
-                   "visible only through the compounding product trajectory."],
+                   "fusion error (6.1e-5) is still below that gate (1.6e-4). Since 2026-12-23 the signed-odds "
+                   "gate sees it: soda and lime odds sit 6.5 standard errors below the operator's (committed "
+                   "learner: 1.2). The signed mean covers a whole run, so an error that changes sign with "
+                   "temperature cancels: at 1725 and 1790 K the same control passes both signed gates."],
         )
 
 

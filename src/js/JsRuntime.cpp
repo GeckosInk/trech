@@ -2490,6 +2490,8 @@ static JSValue jsHookEvolveField(JSContext* ctx, JSValueConst, int argc, JSValue
         o.minElements = opt.value("min_elements", o.minElements);
         // Training rows for an offline field surrogate: each graded step returns `transitions`.
         o.recordTransitions = opt.value("record_transitions", false);
+        // The arbiter's exact batch and choice per call, for offline replay: `arbitration_record`.
+        o.recordArbitration = opt.value("record_arbitration", false);
       }
       auto created = std::make_unique<trech::ml::FieldEvolution>(region, lo, hi, props, numbers(spec.at("values"), "values"), o);
       // A learned state from an earlier run (ctx.evolveField export_state): continue learning,
@@ -2707,7 +2709,7 @@ static JSValue jsHookLearnDomains(JSContext* ctx, JSValueConst, int argc, JSValu
   if (withhold) out["withheld"] = result.withheldCount;
   nlohmann::json predictions = nlohmann::json::object(), stds = nlohmann::json::object();
   nlohmann::json routed = nlohmann::json::object(), pooled = nlohmann::json::object();
-  nlohmann::json coverage = nlohmann::json::object();
+  nlohmann::json coverage = nlohmann::json::object(), meanError = nlohmann::json::object();
   for (std::size_t k = 0; k < t; ++k) {
     std::vector<double> column(batch.count), sd(batch.count);
     for (std::size_t i = 0; i < batch.count; ++i) {
@@ -2719,10 +2721,12 @@ static JSValue jsHookLearnDomains(JSContext* ctx, JSValueConst, int argc, JSValu
     routed[o.targets[k]] = result.routedRmse[k];
     pooled[o.targets[k]] = result.pooledRmse[k];
     coverage[o.targets[k]] = result.intervalCoverage[k];
+    meanError[o.targets[k]] = result.routedMeanError[k];
   }
   out["predictions"] = predictions;
   out["predictionStd"] = stds;
-  out["metrics"] = {{"routed_rmse", routed}, {"pooled_rmse", pooled}, {"interval_coverage", coverage}};
+  out["metrics"] = {{"routed_rmse", routed}, {"pooled_rmse", pooled}, {"interval_coverage", coverage},
+                    {"routed_mean_error", meanError}};
   nlohmann::json domains = nlohmann::json::array();
   for (const auto& dsum : result.domains) {
     nlohmann::json tendencies = nlohmann::json::object();

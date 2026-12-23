@@ -13,9 +13,11 @@ Read the root principles and the parent handbook first; then open only the subca
 ### Frozen field validation
 
 [`scripts/validate_field_transfer.py`](../../../scripts/validate_field_transfer.py) runs a
-default-temperature fit and a held-out replay in a fresh output directory with a fixed
+default-temperature fit and frozen replays at several held-out temperatures (side by side,
+`--jobs`; `--held-out` picks others) in a fresh output directory with a fixed
 compute budget and no external field candidates. Use `--require-gain` to enforce the
-overall comparison. The [guide](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
+overall comparison of every held-out run, and `--law-checker build/rel/tests/test_formal_laws` to replay
+each run's recorded arbiter calls against the laws proved in Lean. The [guide](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
 explains coverage, the phase results and why this remains teacher evidence.
 
 ### Statistical domain validation
@@ -83,7 +85,10 @@ They feed two cases in `cases.py`:
   (`learner_odds_gates`, since 2026-12-21: soda 0.00119, lime 0.00090, fusion 0.00016; empty, so
   failing, if the record no longer matches the committed state). Until 2026-12-21 the gates were
   half the pooled law's RMSE (soda 0.009, lime 0.007, fusion 0.0018, kept as
-  `POOLED_HALF_ODDS_RMSE`). 17/17 since 2026-12-21 (16/16 on 2026-12-10; driven 99.8 %, per-tick
+  `POOLED_HALF_ODDS_RMSE`). Since 2026-12-23 two gates per channel on the mean signed odds error
+  (`grade_signed`): within the learner's own training mean ± 3 standard errors
+  (`own_error.steady_signed_error`), and within 3 of its own standard errors of zero unless it is
+  worth under one expected reaction. 24/24 since then (17/17 on 2026-12-21; driven 99.8 %, per-tick
   glass gap ≤ 0.31 %, end state identical). The trained chemistry operators are clamped affine
   maps that ridge domains reproduce exactly, so this checks the deploy pathway, not learner skill.
 - `glass_chemistry_learner_deploy_negative_control_1820k` (2026-12-14): the suite writes ×0.9 and
@@ -91,8 +96,8 @@ They feed two cases in `cases.py`:
   odds, with the same domains, support and trust) into `out_glass_from_sand_hot_chemistry_control_x0.9`
   and `_x1.1`, and deploys each at 1820 K. It passes when each copy is recorded as a scaled control,
   is driven on the committed learner's cell-steps (within 0.1 %), and is rejected by both an odds-RMSE
-  gate and the per-tick glass band of the held-out case, while the committed learner passes every
-  gate. 9/9 on 2026-12-14: each control fails 5 gates (glass per-tick gap 4.3 % and 2.5 %). The
+  gate and the per-tick glass band of the held-out case (since 2026-12-23 also by both signed-odds
+  gates), while the committed learner passes every gate. 13/13 on 2026-12-23, 9/9 on 2026-12-14: each control fails 5 gates (glass per-tick gap 4.3 % and 2.5 %). The
   end-state observables alone do not reject a rate error (the charge reacts completely at 1820 K).
 - `glass_chemistry_learner_deploy_wrong_teacher_1820k` (2026-12-16): deploys the committed
   `data/glass_furnace_domain_learner/chemistry_wrong_teacher.json` (built like the committed
@@ -104,7 +109,11 @@ They feed two cases in `cases.py`:
   0.52 / 0.52 / 3.4 (soda, lime, fusion), glass per-tick gap 2.2 %. The odds-RMSE gates pass it
   (reported in `measured.odds_gates_rejecting`, not gated). With the learner-derived gates
   (2026-12-21) they still do: its fusion RMSE 6.1e-5 is below the committed learner's own training
-  error 1.6e-4, so no gate set from that error can see this fit error.
+  error 1.6e-4, so no gate set from that error can see this fit error. Since 2026-12-23 the
+  `not_systematic` signed gate must reject it too (6/6): soda and lime sit 6.5 standard errors from
+  zero. At 1725 and 1790 K (not suite runs) the same learner passes both signed gates, because its
+  error changes sign with temperature
+  ([study](../../../docs/inference/multiscale_domain_study.md#signed-odds-gates-finding-a-systematic-error)).
 - `efflux_domain_learner_deploy_closed_loop`: the frozen efflux learner drives the particle
   transport (`out_efflux_learned_deploy`), paired with `out_efflux`. Every particle-step must be
   predicted, the shadow RMSE must beat the pooled law's held-out RMSE and must not grow from the

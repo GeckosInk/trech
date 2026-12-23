@@ -20,7 +20,8 @@ dated record below, and queue its residuals in the same change.
 
 - [x] Export the validation state at the default temperature and grade it frozen at 318 K.
   The invariant test checks that the scenario's own emits stay byte-identical.
-  [Results and phase gaps](../../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer).
+  [Results and phase gaps](../../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer);
+  since 2026-12-23 [more temperatures and a better choice](../../../engine/lattice/ROADMAP.md#2026-12-23-last-error).
 
 ## 2026-11-18 frame-scale response domains
 

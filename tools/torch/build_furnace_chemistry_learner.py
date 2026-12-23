@@ -24,7 +24,13 @@ error the learner showed on its own training data once its domains had settled, 
 validation suite sets the deploy case's per-channel odds gates from it, so the gates come from
 the learner rather than from the held-out runs they grade. ``--annotate <build_record>`` adds
 it to an existing record without retraining, after checking that the record's final run still
-has the SHA-256 the state's provenance names.
+has the SHA-256 the state's provenance names. ``--final-run DIR`` reads a repeat of that final
+run instead (a later engine reports more): it is accepted only if the learner state it exports
+is the committed state, field for field.
+
+Since 2026-12-23 ``own_error`` also holds ``steady_signed_error``: the mean signed prequential
+error per target over the same calls, with a standard error over 20 contiguous batches of calls
+(``TRECH_DOMAIN_LEARNING.signedError``). The deploy case's signed-odds limits come from it.
 
 ``--reuse-runs`` adopts existing run directories ``<campaign>/train_<T>`` instead of running them
 (they must have been produced with the same parameters). Held-out grading is the validation
@@ -70,20 +76,33 @@ def own_error(run_dir: Path) -> dict:
     rmse = steady.get("routed_rmse")
     if not rmse:
         raise SystemExit(f"{run_dir}: no domain_learning.chemistry.steady.routed_rmse")
+    signed = steady.get("signed_error")
     return {"steady_prequential_rmse": rmse, "steady_scored": steady.get("scored"),
             "steady_pooled_rmse": steady.get("pooled_rmse"),
+            **({"steady_signed_error": signed} if signed else {}),
             "run": run_dir.name,
             "source": "glass_furnace_summary domain_learning.chemistry.steady (final training run)"}
 
 
-def annotate(record_path: Path) -> int:
+def annotate(record_path: Path, final_run: Path | None = None) -> int:
     record = json.loads(record_path.read_text())
     state = json.loads((ROOT / record["state"]).read_text())
-    final = ROOT / record["runs"][-1]
-    expected = state["provenance"]["final_run_emits_sha256"]
-    if not (final / "trech_hook_emits.jsonl").exists() or dl.sha256(final / "trech_hook_emits.jsonl") != expected:
-        raise SystemExit(f"{final}: missing, or not the run the state was built from (SHA-256 differs)")
-    record["own_error"] = own_error(final)
+    if final_run is None:
+        final = ROOT / record["runs"][-1]
+        expected = state["provenance"]["final_run_emits_sha256"]
+        if not (final / "trech_hook_emits.jsonl").exists() or dl.sha256(final / "trech_hook_emits.jsonl") != expected:
+            raise SystemExit(f"{final}: missing, or not the run the state was built from (SHA-256 differs)")
+        record["own_error"] = own_error(final)
+    else:
+        repeated = dl.strip_rows(dl.final_state(final_run, LEARNER, TAG))
+        committed = {k: v for k, v in state.items() if k != "provenance"}
+        if json.loads(json.dumps(repeated)) != committed:
+            raise SystemExit(f"{final_run}: does not export the committed learner state")
+        before = (record.get("own_error") or {}).get("steady_prequential_rmse")
+        record["own_error"] = own_error(final_run)
+        if before and before != record["own_error"]["steady_prequential_rmse"]:
+            raise SystemExit(f"{final_run}: same state but another prequential RMSE than the record's")
+        record["own_error"]["repeated_final_run"] = "exports the committed learner state, field for field"
     record_path.write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps({"record": str(record_path), "own_error": record["own_error"]["steady_prequential_rmse"]}))
     return 0
@@ -100,11 +119,15 @@ def main(argv=None) -> int:
     parser.add_argument("--reuse-runs", action="store_true")
     parser.add_argument("--annotate", type=Path, default=None,
                         help="add own_error to this existing build record from its final run, then stop")
+    parser.add_argument("--final-run", type=Path, default=None,
+                        help="with --annotate: a repeat of the final training run (same state required)")
     parser.add_argument("--physics-source", choices=("operator", "reference"), default="operator",
                         help="the chemistry family the learner is taught by (reference: a wrong-teacher control)")
     args = parser.parse_args(argv)
     if args.annotate is not None:
-        return annotate(args.annotate.resolve())
+        return annotate(args.annotate.resolve(), args.final_run and args.final_run.resolve())
+    if args.final_run is not None:
+        parser.error("--final-run needs --annotate")
     if args.campaign is None:
         parser.error("--campaign is required to build")
     base = dict(BASE) if args.physics_source == "operator" else dict(BASE, physics_source=args.physics_source)

@@ -56,7 +56,23 @@
       "p_lime_calcination": 0.013293494624327277,
       "p_soda_calcination": 0.017721666419707394
     },
+    "steady_signed_error": {
+      "batches": 20,
+      "calls": 540,
+      "mean": {
+        "p_glass_fusion": -2.5279094949363034e-07,
+        "p_lime_calcination": 1.806575824931256e-05,
+        "p_soda_calcination": 2.421793376128156e-05
+      },
+      "rows": 80331,
+      "standard_error": {
+        "p_glass_fusion": 1.6723003617827215e-06,
+        "p_lime_calcination": 1.917914790067879e-05,
+        "p_soda_calcination": 2.564400723959054e-05
+      }
+    },
     "run": "train_1880",
-    "source": "glass_furnace_summary domain_learning.chemistry.steady (final training run)"
+    "source": "glass_furnace_summary domain_learning.chemistry.steady (final training run)",
+    "repeated_final_run": "exports the committed learner state, field for field"
   }
 }

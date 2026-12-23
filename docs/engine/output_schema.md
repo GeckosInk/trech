@@ -1277,14 +1277,18 @@ with a `chemistry_learner_model` (2026-12-10) the frozen chemistry learner drive
 holds `calls`, `claimed_cell_steps`, `driven_cell_steps`, `withheld_cell_steps`,
 `driven_fraction`, `clamped`, `renormalized`, per-channel `rmse`, `mean_signed` and `max_abs`
 (drawn odds minus the operator's odds of the same call), `rmse_by_third`,
-`mean_signed_by_third` and `expected_firings` (`learned`, `operator_expected`: each law's odds
-summed). `domain_learning.shadow` (thermal) is `null` unless a thermal law is deployed. Every
+`mean_signed_by_third`, `expected_firings` (`learned`, `operator_expected`: each law's odds
+summed) and `signed_error`. A `signed_error` object (since 2026-12-23) is the mean signed error of a
+whole run with its uncertainty: `mean` and `standard_error` per target, `calls`, `rows` and
+`batches`. The standard error comes from the spread of 20 contiguous batches of calls, because
+successive calls repeat almost the same cells and their errors are not independent; it is null
+with fewer than two graded batches. `domain_learning.shadow` (thermal) is `null` unless a thermal law is deployed. Every
 furnace summary also carries `trajectory` {`glass_units`, `released_co2`,
 `mean_temperature_k`}: one value per output tick, for paired-run comparison. The lamp one
 per frame and efflux every 50 ticks. Each payload holds `learner`, `call`, `time`, `frozen`,
 `features`, `targets`, `scored`, `extrapolated`, `seconds`, `metrics` (`routed_rmse`,
-`pooled_rmse` and `interval_coverage`, the share of graded rows within ±1.96 `predictionStd`,
-per target for this call), `events[]`, learner-level `tendencies`, `capacity`,
+`pooled_rmse`, `interval_coverage`, the share of graded rows within ±1.96 `predictionStd`, and
+since 2026-12-23 `routed_mean_error`, the mean of prediction minus outcome, per target for this call), `events[]`, learner-level `tendencies`, `capacity`,
 `budget` and `domains[]`. Each domain carries `{id, predecessors, born, depth, elements,
 buffer_rows, effective_rows, model, feature_min, feature_max, value_at_mean, sensitivity
 (targets × features, raw units), error_rmse, residual_std, extinction_eta, tendencies}`.
@@ -1298,7 +1302,8 @@ first rows' features, predictions and domains for NumPy parity replay
 
 The scenario summary (`glass_furnace_summary`, `lava_lamp_summary`, `efflux_summary`) gains
 `domain_learning`: `mode`, `learner_state`, `online` (calls, rows graded, run-level
-`routed_rmse`/`pooled_rmse`/`gain`, `steady` (the same after the first tenth of calls),
+`routed_rmse`/`pooled_rmse`/`gain`, `steady` (the same after the first tenth of calls, plus
+`signed_error`, see below),
 `interval_coverage_1_96`, event
 counts, learner seconds, run-level `agreement`). The furnace `deploy` mode adds `shadow`: per
 element-step RMSE and maximum absolute difference of temperature and melt fraction between the
@@ -1350,6 +1355,17 @@ A legacy state without it uses average uncertainty and skips leverage abstention
 Use the [frozen replay recipe](field_evolution.md#grade-a-frozen-state-at-another-temperature)
 to grade this state at a second temperature.
 
+With `record_field_arbitration=true` (since 2026-12-23), every record includes
+`arbitration_record` (`trech_arbitration_record_v1`), what the engine's `MethodArbiter` saw and
+chose on that call:
+
+- `options`, `time`, `count` (cells), `ranks` (false on a call with no elapsed interval);
+- `features`, `predictions` (one per cell and method), `reference` (or null), `scale` and
+  `last_error` (each method's error at each cell over the last graded interval, or null), as flat
+  row-major arrays where `null` means none and `"inf"`/`"-inf"` are infinities;
+- the result: `selection` (-1 for none), `policy`, `leader`, and per cell the flags `learned`,
+  `unseen`, `by_last_error` and `by_near_law`.
+
 The final record adds `summary`:
 
 - `calls`, `graded_cells`, `common_elements`, `registered_methods` and `context_features`;
@@ -1363,7 +1379,9 @@ The final record adds `summary`:
   `available: false` and `reason`;
 - `best_single_method` (on common cells), `arbitrated_rmse`, `arbitrated_rmse_learned` and
   `oracle_rmse`;
-- `learned_selection_share` and `learned_policy_share`;
+- `learned_selection_share` and `learned_policy_share`; where used, `unseen_context_share`,
+  `last_error_selection_share` (cells decided by the methods' last errors there) and
+  `near_law_selection_share` (by the lowest predicted error among laws that are not remote);
 - `final_domains`: each method's error domains;
 - `phases`: three consecutive windows with the same per-method figures;
 - per method, in the summary and in each phase (since 2026-12-05): `arbitrated_rmse_own`, the

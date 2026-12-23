@@ -464,6 +464,10 @@ A restored `MethodArbiter` (any path) whose error laws are all remote at an elem
 > 1 from the support learned in the earlier run) uses the median prior there and counts it in
 `unseen_context_share`. Learning-run behaviour is unchanged; see the
 [lattice handbook](../lattice/AGENTS.md#cross-run-state-2026-11-20) for the held-out record.
+Since 2026-12-23 a caller may pass each method's error at each element over the last interval
+(`MethodArbiterBatch::lastError`). It decides first where the leader abstains or the element is
+unseen, in learning and restored runs alike. Only `FieldEvolution` supplies it: its elements are
+fixed cells. The four rival pools do not, so they are unchanged.
 
 Rival arbiters persist across runs. `MethodArbiter::exportState`/`fromState` save and restore the
 options, the per-candidate `DomainLearner`s, and the leader and policy scores (run totals are not

@@ -239,9 +239,10 @@ deploys the committed control and passes (5/5) when:
 * it is driven on the same cell-steps as the committed learner (within 0.1%);
 * its shadow odds RMSE is at least twice the committed learner's in some channel;
 * the per-tick glass band rejects it;
+* since 2026-12-23, a [signed odds gate](#signed-odds-gates-finding-a-systematic-error) rejects it;
 * the committed learner passes every gate.
 
-Whether the odds gates reject it is reported, not required. One limit remains: the committed
+Whether the RMSE gates reject it is reported, not required. One limit remains: the committed
 learner fits its own teacher almost exactly, because the trained chemistry operators are clamped
 affine maps its ridge domains can represent. A teacher it cannot represent exactly is still queued.
 
@@ -279,9 +280,64 @@ gates as before.
 the committed learner's at 1820 K but under the committed learner's own training error at 1880 K,
 1.6 × 10⁻⁴. The learner simply predicts the held-out temperature better than its last training
 run. So no RMSE gate set from training error can see a fit error this small. The per-tick glass
-band catches it because the bias compounds along the 150 ticks. A gate on the mean signed
-odds error, which is where a systematic fit error shows, is queued in the
-[inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
+band catches it because the bias compounds along the 150 ticks. The next section adds a gate that
+looks for the bias itself.
+
+### Signed odds gates: finding a systematic error
+
+An RMSE cannot tell scatter from bias. Errors of +1 and −1 have the same RMSE as two errors of
++1, but only the second pair moves the product. Since 2026-12-23 the deploy case also grades the
+**mean signed odds error**: the learner's odds minus the operator's, averaged over every cell and
+step of the run. Scatter cancels in it, a bias does not.
+
+The mean needs an uncertainty. The furnace repeats almost the same cells from step to step, so
+counting every row as independent evidence would make it look far too certain. The run is cut into 20
+contiguous batches and the standard error comes from the spread between them
+(`TRECH_DOMAIN_LEARNING.signedError`; for any learner, not only this one). Each channel then has
+two gates:
+
+* **Training limit.** The mean may not exceed what the learner showed in its own final training
+  run: its absolute mean there plus three standard errors (soda 1.0 × 10⁻⁴, lime 7.6 × 10⁻⁵, fusion
+  5.3 × 10⁻⁶, from `own_error.steady_signed_error` in the build record).
+* **Not systematic.** The mean may not lie more than three of its own standard errors from zero.
+  A drift worth less than one expected reaction over the whole run is allowed, because an
+  integer count cannot show it.
+
+| Learner at 1820 K | Soda mean error | Standard errors from zero | Share of the training limit | Gates failed |
+| --- | ---: | ---: | ---: | --- |
+| Committed | −4.0 × 10⁻⁶ | 1.2 | 0.04 | none |
+| Wrong teacher | −8.8 × 10⁻⁵ | 6.5 | 0.87 | not systematic (soda, lime) |
+| Scaled ×0.998 | −2.5 × 10⁻⁴ | 17.5 | 2.5 | both signed gates |
+| Scaled ×1.002 | +1.8 × 10⁻⁴ | 9.5 | 1.8 | both signed gates |
+
+Every row passes all the RMSE gates. A rate error of 0.2 % is now visible, where the RMSE gates
+start at 0.5–1 %, and the wrong teacher is rejected by an odds gate for the first time.
+
+**How these gates were chosen.** The training limit was fixed before any signed error was read,
+and it does not catch the wrong teacher at 1820 K. The second gate was added after seeing that,
+so 1820 K cannot count as a test of it. Both learners were then run at five temperatures that
+neither the learners nor the gates had seen. The allowance for less than one reaction was added
+last and changes none of these results:
+
+| Temperature | Committed learner | Wrong teacher |
+| --- | --- | --- |
+| 1550 K | passes | rejected (training limit, fusion) |
+| 1650 K | passes | rejected (both, fusion) |
+| 1725 K | passes | **passes** |
+| 1790 K | passes | **passes** |
+| 1850 K | **rejected** (both, fusion) | rejected (both, fusion) |
+
+Two things follow:
+
+* **The gates miss errors that cancel.** The mean covers a whole run. The wrong teacher's error
+  changes sign with temperature, and at 1725 and 1790 K the parts cancel. A signed mean per
+  context, for example per learned domain, would not cancel this way.
+* **The committed learner has a real bias at 1850 K.** Its fusion odds are low late in the run, by
+  2.2 expected reactions out of 641 (4.6 standard errors, 4.3 times the training limit). Every
+  RMSE gate and the per-tick glass band pass it (glass gap 0.15 %). The comparison is with the
+  operator's odds for the same cells, so this is an error of the learner and not chance.
+
+Both open points are in the [inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
 
 ### Glass furnace campaign: learn, freeze, deploy at held-out temperatures
 

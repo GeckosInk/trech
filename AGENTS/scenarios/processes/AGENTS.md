@@ -21,9 +21,10 @@ apart. The heating step follows the pressure (about 1 % per step): a fixed step 
 
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
-disabled. Both require `engine_field_evolution=true` and leave the furnace's own state
-untouched. The [transfer check](../../engine/lattice/ROADMAP.md#2026-12-20-field-transfer)
-grades against the furnace's teacher at 1820 K.
+disabled. `record_field_arbitration=true` adds the arbiter's exact inputs and choice to every
+record. All three require `engine_field_evolution=true` and leave the furnace's own state
+untouched. The [transfer check](../../engine/lattice/ROADMAP.md#2026-12-23-last-error)
+grades against the furnace's teacher at 1600, 1680, 1820 and 1880 K.
 
 The glass furnace can emit `domain_discovery` per frame with `detect_domains=true`. It uses
 the last thermal substep's input temperature, melt fraction and converted-silica fraction. With
@@ -51,9 +52,10 @@ cells back to the operator and the operator's own odds of the same call as the s
 (`glass_chemistry_learner_deploy_held_out_1820k`; its negative control,
 `glass_chemistry_learner_deploy_negative_control_1820k`, shows the gates reject the learner with its
 odds scaled by 0.9 or 1.1, and `glass_chemistry_learner_deploy_wrong_teacher_1820k` deploys a learner
-taught by `physics_source=reference`, which only the per-tick glass band rejects). Its odds gates
+taught by `physics_source=reference`, which the per-tick glass band and the signed-odds gate reject). Its odds gates
 are the committed learner's own steady training error, recorded as `own_error` in
-`chemistry.build_record.json` (2026-12-21); rebuild the learner with the builder (or
+`chemistry.build_record.json` (2026-12-21), and since 2026-12-23 its mean signed error as well
+(`chemistry_shadow.signed_error`, with a standard error over batches of calls); rebuild the learner with the builder (or
 `--annotate`) so the record and gates follow the state. `deploy` drives whichever laws it is given.
 
 Read the root principles and the parent handbook first; then open only the subcategory relevant to the task. Source paths and shell commands in code spans/blocks are repository-relative unless stated otherwise; Markdown links resolve from this file.

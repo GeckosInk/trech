@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Grade frozen field selection at held-out temperatures against each scenario's teacher.
 
-Writes the two runs, the transferred state and comparison.json under a new directory.
-A completed measurement can show a loss. Use --require-gain to gate on the overall
-held-out comparison with every full-coverage method, including persistence.
+Writes the training run, one frozen run per held-out temperature, the transferred state and
+comparison.json under a new directory. The held-out runs are independent and run side by side
+(--jobs). A completed measurement can show a loss. Use --require-gain to gate on every held-out
+run's overall comparison with every full-coverage method, including persistence.
+Every run records what its arbiter saw; --law-checker (the test_formal_laws binary) replays each
+frozen run's records against the arbiter's proved laws and fails if one does not hold.
 """
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -16,10 +20,10 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-# Parameter, default, held-out temperature (K), graded intervals, cells per interval.
+# Parameter, default, held-out temperatures (K), graded intervals, cells per interval.
 CASES = {
-    "lava_lamp": ("heater_temperature_k", 333.15, 318, 120, 24),
-    "glass_from_sand": ("furnace_temperature_k", 1750, 1820, 150, 216),
+    "lava_lamp": ("heater_temperature_k", 333.15, (318, 325, 343), 120, 24),
+    "glass_from_sand": ("furnace_temperature_k", 1750, (1820, 1600, 1680, 1880), 150, 216),
 }
 BUDGET = dict(hardware_threads=8, torch_threads=6, memory_bytes=16 * 1024**3,
               gflops=300, memory_fraction=0.05, seconds_per_call=0.05)
@@ -95,10 +99,17 @@ def main() -> int:
     parser.add_argument("trech", type=Path)
     parser.add_argument("scenario", choices=CASES)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--held-out", type=float, nargs="+", metavar="K",
+                        help="held-out temperatures (default: the scenario's list in CASES)")
+    parser.add_argument("--jobs", type=int, default=3, help="held-out runs side by side (default 3)")
+    parser.add_argument("--law-checker", type=Path, help="test_formal_laws binary: replay the arbiter's laws")
     parser.add_argument("--require-gain", action="store_true")
     args = parser.parse_args()
     name = args.scenario
     param, default, held, _, _ = CASES[name]
+    held = args.held_out or held
+    if default in held or len(set(held)) != len(held):
+        parser.error("held-out temperatures must be distinct and exclude the training temperature")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     state_path = out / "state.json"
@@ -106,12 +117,13 @@ def main() -> int:
     env.pop("TRECH_FIELD_MODELS", None)
     report = dict(scenario=name, reference_kind="teacher", independent_anchor=False,
                   compute_budget=BUDGET, parameter=param)
-    for label, temperature in (("train", default), ("held_out", held)):
+
+    def run(label: str, temperature: float, frozen: bool) -> dict:
         target = out / label
         cmd = [str(args.trech.resolve()), "run", f"examples/scenarios/{name}/{name}.js",
-               "--strict-config", "--param", f"{param}={temperature}",
-               "--param", "export_field_state=true", "--output", str(target)]
-        frozen = label == "held_out"
+               "--strict-config", "--param", f"{param}={temperature:g}",
+               "--param", "export_field_state=true", "--param", "record_field_arbitration=true",
+               "--output", str(target)]
         if frozen:
             cmd.extend(["--param", f"frozen_field_state={json.dumps(str(state_path))}"])
         with (out / f"{label}.log").open("w") as log:
@@ -119,12 +131,30 @@ def main() -> int:
         state, result = grade(target, name, frozen)
         if not frozen:
             state_path.write_text(json.dumps(state, allow_nan=False))
-        report[label] = dict(temperature_k=temperature, **result)
-        for row in [result["overall"], *result["phases"]]:
-            print(name, label, row["calls"], f'{row["arbitrated_rmse"]:.7g} K vs',
-                  row["best_full_method"], f'{row["best_full_rmse"]:.7g} K', flush=True)
+        elif args.law_checker:
+            laws = out / f"{label}.laws.json"
+            check = subprocess.run([str(args.law_checker.resolve()), "--recorded-arbitration",
+                                    str(target / "trech_hook_emits.jsonl"), str(state_path), str(laws)],
+                                   cwd=ROOT, capture_output=True, text=True)
+            if check.returncode:
+                raise ValueError(f"{label}: a proved arbiter law does not hold on this run:\n{check.stdout[-2000:]}")
+            result["laws"] = json.loads(laws.read_text())
+        return dict(temperature_k=temperature, **result)
+
+    def show(label: str, row: dict) -> None:
+        for window in [row["overall"], *row["phases"]]:
+            print(name, label, window["calls"], f'{window["arbitrated_rmse"]:.7g} K vs',
+                  window["best_full_method"], f'{window["best_full_rmse"]:.7g} K', flush=True)
+
+    report["train"] = run("train", default, False)
+    show("train", report["train"])
+    labels = [f"held_out_{temperature:g}k" for temperature in held]
+    with ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        report["held_out"] = dict(zip(labels, pool.map(lambda pair: run(*pair, True), zip(labels, held))))
+    for label in labels:
+        show(label, report["held_out"][label])
     (out / "comparison.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    return int(args.require_gain and not report["held_out"]["overall"]["beats_best_full"])
+    return int(args.require_gain and not all(r["overall"]["beats_best_full"] for r in report["held_out"].values()))
 
 
 if __name__ == "__main__":

@@ -117,6 +117,7 @@ struct DomainLearnerResult {
   std::size_t scored = 0;               // rows graded prequentially
   std::vector<double> routedRmse;       // per target, this call
   std::vector<double> pooledRmse;       // single-domain baseline, same rows
+  std::vector<double> routedMeanError;  // mean signed error (prediction - outcome), same rows
   std::vector<double> intervalCoverage; // share of graded rows within +-1.96 predictionStd
   std::vector<DomainSummary> domains;   // current leaves, ascending id
   std::vector<DomainEvent> events;

@@ -98,6 +98,10 @@ statistics favour it.
      beats the recent leader (lowest decayed log error) on both the decayed log-ratio and the
      decayed total squared error.
    - **Prior.** Before any evidence, the lower median of distinct candidate predictions is used.
+   - **Last errors.** Where the leader abstains, or a restored arbiter meets an unseen cell, the
+     predicting method with the lowest own error at that cell over the last interval is chosen under
+     either policy (`Trech.Methods.LastError`, 2026-12-23,
+     [results](ROADMAP.md#2026-12-23-last-error)).
 
    No textbook threshold decides anything.
 4. **Common reference, same horizon.** After grading, every method observes the reference:
@@ -371,8 +375,9 @@ held-out numbers below are honest tests of the carried evidence. The candidates'
 still depend on earlier calls through the methods' own field state.
 
 Restored arbiters treat unseen contexts as unseen. Where every candidate's error law is remote
-(remoteness > 1 from the support learned in the earlier run), the element takes the median
-prior, the same choice as before any evidence. Within the run that learns them, remote laws keep
+(remoteness > 1 from the support learned in the earlier run), the element takes the method with
+the lowest last error there, or, where none is known, the median prior, the same choice as before
+any evidence. Within the run that learns them, remote laws keep
 extrapolating the system's own evidence, so non-restored arbitration is unchanged and the pinned
 lamp and furnace records stand. The summary reports `unseen_context_share` when it happened.
 
@@ -407,6 +412,9 @@ Reading:
 
 ## Common mistakes
 
+- **Reading the global order at a cell its leader skips.** A leader that abstains says nothing about
+  the next method there. On the frozen furnace this and the median prior made up about 40 % of the run's
+  error until 2026-12-23. Use evidence from the cell itself before any run-wide ranking.
 - **Wiring a method in a scenario.** The first lattice companion (commit `916a60d`) imported the
   JavaScript lattice into `lava_lamp.js` and decided there where it ran. Move the method into the
   engine and declare the system instead.
