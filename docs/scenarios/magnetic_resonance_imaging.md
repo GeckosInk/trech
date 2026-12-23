@@ -275,6 +275,79 @@ their voxel sums with both methods, that an off-centre point reconstructs on its
 that the stack beats the kooshball at equal samples while staying below the noise-free Cartesian
 image.
 
+### Turning the partitions and skipping spokes
+
+Two options change how a stack is sampled. Both work for the stack of stars above and for the
+stack of spirals below.
+
+- `--partition-rotation golden` turns each partition by the *golden angle* from the one before it
+  (111.25° for spokes, 222.5° for spirals), an angle that never repeats. Neighbouring partitions
+  then sample different directions. The default, `aligned`, uses the same angles everywhere.
+- `--stack-acceleration 4` keeps one spoke in four, evenly spread. Clinical scans skip spokes to
+  save time. The missing ones show up as streaks in the image. With aligned partitions the streaks
+  fall in the same place on every slice; with golden ones they differ and partly average out.
+
+Measured at 48³ with the Geant4-derived proton densities (2026-12-23). *Excitations* counts the
+readouts, which sets the scan time; the Cartesian volume needs 2,304 of them and reaches r = 0.986:
+
+| Trajectory | Kept | Excitations | Iterative r, aligned | Iterative r, golden |
+| --- | --- | --- | --- | --- |
+| Stars | all | 3,648 | 0.9889 | 0.9889 |
+| Stars | 1/2 | 1,824 | 0.9862 | 0.9864 |
+| Stars | 1/4 | 912 | 0.9708 | 0.9731 |
+| Stars | 1/8 | 480 | 0.9462 | 0.9495 |
+| Spirals | all (6 per partition) | 288 | 0.9875 | 0.9880 |
+| Spirals | 1/2 (3) | 144 | 0.9443 | 0.9280 |
+| Spirals | 1/3 (2) | 96 | 0.7176 | 0.8526 |
+
+- **For stars the golden angle helps a little, and only when spokes are missing.** The gain is
+  0.002–0.003 at a quarter and an eighth of the spokes, and nothing at full sampling.
+- **For spirals the result is mixed.** At half the interleaves the aligned stack is better by
+  0.016; at a third the golden one is better by 0.135. At 64³ the golden stack wins at half.
+  Turning each partition by the golden fraction of the *gap* between arms instead did no better.
+  Skipping spiral arms costs far more than skipping spokes, so sample spirals fully here.
+
+### Stack-of-spirals comparison
+
+Add `--stack-of-spirals-size 48` to read out each partition along *spirals* instead of spokes. A
+spiral starts at the centre of k-space and winds outwards, so one readout covers far more of the
+plane than one straight spoke. This is why fast clinical protocols use them.
+
+A spiral keeps turning, so its gradient changes all the time. Two machine limits then set how fast
+it can go (`SPIRAL` and `PROTOCOL` in the driver):
+
+- the gradient never exceeds the Cartesian readout gradient, so consecutive samples are never more
+  than one k-space step (1/FOV) apart;
+- the *slew rate*, how fast the gradient changes, stays below 120 T/m/s, a common clinical limit.
+
+The driver speeds each arm up as fast as both limits allow. It starts slowly at the centre, where
+the arm turns tightly. Several arms, called *interleaves*, are turned against each other so that
+neighbouring ones lie one k-space step apart. The driver adds interleaves until each reads out
+within 5 ms. Every sample is weighted by the k-space area it stands for. Everything else is shared
+with the stack of stars: the partitions, the receiver noise, the NUFFT and both reconstructions.
+
+With the Geant4-derived proton densities (2026-12-23, one Apple-silicon core):
+
+| Grid | Interleaves per partition | Excitations (Cartesian) | Samples | Adjoint r | Iterative r (iterations) | Cartesian r | Cartesian within the cylinder r |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16³ | 1 | 16 (256) | 3,552 | 0.943 | 0.977 (3) | 0.976 | 0.976 |
+| 24³ | 2 | 48 (576) | 11,472 | 0.948 | 0.970 (3) | 0.973 | 0.969 |
+| 48³ | 6 | 288 (2,304) | 89,280 | 0.976 | 0.988 (3) | 0.986 | 0.989 |
+| 64³ | 11 | 704 (4,096) | 211,904 | 0.978 | 0.986 (3) | 0.987 | 0.989 |
+| 96³ | 24 | 2,304 (9,216) | 718,848 | 0.985 | 0.987 (4) | 0.988 | 0.990 |
+
+The spirals come within 0.003 of what their coverage allows, with 4 to 16 times fewer excitations
+than the Cartesian volume and 6 to 26 times fewer than the stack of stars. The 96³ run takes 26 s
+and 5.5 GB. **What this does not show:** the simulated magnet is perfectly uniform. A real one is
+not, and a spiral's long, curved readout blurs where the field is off, more than a spoke's. That
+effect is not modelled yet, so these results favour spirals.
+
+The archive is `mr_brain_stack_of_spirals.npz`, and the `stack_of_spirals_comparison` block in
+`mr_brain_image.json` reports the readout time and the gradient and slew actually reached, next to
+their limits. The tests recompute both limits from the sampled positions, check that the arms are
+one step apart and that the weights add up to the sampled disc, compare samples with direct voxel
+sums, and place an off-centre point.
+
 ### One receiver noise level
 
 Both acquisitions of a comparison use one receiver sampling at one readout bandwidth, so every
@@ -297,6 +370,6 @@ The README brain GIF and the catalog thumbnail were rendered with the earlier FF
 acquisition; recapturing them is a gated media task. T1/T2-weighted sequences (they need a
 Geant4-anchored relaxation proxy), real BrainWeb ingestion, the remaining 3D reconstruction
 loss from 48³ up (0.010–0.014 below the within-the-ball reference, which the stack of stars
-shows to be the kooshball's sampling), grids beyond 96³ (memory), golden-angle rotation of the
-stack's spokes between partitions and spiral trajectories are queued in the
+shows to be the kooshball's sampling), grids beyond 96³ (memory), and a non-uniform magnetic field (which blurs
+spirals most) are queued in the
 [resonance roadmap](../../AGENTS/scenarios/resonance/ROADMAP.md#priority-queue).

@@ -33,8 +33,9 @@ Geant4-computed proton (1H) number density:
      suite (plus a 2D validation figure in the run directory). With --radial-size, also run
      a 2D radial comparison and save its raw samples and image in a NumPy archive; with
      --radial-3d-size, the same for the volumetric phantom along 3D radial spokes, and with
-     --stack-of-stars-size along 2D radial spokes stacked on Cartesian kz partitions. Each radial
-     comparison reconstructs by the density-compensated adjoint and by Toeplitz
+     --stack-of-stars-size or --stack-of-spirals-size along 2D radial spokes or slew-limited
+     spiral interleaves stacked on Cartesian kz partitions (--partition-rotation golden turns each
+     partition, --stack-acceleration undersamples it). Each of these comparisons reconstructs by the density-compensated adjoint and by Toeplitz
      conjugate-gradient least squares stopped at the declared noise level. Radial samples are
      encoded and back-projected with a gridded non-uniform FFT (mr_nufft.py), checked against
      the direct voxel sums on four spokes every run; --radial-encoding direct uses the sums.
@@ -107,6 +108,18 @@ PROTOCOL = {
     # reconstructs 3% smaller (stronger ones would enlarge it past the FOV and alias it).
     "miscalibration_control_scale": 0.97,
 }
+
+# The spiral readouts' own machine settings. A spiral turns its gradient continuously, so unlike a
+# spoke's constant one it is limited by how fast the coils can change it. The gradient amplitude
+# never exceeds the Cartesian readout gradient, so one dwell never advances k by more than 1/FOV.
+SPIRAL = {
+    "max_slew_t_per_m_per_s": 120.0,    # a common clinical limit
+    "max_readout_ms": 5.0,              # interleaves are added until each reads out this fast
+}
+# Rotation between neighbouring partitions of a stack: the golden angle of full spokes and of
+# spiral interleaves (pi and 2 pi over the golden ratio), which never repeats an angle.
+GOLDEN_RATIO = 0.5 * (1.0 + 5.0 ** 0.5)
+PARTITION_ROTATIONS = ("aligned", "golden")
 
 # integer label ids for the phantom map
 LAB = {"air": 0, "muscle": 1, "fat": 2, "skull": 3, "csf": 4, "grey": 5, "white": 6}
@@ -538,10 +551,12 @@ def reconstruct_radial_iterative(samples: np.ndarray, k_per_m: np.ndarray, axis_
     return (magnitude / peak if peak > 0 else magnitude), record
 
 
-def radial_noise_sigma(samples: np.ndarray, dims: int = 2, protocol: dict = PROTOCOL) -> float:
+def radial_noise_sigma(samples: np.ndarray, dims: int = 2, protocol: dict = PROTOCOL,
+                       grid: Optional[int] = None) -> float:
     """The receiver noise per component the protocol declares for `dims`-dimensional radial
-    samples [spokes, n + 1] of an n-wide grid (`receiver_noise_sigma` of their peak)."""
-    return receiver_noise_sigma(np.abs(samples).max(), samples.shape[-1] - 1, dims, protocol)
+    samples [spokes, n + 1] of an n-wide grid (`receiver_noise_sigma` of their peak). Spiral
+    readouts have another length, so their grid n is given as `grid`."""
+    return receiver_noise_sigma(np.abs(samples).max(), grid or samples.shape[-1] - 1, dims, protocol)
 
 
 def within_sphere(k: np.ndarray) -> np.ndarray:
@@ -649,8 +664,10 @@ def radial_encoding_3d(
 
 def acquire_radial_3d(rho: np.ndarray, axis_mm: np.ndarray, kxyz: np.ndarray,
                       times_s: np.ndarray, protocol: dict = PROTOCOL,
-                      seed: int = RECEIVER_SEED, method: str = "nufft") -> np.ndarray:
-    """Acquire each 3D radial sample by Fourier encoding of the [x, y, z] object (`encode_radial`).
+                      seed: int = RECEIVER_SEED, method: str = "nufft",
+                      grid: Optional[int] = None) -> np.ndarray:
+    """Acquire each 3D radial or spiral sample by Fourier encoding of the [x, y, z] object
+    (`encode_radial`). `grid` is the scanner grid n; a full spoke of n + 1 samples implies it.
 
     The receiver noise is the Cartesian 3D acquisition's per-sample level on the same grid
     (`receiver_noise_sigma`; until 2026-12-16 it omitted the 3D scale, about 4x the Cartesian
@@ -658,7 +675,7 @@ def acquire_radial_3d(rho: np.ndarray, axis_mm: np.ndarray, kxyz: np.ndarray,
     samples = encode_radial(rho, axis_mm, kxyz, method)
     samples *= np.exp(-times_s / (protocol["readout_decay_ms"] * 1e-3))
     rng = np.random.default_rng(seed)
-    noise = receiver_noise_sigma(np.abs(samples).max(), kxyz.shape[1] - 1, 3, protocol)
+    noise = receiver_noise_sigma(np.abs(samples).max(), grid or kxyz.shape[1] - 1, 3, protocol)
     return samples + noise * (rng.standard_normal(samples.shape) + 1j * rng.standard_normal(samples.shape))
 
 
@@ -716,27 +733,161 @@ def radial_comparison_3d(n: int, fov_mm: float, proton: dict, ref: float, archiv
     }
 
 
+def _partition_kz(n: int, fov_mm: float, protocol: dict) -> np.ndarray:
+    """The Cartesian phase-encode positions along z: (q - n/2) / FOV in cycles per metre."""
+    enc = encoding(n, fov_mm, protocol)
+    return GAMMA_BAR_HZ_PER_T * enc["phase_step_t_per_m"] * enc["phase_steps"] * enc["tau_s"]
+
+
+def _stack(kxy: np.ndarray, kz: np.ndarray, turn: float) -> np.ndarray:
+    """[partition x shot, sample, 3]: the in-plane shots repeated on every partition, partition q
+    turned by q x `turn` radians about kz (0 keeps the same angles everywhere)."""
+    shots = kxy.shape[0]
+    kxyz = np.empty((kz.size * shots, kxy.shape[1], 3))
+    for q in range(kz.size):
+        block = kxyz[q * shots:(q + 1) * shots]
+        if turn == 0.0 or q == 0:
+            block[..., :2] = kxy
+        else:
+            c, sn = np.cos(q * turn), np.sin(q * turn)
+            block[..., 0] = c * kxy[..., 0] - sn * kxy[..., 1]
+            block[..., 1] = sn * kxy[..., 0] + c * kxy[..., 1]
+        block[..., 2] = kz[q]
+    return kxyz
+
+
+def _check_stack(rotation: str, acceleration: float) -> None:
+    if rotation not in PARTITION_ROTATIONS:
+        raise ValueError(f"partition rotation must be one of {PARTITION_ROTATIONS}, got {rotation!r}")
+    if not np.isfinite(acceleration) or acceleration < 1.0:
+        raise ValueError("stack acceleration must be a finite factor of at least 1")
+
+
 def stack_of_stars_encoding(
-    n: int, fov_mm: float, protocol: dict = PROTOCOL
+    n: int, fov_mm: float, protocol: dict = PROTOCOL, rotation: str = "aligned", acceleration: float = 1.0
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """Stack-of-stars: the 2D comparison's radial spokes in (kx, ky) on n Cartesian kz partitions.
 
     Each partition is phase encoded along z exactly as the Cartesian 3D acquisition encodes it
     (Gz stepped for tau: kz = (q - n/2) / FOV, q = 0..n-1), then read out along every in-plane
-    spoke of `radial_encoding` (2 ceil(pi n / 4) spokes of n + 1 samples through the echo). The
-    spokes keep the same angles on every partition. Samples are partition-major
-    ([q * spokes + s]) with (kx, ky, kz) in cycles per metre. The sampling density is the 2D
-    radial one in-plane and uniform along kz, so the density compensation is the 2D |r| weight
-    of each spoke sample. The coverage is the cylinder kx^2 + ky^2 <= (n/2)^2 over the whole kz
-    range (`within_cylinder`), pi/4 of the Cartesian cube against pi/6 for a kooshball."""
+    spoke of `radial_encoding` (2 ceil(pi n / 4) spokes of n + 1 samples through the echo).
+    Samples are partition-major ([q * spokes + s]) with (kx, ky, kz) in cycles per metre. The
+    sampling density is the 2D radial one in-plane and uniform along kz, so the density
+    compensation is the 2D |r| weight of each spoke sample. The coverage is the cylinder
+    kx^2 + ky^2 <= (n/2)^2 over the whole kz range (`within_cylinder`), pi/4 of the Cartesian cube
+    against pi/6 for a kooshball.
+
+    `rotation` "aligned" keeps the spoke angles on every partition; "golden" turns each partition by
+    the golden angle (pi / golden ratio, 111.25 degrees) from the one before, so neighbouring
+    partitions sample different angles. `acceleration` R keeps 1/R of the spokes, evenly spread."""
+    _check_stack(rotation, acceleration)
     kxy, weights, times, gradient = radial_encoding(n, fov_mm, protocol)
+    if acceleration > 1.0:
+        spokes = max(1, int(round(kxy.shape[0] / acceleration)))
+        angles = np.arange(spokes) * np.pi / spokes
+        along = kxy[0, :, 0]  # spoke 0 lies on kx
+        kxy = np.stack((np.outer(np.cos(angles), along), np.outer(np.sin(angles), along)), axis=-1)
+    turn = np.pi / GOLDEN_RATIO if rotation == "golden" else 0.0
+    return _stack(kxy, _partition_kz(n, fov_mm, protocol), turn), weights, times, gradient
+
+
+def spiral_encoding(
+    n: int, fov_mm: float, protocol: dict = PROTOCOL, spiral: dict = SPIRAL, interleaves: Optional[int] = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """Interleaved Archimedean spirals from the centre of k-space out to its edge, as fast as the
+    gradient system allows.
+
+    k(theta) = lambda theta e^(i theta) with lambda = interleaves / (2 pi FOV): the N interleaves are
+    turned by 2 pi / N, so neighbouring arms lie 1/FOV apart radially (the Nyquist spacing) out to
+    n/2 steps. The speed along the arm obeys two limits: |k'| <= gamma_bar Gx, the Cartesian
+    readout gradient, so one dwell advances at most 1/FOV, and |k''| <= gamma_bar S, the slew rate.
+    With arc length s and curvature kappa the acceleration splits into v dv/ds along the arm and
+    v^2 kappa across it, so each arm starts at rest and speeds up by
+    v dv/ds = sqrt((gamma_bar S)^2 - (v^2 kappa)^2). Without `interleaves`, the fewest that read
+    out within `max_readout_ms` are used.
+
+    Returns k [interleave, sample, 2], the density compensation per sample (the k-space area it
+    stands for, in steps^2: arm spacing x the tangential path of one dwell, the centre by its
+    disc), the readout times (the spiral starts at the echo time) and the gradient record."""
+    if n < 8 or n % 2:
+        raise ValueError("spiral grid size must be an even integer of at least 8")
+    if not np.isfinite(fov_mm) or fov_mm <= 0:
+        raise ValueError("spiral field of view must be finite and positive")
+    if interleaves is not None and interleaves < 1:
+        raise ValueError("a spiral needs at least one interleave")
     enc = encoding(n, fov_mm, protocol)
-    kz = GAMMA_BAR_HZ_PER_T * enc["phase_step_t_per_m"] * enc["phase_steps"] * enc["tau_s"]
-    spokes = kxy.shape[0]
-    kxyz = np.empty((n * spokes, kxy.shape[1], 3))
-    kxyz[..., :2] = np.tile(kxy, (n, 1, 1))
-    kxyz[..., 2] = np.repeat(kz, spokes)[:, None]
-    return kxyz, weights, times, gradient
+    step = 1.0 / (fov_mm * 1e-3)                       # one k-space step, 1/m
+    dwell = enc["dwell_s"]
+    # In k-space steps and dwells: speed limit 1, acceleration limit `slew`.
+    slew = GAMMA_BAR_HZ_PER_T * spiral["max_slew_t_per_m_per_s"] * dwell ** 2 / step
+
+    def arm(count: int) -> np.ndarray:
+        """theta at every dwell, for `count` interleaves."""
+        pitch = count / (2.0 * np.pi)                  # steps per radian
+        end = 0.5 * n / pitch
+        theta = np.linspace(0.0, 1.0, 20001) ** 2 * end  # fine at the centre, where the arm turns fastest
+        path = pitch * np.sqrt(1.0 + theta ** 2)       # ds/dtheta
+        curvature = (2.0 + theta ** 2) / (pitch * (1.0 + theta ** 2) ** 1.5)
+        top = np.minimum(1.0, np.sqrt(slew / curvature))
+        s = np.concatenate(([0.0], np.cumsum(0.5 * (path[1:] + path[:-1]) * np.diff(theta))))
+        half_square = np.zeros_like(theta)             # v^2 / 2
+        for i in range(theta.size - 1):
+            across = 2.0 * half_square[i] * curvature[i]
+            along = np.sqrt(max(0.0, slew ** 2 - across ** 2))
+            half_square[i + 1] = min(half_square[i] + along * (s[i + 1] - s[i]), 0.5 * top[i + 1] ** 2)
+        speed = np.sqrt(2.0 * half_square)
+        # dt = 2 ds / (v0 + v1): exact for constant acceleration, finite from rest.
+        t = np.concatenate(([0.0], np.cumsum(2.0 * np.diff(s) / (speed[1:] + speed[:-1]))))
+        return np.interp(np.arange(int(np.floor(t[-1])) + 1), t, theta)
+
+    longest = spiral["max_readout_ms"] * 1e-3 / dwell
+    count = interleaves or 1
+    theta = arm(count)
+    while interleaves is None and theta.size - 1 > longest:
+        count = max(count + 1, int(np.ceil(count * (theta.size - 1) / longest * 0.9)))
+        theta = arm(count)
+    pitch = count / (2.0 * np.pi)
+    start = 2.0 * np.pi * np.arange(count) / count
+    radius = pitch * theta
+    kxy = np.stack((np.cos(start[:, None] + theta) * radius, np.sin(start[:, None] + theta) * radius), axis=-1)
+    # Area per sample: `count` steps of radius are shared by `count` arms, so one arm owns a radial
+    # width of 1 step, times the tangential path radius x d(theta) of its dwell.
+    edges = np.concatenate(([0.0], 0.5 * (theta[1:] + theta[:-1]), [theta[-1]]))
+    weights = radius * np.diff(edges)
+    weights[0] = np.pi * (pitch * edges[1]) ** 2 / count
+    path = np.linalg.norm(np.diff(kxy[0], axis=0), axis=1)
+    turn = np.linalg.norm(np.diff(kxy[0], n=2, axis=0), axis=1)
+    record = {
+        "interleaves": int(count), "samples_per_interleaf": int(theta.size),
+        "readout_ms": float((theta.size - 1) * dwell * 1e3),
+        "max_gradient_mt_per_m": float(path.max() * enc["gx_t_per_m"] * 1e3),
+        "max_slew_t_per_m_per_s": float(turn.max() * step / (GAMMA_BAR_HZ_PER_T * dwell ** 2)),
+        "limits": {"gradient_mt_per_m": enc["gx_t_per_m"] * 1e3, "slew_t_per_m_per_s": spiral["max_slew_t_per_m_per_s"],
+                   "readout_ms": spiral["max_readout_ms"]},
+    }
+    times = protocol["echo_time_ms"] * 1e-3 + np.arange(theta.size) * dwell
+    return kxy * step, weights, times, record
+
+
+def stack_of_spirals_encoding(
+    n: int, fov_mm: float, protocol: dict = PROTOCOL, rotation: str = "aligned", acceleration: float = 1.0,
+    spiral: dict = SPIRAL
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """`spiral_encoding` on the n Cartesian kz partitions of `stack_of_stars_encoding`, over the
+    same cylinder. "golden" turns each partition by 2 pi / golden ratio (222.5 degrees);
+    `acceleration` R keeps 1/R of the interleaves, evenly spread, each unchanged."""
+    _check_stack(rotation, acceleration)
+    kxy, weights, times, record = spiral_encoding(n, fov_mm, protocol, spiral)
+    if acceleration > 1.0:
+        full = kxy.shape[0]
+        kept = max(1, int(round(full / acceleration)))
+        angles = 2.0 * np.pi * np.arange(kept) / kept
+        c, sn = np.cos(angles)[:, None], np.sin(angles)[:, None]
+        x, y = kxy[0, :, 0], kxy[0, :, 1]
+        kxy = np.stack((c * x - sn * y, sn * x + c * y), axis=-1)
+        record = dict(record, interleaves=kept, interleaves_at_nyquist=full)
+    turn = 2.0 * np.pi / GOLDEN_RATIO if rotation == "golden" else 0.0
+    return _stack(kxy, _partition_kz(n, fov_mm, protocol), turn), weights, times, record
 
 
 def stack_check_spokes(n: int, spokes: int) -> np.ndarray:
@@ -756,22 +907,23 @@ def within_cylinder(k: np.ndarray) -> np.ndarray:
     return np.where(radius2 <= (n / 2) ** 2, k, 0.0)
 
 
-def stack_of_stars_comparison(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
-                              method: str = "nufft") -> dict:
-    """The volumetric phantom acquired as a stack of stars and reconstructed by the adjoint and
-    by Toeplitz conjugate gradients, beside the Cartesian acquisition of the same object and that
-    acquisition restricted to the cylinder the stack covers."""
-    kxyz, weights, times, gradient = stack_of_stars_encoding(n, fov_mm)
+def stack_comparison(shape: str, n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
+                     method: str = "nufft", rotation: str = "aligned", acceleration: float = 1.0) -> dict:
+    """The volumetric phantom acquired as a stack of stars or of spirals (`shape`) and reconstructed
+    by the adjoint and by Toeplitz conjugate gradients, beside the Cartesian acquisition of the same
+    object and that acquisition restricted to the cylinder the stack covers."""
+    encode = {"stars": stack_of_stars_encoding, "spirals": stack_of_spirals_encoding}[shape]
+    kxyz, weights, times, readout = encode(n, fov_mm, rotation=rotation, acceleration=acceleration)
     over = PROTOCOL["object_oversample"]
     fine_axis = scanner_axis(n, fov_mm, over)
     lab = build_phantom_3d(n, fov_mm, axis=fine_axis)
     rho = np.array([proton.get(LAB_TISSUE[i], 0.0) / ref for i in range(len(LAB))])[lab]
     axis = scanner_axis(n, fov_mm)
     # One receiver: the 3D Cartesian per-sample noise level (acquire_radial_3d).
-    samples = acquire_radial_3d(rho, fine_axis, kxyz, times, method=method)
+    samples = acquire_radial_3d(rho, fine_axis, kxyz, times, method=method, grid=n)
     recon = reconstruct_radial_3d(samples, kxyz, weights, axis, method)
-    iterative, solve = reconstruct_radial_iterative(samples, kxyz, axis, radial_noise_sigma(samples, 3),
-                                                    method=method)
+    sigma = radial_noise_sigma(samples, 3, grid=n)
+    iterative, solve = reconstruct_radial_iterative(samples, kxyz, axis, sigma, method=method)
     truth = block_mean(rho, over)
     cartesian_k = acquire(rho, fov_mm, n)
     cartesian = reconstruct(cartesian_k)
@@ -781,27 +933,46 @@ def stack_of_stars_comparison(n: int, fov_mm: float, proton: dict, ref: float, a
                         readout_times_s=times, cartesian_reconstruction=cartesian,
                         cartesian_within_cylinder_reconstruction=cartesian_cylinder,
                         iterative_reconstruction=iterative, encoding_method=method)
-    spokes = int(kxyz.shape[0]) // n
+    shots = int(kxyz.shape[0]) // n
+    if shape == "stars":
+        described = {"trajectory": "stack of stars (2D radial spokes on Cartesian kz partitions)",
+                     "spokes_per_partition": shots, "samples_per_spoke": int(kxyz.shape[1]),
+                     "readout_gradient_mt_per_m": readout * 1e3}
+    else:
+        described = {"trajectory": "stack of spirals (2D spiral interleaves on Cartesian kz partitions)",
+                     "interleaves_per_partition": shots, "samples_per_interleaf": int(kxyz.shape[1]),
+                     "spiral": readout}
     return {
-        "role": "validation", "trajectory": "stack of stars (2D radial spokes on Cartesian kz partitions)",
+        "role": "validation", **described,
         "reconstruction": "density-compensated adjoint", "grid": n, "object_grid": n * over,
         "encoding": radial_encoding_record(rho, fine_axis, axis, kxyz, method,
-                                           indices=stack_check_spokes(n, kxyz.shape[0] // n)),
-        "fov_mm": fov_mm, "partitions": n, "spokes_per_partition": spokes,
-        "samples_per_spoke": int(kxyz.shape[1]),
+                                           indices=stack_check_spokes(n, shots)),
+        "fov_mm": fov_mm, "partitions": n, "partition_rotation": rotation, "acceleration": acceleration,
+        # One excitation per shot: the scan time at a fixed repetition time.
+        "excitations": int(kxyz.shape[0]), "cartesian_excitations": int(n ** 2),
         "samples": int(samples.size), "cartesian_samples": int(n ** 3),
-        "readout_gradient_mt_per_m": gradient * 1e3, "gamma_bar_hz_per_t": GAMMA_BAR_HZ_PER_T,
+        "gamma_bar_hz_per_t": GAMMA_BAR_HZ_PER_T,
         "readout_bandwidth_hz": PROTOCOL["readout_bandwidth_hz"], "echo_time_ms": PROTOCOL["echo_time_ms"],
         "readout_decay_ms": PROTOCOL["readout_decay_ms"], "noise_fraction": PROTOCOL["noise_fraction"],
         "receiver_seed": RECEIVER_SEED,
         "recon_phantom_corr": float(np.corrcoef(truth.ravel(), recon.ravel())[0, 1]),
         "cartesian_phantom_corr": float(np.corrcoef(truth.ravel(), cartesian.ravel())[0, 1]),
         "cartesian_within_cylinder_corr": float(np.corrcoef(truth.ravel(), cartesian_cylinder.ravel())[0, 1]),
-        "receiver_noise_sigma": radial_noise_sigma(samples, 3),
+        "receiver_noise_sigma": sigma,
         "iterative": dict(solve, reconstruction="Toeplitz conjugate-gradient least squares",
                           phantom_corr=float(np.corrcoef(truth.ravel(), iterative.ravel())[0, 1])),
         "archive": archive.name,
     }
+
+
+def stack_of_stars_comparison(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
+                              method: str = "nufft", rotation: str = "aligned", acceleration: float = 1.0) -> dict:
+    return stack_comparison("stars", n, fov_mm, proton, ref, archive, method, rotation, acceleration)
+
+
+def stack_of_spirals_comparison(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
+                                method: str = "nufft", rotation: str = "aligned", acceleration: float = 1.0) -> dict:
+    return stack_comparison("spirals", n, fov_mm, proton, ref, archive, method, rotation, acceleration)
 
 
 def _encoding_note(radial: dict) -> str:
@@ -937,6 +1108,14 @@ def main() -> int:
     ap.add_argument("--stack-of-stars-size", type=int,
                     help="also save a 3D stack-of-stars comparison (2D radial spokes on Cartesian kz "
                          "partitions) on an even grid (at least 8)")
+    ap.add_argument("--stack-of-spirals-size", type=int,
+                    help="also save a 3D stack-of-spirals comparison (slew-limited spiral interleaves on "
+                         "Cartesian kz partitions) on an even grid (at least 8)")
+    ap.add_argument("--partition-rotation", choices=PARTITION_ROTATIONS, default="aligned",
+                    help="angles of a stack's spokes or interleaves: the same on every partition (default), "
+                         "or turned by the golden angle from one partition to the next")
+    ap.add_argument("--stack-acceleration", type=float, default=1.0,
+                    help="undersample a stack: keep 1/R of its spokes or interleaves (default 1: Nyquist)")
     ap.add_argument("--radial-encoding", choices=RADIAL_METHODS, default="nufft",
                     help="radial encoding and adjoint: the gridded non-uniform FFT (default) or the "
                          "direct voxel sums it is checked against (n^6 in 3D: 48 takes about 15 s)")
@@ -953,11 +1132,16 @@ def main() -> int:
             radial_encoding_3d(args.radial_3d_size, args.fov_mm)
         except ValueError as exc:
             ap.error(str(exc))
-    if args.stack_of_stars_size is not None:
-        try:
-            stack_of_stars_encoding(args.stack_of_stars_size, args.fov_mm)
-        except ValueError as exc:
-            ap.error(str(exc))
+    stacks = {"stack_of_stars": (args.stack_of_stars_size, stack_of_stars_encoding, stack_of_stars_comparison),
+              "stack_of_spirals": (args.stack_of_spirals_size, stack_of_spirals_encoding, stack_of_spirals_comparison)}
+    stack_options = {"rotation": args.partition_rotation, "acceleration": args.stack_acceleration}
+    try:
+        _check_stack(**stack_options)
+        for size, encode, _ in stacks.values():
+            if size is not None:
+                encode(size, args.fov_mm, **stack_options)
+    except ValueError as exc:
+        ap.error(str(exc))
     RUN_FLAGS[:] = ["--strict-config"] if args.strict_config else []
 
     binary = args.binary.resolve()
@@ -1133,10 +1317,10 @@ def main() -> int:
         payload["radial_comparison_3d"] = radial_comparison_3d(
             args.radial_3d_size, args.fov_mm, proton, ref, out_run / "mr_brain_radial_3d.npz",
             args.radial_encoding)
-    if args.stack_of_stars_size is not None:
-        payload["stack_of_stars_comparison"] = stack_of_stars_comparison(
-            args.stack_of_stars_size, args.fov_mm, proton, ref, out_run / "mr_brain_stack_of_stars.npz",
-            args.radial_encoding)
+    for name, (size, _, compare) in stacks.items():
+        if size is not None:
+            payload[name + "_comparison"] = compare(size, args.fov_mm, proton, ref, out_run / f"mr_brain_{name}.npz",
+                                                    args.radial_encoding, **stack_options)
     emit = {"hook": "driver", "tag": "mr_brain_image", "event_id": -1,
             "step_index": -1, "payload": payload}
     (out_run / "trech_hook_emits.jsonl").write_text(json.dumps(emit) + "\n")
@@ -1161,12 +1345,14 @@ def main() -> int:
               f"(Cartesian on the same grid {radial['cartesian_phantom_corr']:.4f}, within the spokes' "
               f"ball {radial['cartesian_within_sphere_corr']:.4f}), iterative "
               f"{radial['iterative']['phantom_corr']:.4f}; {_encoding_note(radial)}; archive {out_run / radial['archive']}")
-    if "stack_of_stars_comparison" in payload:
-        stack = payload["stack_of_stars_comparison"]
-        print(f"stack-of-stars fidelity r = {stack['recon_phantom_corr']:.4f} "
-              f"(Cartesian on the same grid {stack['cartesian_phantom_corr']:.4f}, within the stack's "
-              f"cylinder {stack['cartesian_within_cylinder_corr']:.4f}), iterative "
-              f"{stack['iterative']['phantom_corr']:.4f}; {_encoding_note(stack)}; archive {out_run / stack['archive']}")
+    for name in stacks:
+        stack = payload.get(name + "_comparison")
+        if stack:
+            print(f"{name.replace('_', '-')} fidelity r = {stack['recon_phantom_corr']:.4f} "
+                  f"(Cartesian on the same grid {stack['cartesian_phantom_corr']:.4f}, within the stack's "
+                  f"cylinder {stack['cartesian_within_cylinder_corr']:.4f}), iterative "
+                  f"{stack['iterative']['phantom_corr']:.4f}; {stack['excitations']} excitations against "
+                  f"{stack['cartesian_excitations']}; {_encoding_note(stack)}; archive {out_run / stack['archive']}")
     return 0
 
 

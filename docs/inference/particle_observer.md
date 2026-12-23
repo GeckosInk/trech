@@ -99,6 +99,48 @@ This model stays experimental. Independent experimental validation, broader elem
 other geometry/source conditions and calibrated uncertainty remain open. The general higher-scale
 chemistry/electronic-dynamics objective is not closed by this finite-volume transport response.
 
+## Two trained observers as rivals
+
+The first campaign's model failed its gates, but it was kept, so there are two trained models for
+the same outputs. Since 2026-12-23 an optional study uses them to test how the engine chooses
+between *rival* models on real evidence (`ctx.cascade` with a `reference`):
+
+- **Evidence.** 104 fresh Geant4 runs of 60,000 photons each, stored in
+  [`rival_evidence.json`](../../data/particle_observer/rival_evidence.json). 72 rows (three
+  materials) are for learning which model to trust. The other 32 (two other materials, other
+  energies and thicknesses) are held out.
+- **Learning.** The engine predicts each of the 72 rows, then sees the Geant4 result.
+- **Deployment.** The learned choice is frozen and applied to the 32 held-out rows. It never sees
+  their results; the script grades them.
+
+| RMSE over both outputs | Learning (72 rows) | Held out (32 rows) |
+| --- | ---: | ---: |
+| Final model alone | 0.0038 | 0.0072 |
+| First model alone | 0.0286 | 0.0252 |
+| Mean of the two | 0.0143 | 0.0111 |
+| **The engine's choice** | 0.0061 | **0.0089** |
+| Best choice per row, in hindsight | 0.0036 | 0.0051 |
+
+**On held-out rows the engine does worse than the better model alone.** While learning, it settles on
+the final model after two rows. When deployed, 16 of the 32 rows lie outside everything it learned
+from. There it does not extend what it learned: it falls back to its starting rule, the median of
+the candidates, which here is the mean of the two models. On the other 16 rows it takes the final
+model. The rule is cautious by design and helps where methods trade places between regimes, but it
+costs accuracy when one model was better everywhere. Changing it is queued in the
+[inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
+
+```bash
+# Uses the stored evidence and also checks every recorded choice; about 5 s (CTest trech_observer_rivals).
+python3 scripts/validate_observer_rivals.py --binary build/rel/trech \
+  --law-checker build/rel/tests/test_formal_laws --out build/observer_rivals
+# --harvest remakes the 104 Geant4 runs into OUT/evidence.json (about a minute with --jobs 6).
+# With the same engine every row comes out identical to the stored one.
+```
+
+The study is off by default (`rival_rows` empty) and lives in the scenario's validation companion;
+the default run is byte-identical with and without it. The same 32 rows also grade the final model as
+an [inference job](ml_models.md#inference-jobs-applying-models-to-a-table-of-inputs).
+
 ```bash
 python3 tests/test_particle_observer.py
 python3 scripts/validate_particle_observer.py --binary build/rel/trech --events 20000

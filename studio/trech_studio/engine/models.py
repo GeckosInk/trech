@@ -138,14 +138,14 @@ def describe_event(event: dict) -> str:
 
 
 # The CLI's own cancel path needs up to its child grace period (3 s) to stop the Python trainer or
-# the harvest's trech run, remove staging, unfinished checkpoints or the unfinished run; Stop waits
+# the trech run of a harvest or an inference job, remove staging, unfinished checkpoints or the unfinished run; Stop waits
 # this long before killing it outright.
 STOP_GRACE_MS = 8000
 CANCELLED_EXIT = 130
 
 
 class ModelJob(QObject):
-    """One long-running ``trech-ml train`` / ``search`` / ``harvest`` command."""
+    """One long-running ``trech-ml train`` / ``search`` / ``harvest`` / ``infer`` command."""
 
     message = Signal(str)
     event = Signal(dict)
@@ -160,6 +160,7 @@ class ModelJob(QObject):
         self._error = ""
         self._tail = ""
         self._cancelled = ""
+        self._missed: list = []  # inference jobs that ran but missed their maxRmse
         # Escalation after Stop: kills the process if it outlives the grace period. A timer, not
         # a wait, so the UI thread keeps running while trech-ml cleans up.
         self._kill_timer = QTimer(self)
@@ -175,8 +176,8 @@ class ModelJob(QObject):
         return self.is_running() and self._stop_process is self.process
 
     def start(self, command: str, path: Path, *extra: str, store: Optional[Path] = None) -> bool:
-        if command not in ("train", "search", "harvest"):
-            raise ValueError("ModelJob runs train, search or harvest")
+        if command not in ("train", "search", "harvest", "infer"):
+            raise ValueError("ModelJob runs train, search, harvest or infer")
         if self.is_running():
             self.finished.emit(False, "A model job is already running.")
             return False
@@ -187,7 +188,7 @@ class ModelJob(QObject):
         proc = QProcess(self)
         self.process = proc
         self._buffer, self._error, self._tail = "", "", ""
-        self._cancelled = ""
+        self._cancelled, self._missed = "", []
         proc.setWorkingDirectory(str(self.root))
         proc.readyReadStandardOutput.connect(self._read)
         proc.readyReadStandardError.connect(self._read_stderr)
@@ -197,6 +198,9 @@ class ModelJob(QObject):
         if command == "harvest":
             self.message.emit(f"trech-ml harvest {path.name}: runs trech once per grid point; finished runs are kept "
                               "and reused, Stop removes only the run in progress.")
+        elif command == "infer":
+            self.message.emit(f"trech-ml infer {path.name}: the engine applies the models to every row; "
+                              "predictions are learned estimates, not Geant4 results.")
         else:
             self.message.emit(f"trech-ml {command} {path.name}: training runs in the Python trainer; "
                               "checkpoints are learned comparison models, not Geant4 results.")
@@ -219,6 +223,8 @@ class ModelJob(QObject):
             if isinstance(event, dict):
                 if event.get("event") == "error":
                     self._error = str(event.get("message"))
+                if event.get("event") == "inferred" and event.get("status") == "fail":
+                    self._missed.append(str(event.get("message") or event.get("name")))
                 if event.get("event") == "cancelled":
                     self._cancelled = str(event.get("message") or "cancelled")
                 self.event.emit(event)
@@ -240,7 +246,8 @@ class ModelJob(QObject):
             self.finished.emit(False, "cancelled: " + (self._cancelled or "stopped") +
                                "; nothing unfinished was registered or activated")
         else:
-            self.finished.emit(False, self._error or self._tail.strip()[-800:] or f"exit {code}")
+            missed = "missed its error limit: " + "; ".join(self._missed) if self._missed else ""
+            self.finished.emit(False, self._error or missed or self._tail.strip()[-800:] or f"exit {code}")
 
     def stop(self, wait: bool = False) -> None:
         """Cancel the job: SIGTERM lets ``trech-ml`` stop its trainer and clean up; it is killed

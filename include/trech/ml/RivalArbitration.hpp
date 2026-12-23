@@ -43,6 +43,11 @@ class RivalArbitration {
     std::uint64_t seed = 0;
     // Name of the combination candidate (the operator decides what combining means).
     std::string combination = kSum;
+    // Add `arbitration_record` to every report: the exact batch the set's arbiter saw and what it
+    // chose (trech_arbitration_record_v1), and `set`, the set's key in exportState, so the choice
+    // can be replayed and checked against the Lean laws outside the run
+    // (Trech.Methods.{Frozen,Unseen,EvidenceStart}). Observation only.
+    bool record = false;
   };
 
   // Writes `choice` into every set; returns one report per set (empty array when nothing ran).
@@ -59,7 +64,6 @@ class RivalArbitration {
   // for a rival set it has not seen (that set stays unchanged).
   void restore(const nlohmann::json& state, bool frozen);
   bool frozen() const { return frozen_; }
-
 
  private:
   struct Entry {

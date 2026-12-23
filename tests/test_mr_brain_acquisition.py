@@ -19,6 +19,11 @@ the protocol implies. These checks need only numpy (no Geant4 run):
 - a stack of stars puts the 2D spokes on the Cartesian kz partitions, its samples are the direct
   voxel sums, its adjoint registers an off-centre point, its within-cylinder Cartesian reference
   keeps exactly the cylinder it covers, and its comparison archive replays both reconstructions;
+- a golden rotation turns each partition of a stack by the golden angle and nothing else, and
+  helps an undersampled stack of stars but not one at the Nyquist rate;
+- spiral interleaves start at the centre, keep the Nyquist spacing between arms and between
+  samples, stay within the gradient and slew limits, weight every sample by its k-space area, and
+  image like the stack of stars with a fraction of its excitations;
 - the gridded non-uniform FFT (mr_nufft) matches the direct sums to 1e-6 of the largest value
   on off-grid samples (2D and 3D, odd and even grids), its adjoint is the exact adjoint, and the
   comparisons record that check and reconstruct the same images as the direct sums.
@@ -433,6 +438,111 @@ class AcquisitionTests(unittest.TestCase):
         converged, record = mr.reconstruct_radial_iterative(samples, stack_k, axis, 1e-30, max_iterations=30)
         self.assertEqual(record["stopped_by"], "max_iterations")
         self.assertLessEqual(corr(converged), cartesian)
+
+    def test_golden_rotation_turns_each_partition_and_keeps_the_rest(self):
+        n, fov = 16, 48.0
+        aligned, weights, times, _ = mr.stack_of_stars_encoding(n, fov, QUIET)
+        golden, weights_g, times_g, _ = mr.stack_of_stars_encoding(n, fov, QUIET, rotation="golden")
+        np.testing.assert_array_equal(weights, weights_g)
+        np.testing.assert_array_equal(times, times_g)
+        np.testing.assert_array_equal(golden[..., 2], aligned[..., 2])
+        np.testing.assert_allclose(np.linalg.norm(golden, axis=-1), np.linalg.norm(aligned, axis=-1), atol=1e-9)
+        spokes = aligned.shape[0] // n
+        # The last sample of partition q's first spoke lies at q golden angles (111.246 degrees).
+        edge = golden[np.arange(n) * spokes, -1]
+        angle = np.unwrap(np.arctan2(edge[:, 1], edge[:, 0]))
+        expected = np.arange(n) * np.pi / ((1 + 5 ** .5) / 2)
+        np.testing.assert_allclose(np.exp(1j * angle), np.exp(1j * expected), atol=1e-9)
+        halved = mr.stack_of_stars_encoding(n, fov, QUIET, acceleration=2.0)[0]
+        self.assertEqual(halved.shape[0], aligned.shape[0] // 2)
+        np.testing.assert_allclose(halved[1], aligned[2], atol=1e-9)  # every other spoke
+        for bad in ({"rotation": "random"}, {"acceleration": 0.5}, {"acceleration": float("nan")}):
+            with self.assertRaises(ValueError):
+                mr.stack_of_stars_encoding(n, fov, QUIET, **bad)
+
+    def test_spiral_obeys_its_limits_and_covers_the_disc(self):
+        for n, fov in ((16, 180.0), (64, 180.0), (32, 90.0)):
+            kxy, weights, times, record = mr.spiral_encoding(n, fov, QUIET)
+            step = 1.0 / (fov * 1e-3)
+            k = kxy / step                                             # in Nyquist steps
+            count = record["interleaves"]
+            self.assertEqual(k.shape, (count, record["samples_per_interleaf"], 2))
+            np.testing.assert_array_equal(k[:, 0], 0.0)                 # every arm starts at the echo
+            self.assertEqual(times[0], QUIET["echo_time_ms"] * 1e-3)
+            radius = np.linalg.norm(k, axis=-1)
+            self.assertTrue(np.all(np.diff(radius, axis=1) > 0))
+            self.assertLess(abs(radius.max() - n / 2), 1.0)
+            # Gradient and slew limits, recomputed from the samples alone.
+            dwell = 1.0 / QUIET["readout_bandwidth_hz"]
+            gradient = np.linalg.norm(np.diff(kxy, axis=1), axis=-1) / (mr.GAMMA_BAR_HZ_PER_T * dwell)
+            slew = np.linalg.norm(np.diff(kxy, n=2, axis=1), axis=-1) / (mr.GAMMA_BAR_HZ_PER_T * dwell ** 2)
+            limit = mr.encoding(n, fov, QUIET)["gx_t_per_m"]
+            self.assertLessEqual(gradient.max(), limit * (1 + 1e-9))    # samples at most one step apart
+            self.assertGreater(slew.max(), 0.9 * mr.SPIRAL["max_slew_t_per_m_per_s"])  # and it uses them
+            self.assertLessEqual(slew.max(), 1.001 * mr.SPIRAL["max_slew_t_per_m_per_s"])
+            self.assertLessEqual((times[-1] - times[0]) * 1e3, mr.SPIRAL["max_readout_ms"] + 1e-9)
+            # Arms are one step apart: over 2 pi, one arm moves out by `count` steps.
+            theta = np.unwrap(np.arctan2(k[0, 1:, 1], k[0, 1:, 0]))
+            np.testing.assert_allclose(np.diff(radius[0, 1:]) / np.diff(theta), count / (2 * np.pi), rtol=1e-6)
+            # The weights are areas: together they fill the disc the arms reach.
+            self.assertLess(abs(count * weights.sum() / (np.pi * radius.max() ** 2) - 1), 0.02)
+        with self.assertRaisesRegex(ValueError, "even integer"):
+            mr.spiral_encoding(15, 180.0)
+        with self.assertRaisesRegex(ValueError, "interleave"):
+            mr.spiral_encoding(16, 180.0, interleaves=0)
+
+    def test_stack_of_spirals_samples_match_direct_voxel_sums_and_register_a_point(self):
+        n, fov = 16, 64.0
+        axis = mr.scanner_axis(n, fov)
+        for rotation in mr.PARTITION_ROTATIONS:
+            kxyz, weights, times, _ = mr.stack_of_spirals_encoding(n, fov, QUIET, rotation=rotation)
+            rho = np.random.default_rng(4).random((n, n, n))
+            X, Y, Z = np.meshgrid(axis, axis, axis, indexing="ij")
+            index = 5 * (kxyz.shape[0] // n)
+            kx, ky, kz = kxyz[index, 7]
+            expected = np.sum(rho * np.exp(-2j * np.pi * 1e-3 * (kx * X + ky * Y + kz * Z)))
+            signal = mr.acquire_radial_3d(rho, axis, kxyz, times, QUIET, grid=n)
+            np.testing.assert_allclose(signal[index, 7], expected, atol=1e-6 * rho.sum())
+            point = np.zeros((n, n, n))
+            point[3, 11, 6] = 1.0
+            signal = mr.acquire_radial_3d(point, axis, kxyz, times, QUIET, grid=n)
+            recon = mr.reconstruct_radial_3d(signal, kxyz, weights, axis)
+            self.assertEqual(np.unravel_index(recon.argmax(), recon.shape), (3, 11, 6))
+
+    def test_stack_of_spirals_images_like_the_stars_with_fewer_excitations(self):
+        proton = dict(csf=1., fat=.96, grey=.84, muscle=.68, white=.67, skull=.14, air=.001)
+        with tempfile.TemporaryDirectory() as output:
+            path = Path(output) / "spirals.npz"
+            spirals = mr.stack_of_spirals_comparison(32, 180.0, proton, 1.0, path)
+            with np.load(path) as arrays:
+                iterative, _ = mr.reconstruct_radial_iterative(
+                    arrays["samples"], arrays["kxyz_per_m"], arrays["axis_mm"],
+                    mr.radial_noise_sigma(arrays["samples"], 3, grid=32), method=str(arrays["encoding_method"]))
+                np.testing.assert_array_equal(arrays["iterative_reconstruction"], iterative)
+            stars = mr.stack_of_stars_comparison(32, 180.0, proton, 1.0, Path(output) / "stars.npz")
+            # One receiver: the noise follows the grid, not the readout length.
+            self.assertAlmostEqual(spirals["receiver_noise_sigma"] / stars["receiver_noise_sigma"], 1.0, delta=0.01)
+            self.assertEqual(spirals["iterative"]["stopped_by"], "discrepancy")
+            self.assertLess(8 * spirals["excitations"], stars["excitations"])
+            self.assertLess(4 * spirals["excitations"], spirals["cartesian_excitations"])
+            self.assertGreater(spirals["iterative"]["phantom_corr"], stars["iterative"]["phantom_corr"] - 0.01)
+            check = spirals["encoding"]["check"]
+            self.assertLess(max(check["encode_max_relative_error"], check["adjoint_max_relative_error"]), 1e-6)
+
+    def test_golden_rotation_helps_an_undersampled_stack_of_stars_only(self):
+        proton = dict(csf=1., fat=.96, grey=.84, muscle=.68, white=.67, skull=.14, air=.001)
+        corr = {}
+        with tempfile.TemporaryDirectory() as output:
+            for acceleration in (1.0, 4.0):
+                for rotation in mr.PARTITION_ROTATIONS:
+                    c = mr.stack_of_stars_comparison(32, 180.0, proton, 1.0, Path(output) / "s.npz",
+                                                     rotation=rotation, acceleration=acceleration)
+                    self.assertEqual((c["partition_rotation"], c["acceleration"]), (rotation, acceleration))
+                    corr[acceleration, rotation] = (c["recon_phantom_corr"], c["iterative"]["phantom_corr"])
+        for image in (0, 1):                                            # adjoint, iterative
+            gain = {r: corr[r, "golden"][image] - corr[r, "aligned"][image] for r in (1.0, 4.0)}
+            self.assertLess(abs(gain[1.0]), 0.001)
+            self.assertGreater(gain[4.0], 0.001)
 
     def test_nufft_matches_direct_sums_and_is_its_own_exact_adjoint(self):
         rng = np.random.default_rng(5)

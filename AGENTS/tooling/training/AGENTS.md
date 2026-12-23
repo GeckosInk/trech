@@ -277,6 +277,19 @@ failed run as `.failed`, and on cancel removes only the unfinished runs; the man
 `$TRECH_BIN`, else the newer of `build/{rel,dev}/trech` (`trechCommand`). Studio runs
 `*.harvest.js` as `ModelJob("harvest")` (`job_command`). Tests: `tools/ml/test/harvest.test.js`
 (stand-in engine `fake_trech.cjs`) and the harvest cases of `studio/tests/test_models.py`.
+Inference jobs (2026-12-23): `TRECH_ML.defineInference` (`trech_ml_inference_definition_v1`) lists
+models (a registry name/definition with optional `version`, or `{path, name, scale}`) and rows (or
+an `inputs` grid, through the `gridAxes`/`gridPoints` helpers it shares with harvests).
+`Orchestrator.inferencePlan` resolves the models to files with SHA-256 and names the run directory
+`<output>/runs/<key>` after everything the predictions depend on; `Orchestrator.infer` runs
+[`tools/ml/engine/inference_job.js`](../../../tools/ml/engine/inference_job.js) once (`ctx.cascade`
+per row in `onRunStart`), checks that provenance names the same model bytes, touches registry usage
+and writes `<output>/inference.json` (`trech_ml_inference_v1`). References must never enter
+`job.json`: they are graded in Node. A new input of the engine's result must enter the key, or a
+stale run is reused. The CLI is `infer` (exit 1 on a missed `maxRmse`); Studio runs `*.inference.js`
+as `ModelJob("infer")` and reports a missed limit apart from a failure. Tests: `infer.test.js`
+(stand-in engine), CTest `trech_ml_inference_engine` (real engine, the committed observer job) and
+three cases in `studio/tests/test_models.py`.
 
 - **Pitfalls:** structure is read from the checkpoint's weights, so a torch-less trainer's
   linear fallback is a *conflict*, never a silently mismatched checkpoint. Versions are

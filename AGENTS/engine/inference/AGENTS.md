@@ -489,6 +489,16 @@ arbiters and keeps its scales. Covered by `trech_state_evolution`:
 `trech_js_runtime` also covers a two-run export → `TRECH_READ_JSON` → frozen deployment
 (32/32 split, graded RMSE 6e-18, arbiter unchanged).
 
+`record_arbitration: true` (2026-12-23, all four operators) adds each set's key and its
+`trech_arbitration_record_v1` to the report (`RivalArbitration::Call::record`), so
+`test_formal_laws --recorded-rivals` can replay the choices. `trech_rival_records` covers it.
+
+`particle_observer_cascade` is the only scenario with graded rivals: two trained observers in
+`ctx.cascade`, 72 Geant4 rows to learn from and 32 held out
+([`validate_observer_rivals.py`](../../../scripts/validate_observer_rivals.py)). Deployed frozen, the
+engine's choice (RMSE 0.0089) loses to the better model alone (0.0072), because half the rows are
+unseen and take the median prior. Do not read a learning run's gain as evidence of transfer.
+
 The remaining multi-method paths are queued in the [roadmap](ROADMAP.md#priority-queue).
 
 **Online response-domain learning:** [`DomainLearner.cpp`](../../../src/ml/DomainLearner.cpp)

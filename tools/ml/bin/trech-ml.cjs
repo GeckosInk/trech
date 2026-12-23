@@ -10,6 +10,8 @@
 //   trech-ml search <file.js> [--search name] [--validate] [--dry-run] [--no-budget]
 //   trech-ml harvest <file.js> [--harvest name] [--jobs N] [--dry-run] [--trech CMD|JSON-array] [--reuse-engine-change]
 //                                                  run a defineHarvest grid with `trech run` (resumable), N at once
+//   trech-ml infer <file.js> [--inference name] [--dry-run] [--trech CMD|JSON-array]
+//                                                  run a defineInference job in the engine; exit 1 if it misses its maxRmse
 //   trech-ml budget [--max-bytes 2G] [--unused-days D] [--roles r,...] [--keep-last 3] | budget --clear
 //                                                  standing disk budget, enforced after every train/register/search
 //   trech-ml validate <id|name> [--definition file.js [--model n]] [--test-run dir]... [--min-r2 R]
@@ -28,10 +30,10 @@
 const path = require('node:path');
 const { evaluate, summarize } = require('../lib/load');
 const { ModelStore, StoreError, parseBytes } = require('../lib/store');
-const { Orchestrator, repoRoot } = require('../lib/orchestrate');
+const { Orchestrator, repoRoot, inferenceLine, INFERENCE_REPORT_FILE } = require('../lib/orchestrate');
 
 const FLAGS_WITH_VALUES = new Set(['store', 'root', 'python', 'sort', 'version', 'definition', 'model', 'role', 'search', 'name',
-  'pt', 'keep-last', 'unused-days', 'roles', 'max-bytes', 'run', 'test-run', 'path', 'timeout-ms', 'min-r2', 'harvest', 'trech', 'jobs']);
+  'pt', 'keep-last', 'unused-days', 'roles', 'max-bytes', 'run', 'test-run', 'path', 'timeout-ms', 'min-r2', 'harvest', 'inference', 'trech', 'jobs']);
 
 function parse(argv) {
   const out = { _: [], flags: {} };
@@ -107,7 +109,7 @@ async function main(argv) {
   const json = !!flags.json;
   const print = (value, text) => process.stdout.write(json ? JSON.stringify(value) + '\n' : (typeof text === 'function' ? text(value) : text || JSON.stringify(value, null, 2)) + '\n');
   if (!command || command === 'help' || flags.help) {
-    process.stdout.write(require('node:fs').readFileSync(__filename, 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 27).map((l) => l.slice(3)).join('\n') + '\n');
+    process.stdout.write(require('node:fs').readFileSync(__filename, 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 29).map((l) => l.slice(3)).join('\n') + '\n');
     return 0;
   }
   if (command === 'inspect') {
@@ -120,6 +122,7 @@ async function main(argv) {
         '  [' + d.inputs.join(',') + '] → [' + d.outputs.join(',') + ']' + (d.scale ? '  @' + d.scale : '')),
       ...s.searches.map((x) => '  search ' + x.name + '  ' + x.strategy + '  candidates=' + x.candidates.length + '  objective=' + x.objective),
       ...(s.harvests || []).map((h) => '  harvest ' + h.name + '  ' + h.scenario + '  runs=' + h.runs.length + '  → ' + h.output),
+      ...(s.inferences || []).map((x) => '  infer  ' + x.name + '  ' + x.models.map((m) => m.name + '@' + (m.scale || '?')).join(' → ') + '  rows=' + x.rows.length + '  → ' + x.output),
       ...s.errors.map((e) => '  ' + (e.warning ? 'warning' : 'error') + (e.line ? ' line ' + e.line : '') + ': ' + e.message)].join('\n'));
     return summary.ok ? 0 : 1;
   }
@@ -129,11 +132,11 @@ async function main(argv) {
     : (event) => process.stderr.write((event.event === 'trainer' || event.event === 'trech' ? '    ' + event.line : event.event === 'candidate'
       ? '  [' + event.index + '/' + event.total + '] ' + event.structure_label + '  loss=' + (event.loss === null ? 'n/a' : event.loss.toPrecision(5)) + (event.error ? '  ERROR ' + event.error.split('\n')[0] : '')
       : '[' + event.event + '] ' + (event.message || event.checkpoint || '')) + '\n');
-  // SIGINT/SIGTERM cancel a running train, search, validate or harvest: the trainer or trech
+  // SIGINT/SIGTERM cancel a running train, search, validate, harvest or infer: the trainer or trech
   // child is stopped, staging or the partial run removed, unfinished checkpoints dropped and
   // nothing activated (exit 130).
   const controller = new AbortController();
-  if (['train', 'search', 'validate', 'harvest'].includes(command))
+  if (['train', 'search', 'validate', 'harvest', 'infer'].includes(command))
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => controller.abort());
   const jobs = flags.jobs === undefined ? 1 : Number(flags.jobs);
   if (!Number.isInteger(jobs) || jobs < 1 || jobs > 256) throw new StoreError('usage', '--jobs must be a whole number from 1 to 256');
@@ -242,6 +245,22 @@ async function main(argv) {
       else print(null, manifests.map((m) => m.name + ': ' + m.ran + ' run(s) ran, ' + m.reused + ' reused → ' +
         path.join(path.relative(root, path.resolve(root, harvests.find((h) => h.name === m.name).output)), 'harvest_manifest.json')).join('\n'));
       return 0;
+    }
+    case 'infer': {
+      const file = args[0];
+      const loaded = load(file, flags);
+      const jobsToRun = pick(loaded.inferences || [], flags.inference, 'inference', file);
+      if (flags['dry-run']) {
+        const plans = jobsToRun.map((j) => { const { prepared, args: _, ...plan } = orchestrator.inferencePlan(j); return plan; });
+        print(plans, (v) => v.map((p) => p.name + ' (' + p.rows + ' rows → ' + p.output + ')\n' + p.models.map((m) => '  ' + m.scale + '  ' + m.name + '  ' +
+          (m.checkpoint ? m.checkpoint + ' (' + m.resolved_by + ')' : m.path) + '  ' + m.sha256.slice(0, 12)).join('\n') + '\n  ' + p.command.join(' ')).join('\n'));
+        return 0;
+      }
+      const reports = [];
+      for (const j of jobsToRun) reports.push(await orchestrator.infer(j, { sourceFile: path.relative(root, path.resolve(file)) }));
+      if (json) emit({ event: 'done', inferences: reports.map((r) => ({ name: r.name, status: r.status, reused: r.run.reused, summary: r.summary, grades: r.grades })) });
+      else print(null, reports.map((r, i) => inferenceLine(r) + '\n  report ' + path.join(path.relative(root, path.resolve(root, jobsToRun[i].output)), INFERENCE_REPORT_FILE)).join('\n'));
+      return reports.some((r) => r.status === 'fail') ? 1 : 0;
     }
     case 'validate': {
       const ref = args[0];

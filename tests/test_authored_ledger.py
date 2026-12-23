@@ -3,7 +3,9 @@
 
 `tools/validation/js_law_audit.json` lists, per scenario with a residual, the laws its run reports
 through `ctx.authored` / `TRECH_TRACE.authored` (`authored_laws`). This test runs each of those
-scenarios for 3 events (or its entry's `ledger_events`, when a law acts later) with `--trace summary` and checks the run summary's `authored` map with
+scenarios for 3 events (or its entry's `ledger_events`, when a law acts later, with the scenario
+values in `ledger_params`, when those make it act sooner) with `--trace summary` and checks the run
+summary's `authored` map with
 `trech_validation.authored_ledger`: every listed law ran at least once (`missing` empty) and the
 scenario's own path reported no law the ledger does not list (`unlisted` empty).
 
@@ -28,9 +30,13 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 from trech_validation.authored_ledger import check_run, load_ledger  # noqa: E402
 
 
-def run_scenario(trech: str, work: Path, scenario: str, events: int = 3):
+def run_scenario(trech: str, work: Path, scenario: str, entry: dict):
     out = work / Path(scenario).stem
-    proc = subprocess.run([trech, "run", scenario, "--events", str(events), "--trace", "summary", "--output", str(out)],
+    events = entry.get("ledger_events", 3)
+    params = [arg for name, value in entry.get("ledger_params", {}).items()
+              for arg in ("--param", f"{name}={json.dumps(value)}")]
+    proc = subprocess.run([trech, "run", scenario, "--events", str(events), "--trace", "summary", "--output", str(out),
+                           *params],
                           cwd=ROOT, capture_output=True, text=True, timeout=600)
     if proc.returncode != 0 and "PubChem cache miss" in proc.stderr:
         return scenario, "skip", "PubChem cache missing"
@@ -80,7 +86,7 @@ def main() -> int:
             print("FAIL " + problem)
             failed += 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(lambda s: run_scenario(trech, work, s, ledger[s].get("ledger_events", 3)), scenarios))
+            results = list(pool.map(lambda s: run_scenario(trech, work, s, ledger[s]), scenarios))
     skipped = 0
     for scenario, state, detail in results:
         print(f"{state.upper():<5} {scenario}: {detail}")

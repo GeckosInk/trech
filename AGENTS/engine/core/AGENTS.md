@@ -154,7 +154,10 @@ The observation-only engine trace (2026-11-22): a process-wide, mutex-guarded ve
   `tools/validation/js_law_audit.json` lists the names per scenario in `authored_laws`.
   `tools/validation/trech_validation/authored_ledger.py` checks a traced run's summary against it
   (CTest `trech_authored_ledger`). Add the report and the ledger name in the same change as any new
-  or moved residual law; retire both when the law becomes an engine operator.
+  or moved residual law; retire both when the law becomes an engine operator. A law that acts late
+  takes `ledger_events`, and `ledger_params` to make it act sooner: keep each entry within about
+  15 s in Release, because Debug is ten times slower and the test has 600 s (the vessel's 360 default
+  events took 439 s there until 2026-12-23).
 - **Failure provenance:** `trech run` (`apps/trech-cli/main.cpp`, `RunFailureContext`) tracks the
   stage (`evaluate`, `config`, `on_init`, `prepare`, `geant4`). When the command throws and
   `provenanceRecordsWritten()` (a process counter in `Provenance.cpp`) is still 0, it appends one

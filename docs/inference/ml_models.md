@@ -5,7 +5,9 @@
 TRECH exposes learned-model *definitions* to JavaScript. A definition file states what a model is:
 named inputs/outputs, dimension band, network structure and the Geant4 runs it learns from. A search
 file states how to choose a structure. A [harvest](#harvests-the-engine-runs-a-model-learns-from)
-file states which engine runs produce the training data. The offline `trech-ml` CLI trains both through the existing
+file states which engine runs produce the training data. An
+[inference job](#inference-jobs-applying-models-to-a-table-of-inputs) states which models to apply
+to which inputs. The offline `trech-ml` CLI trains both through the existing
 Python trainers. It keeps every produced checkpoint in a typed, versioned store. Scenarios
 resolve a stored checkpoint into an ordinary `models[]` entry. Studio's **Models** dock edits the
 files live and manages the store.
@@ -19,7 +21,8 @@ with the data it was measured on.
 | Definition/search library, structure IDs, registry resolution | [`js/trech_ml.js`](../../js/trech_ml.js) | QuickJS (`TRECH_INCLUDE`) and Node |
 | Sandboxed evaluation of definition files | [`tools/ml/lib/load.js`](../../tools/ml/lib/load.js) | Node |
 | Checkpoint store (`trech_model_registry_v1`, only writer) | [`tools/ml/lib/store.js`](../../tools/ml/lib/store.js) | Node |
-| Training / search / harvest orchestration | [`tools/ml/lib/orchestrate.js`](../../tools/ml/lib/orchestrate.js) → `trech_torch.train_surrogate` / `evolve_structure`, `trech run` | Node + Python + engine |
+| Training / search / harvest / inference orchestration | [`tools/ml/lib/orchestrate.js`](../../tools/ml/lib/orchestrate.js) → `trech_torch.train_surrogate` / `evolve_structure`, `trech run` | Node + Python + engine |
+| The scenario an inference job runs | [`tools/ml/engine/inference_job.js`](../../tools/ml/engine/inference_job.js) | engine |
 | CLI | [`tools/ml/bin/trech-ml.cjs`](../../tools/ml/bin/trech-ml.cjs) | Node ≥ 18 |
 | Definitions shipped with the repo | [`ml/`](../../ml) | — |
 | Studio dock | `studio/trech_studio/{models.py,engine/models.py,ui/models.py}` | PySide6 |
@@ -373,6 +376,72 @@ outline lists the grid run by run, **Dry run** shows the commands, **Harvest ▶
 once** is `--jobs`, and **keep runs of a rebuilt engine** is `--reuse-engine-change`, which is off
 by default, so a rebuilt engine runs everything again.
 
+## Inference jobs: applying models to a table of inputs
+
+An inference file (`*.inference.js`, since 2026-12-23) says which models to apply to which inputs.
+`trech-ml infer` runs them in the engine and writes one report. Use it to sweep a model over a
+range of conditions, or to grade it against measurements it has not seen, without writing a
+scenario.
+
+```js
+// ml/inferences/sweep.inference.js
+TRECH_ML.defineInference({
+  name: "sweep",
+  models: [
+    { path: "data/a/nano.json", name: "nano_law", scale: "nano" },  // a model file
+    { model: "droplet_law", version: 3 }                             // a stored model
+  ],
+  rows: [
+    { id: "cold", inputs: { temperature_k: 280, radius_mm: 1 }, reference: { settle_s: 4.1 } },
+    { id: "warm", inputs: { temperature_k: 320, radius_mm: 1 }, reference: { settle_s: 2.7 } }
+  ],
+  maxRmse: { settle_s: 0.2 }
+});
+```
+
+```bash
+node tools/ml/bin/trech-ml.cjs infer ml/inferences/observer_held_out.inference.js
+```
+
+- **Models.** The engine chains them with [`ctx.cascade`](../engine/scenario_hooks.md#ctxcascade):
+  lowest scale first, each reading the outputs of the ones below. A stored model is named, or
+  passed as a `defineModel` result; the active checkpoint is used, else the newest `final` or
+  `best` one, unless `version` picks one. A model file is given by `path`, with a `name` and a
+  `scale`. A stored model takes its scale from its checkpoint when the job gives none.
+- **Inputs.** Give `rows`, or `inputs` as a grid: `inputs: {temperature_k: [280, 320], radius_mm: 1}`
+  makes two rows. At most 20,000 rows.
+- **References.** A row's `reference` values never reach the engine or the models. The report
+  compares the predictions with them, and `maxRmse` turns that into pass or fail. A row that has a
+  reference but no prediction fails the limit, so it cannot be met by leaving rows out.
+- **Report.** `<output>/inference.json` (`trech_ml_inference_v1`; default output
+  `build/inference/<name>`) lists each row with its predictions. `extrapolating` names the models
+  used outside their training range on that row, and `not_run` the models whose inputs were
+  missing. `grades` gives the error per output, also apart for rows inside and outside the training
+  range. `models` names each file with its SHA-256 and, for a stored one, the checkpoint and how it
+  was chosen.
+- **Provenance and reuse.** Each run gets its own directory, `<output>/runs/<key>`. The key covers
+  everything the predictions depend on: model bytes, row inputs, the `trech` binary, the driver
+  scenario and the [environment variables](#harvests-the-engine-runs-a-model-learns-from) that
+  change results. Running an unchanged job again reuses its run. If only a reference or a limit
+  changed, the run is reused and graded again. Older runs stay until you delete them.
+- **Checks.** The job stops if a stored file no longer has the bytes that were registered, or if the
+  engine loaded other bytes than the ones resolved. A failed run is kept as `<key>.failed`. Ctrl-C
+  removes the unfinished run and exits 130. In both cases the last report stays as it was.
+- **Exit code.** 0 when finished, 1 when a limit was missed. `--dry-run` prints the resolved models
+  and the command. `--inference <name>` picks one job of a file.
+
+Predictions are learned estimates, not Geant4 results. For example, the committed job
+[`observer_held_out.inference.js`](../../ml/inferences/observer_held_out.inference.js) applies the
+particle observer to 32 Geant4 measurements it never saw. The errors are 0.0074 (uncollided photon
+fraction) and 0.0068 (deposited energy fraction), and the job takes about a second.
+
+To decide whether a new checkpoint should replace the active one, define the same rows twice, once
+with `version` set to each, and compare the two reports before `trech-ml activate`.
+
+In Studio's **Models** dock, **New inference…** writes a template under `ml/inferences/`, the outline
+lists the models and rows, and **Infer ▶** runs the job. A job that misses its limit is reported as
+such, not as a crash.
+
 ## Validating a model
 
 `trech-ml validate <id|name>` (or `--validate` on `train`/`search`) runs the independent validator
@@ -588,6 +657,7 @@ node tools/ml/bin/trech-ml.cjs train ml/definitions/event_step_count.model.js [-
 node tools/ml/bin/trech-ml.cjs search ml/searches/event_step_count.search.js [--validate] [--dry-run]
 node tools/ml/bin/trech-ml.cjs validate event_step_count_search [--test-run DIR]... [--min-r2 0.5]
 node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--jobs N] [--dry-run] [--trech BIN] [--reuse-engine-change]
+node tools/ml/bin/trech-ml.cjs infer ml/inferences/observer_held_out.inference.js [--inference NAME] [--dry-run] [--trech BIN]
 node tools/ml/bin/trech-ml.cjs register data/cascade_demo/meso_response.json --name cascade_meso   # import
 node tools/ml/bin/trech-ml.cjs list --sort uses|recent|name|size
 node tools/ml/bin/trech-ml.cjs prune --roles candidate --unused-days 30 [--yes]
@@ -613,6 +683,12 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
   grid that renumbers runs (moved, not rerun) or drops them (kept as stale), a changed scenario,
   refusing a foreign directory, a failed run kept as `.failed`, a run a crash left `running`,
   dry run, and SIGTERM (exit 130, the unfinished run removed, the next harvest resumes).
+  Inference jobs ([`infer.test.js`](../../tools/ml/test/infer.test.js), same stand-in): malformed
+  descriptions, chaining, grading in and out of range, reuse and re-grading, missing inputs, stored
+  checkpoints (active, edited on disk), a model swapped while starting, failures and SIGTERM.
+- CTest `trech_ml_inference_engine` ([`infer_engine.cjs`](../../tools/ml/test/infer_engine.cjs)): the
+  committed observer job on the real engine meets its Geant4 references, is reused, and reports a
+  row far outside the training range and a row without an input.
 - CTest `trech_ml_registry_quickjs`: `trech inspect` of
   [`tests/fixtures/ml_registry/resolve_scenario.js`](../../tests/fixtures/ml_registry/resolve_scenario.js).
   The same library runs in QuickJS, resolves the active checkpoint via `TRECH_READ_JSON`, and
@@ -647,8 +723,9 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
   execution yet. Resuming sees the files the run's JavaScript included or read, the
   `trech` command's files, the models it loaded, the PubChem records it read (since
   2026-12-21) and the environment variables above (since 2026-12-23), not the shared libraries the binary loads (Geant4) or the Geant4 data sets: after
-  updating those, delete the runs or change the harvest. Inference jobs are not editable
-  descriptions yet.
+  updating those, delete the runs or change the harvest. Inference jobs share the last limit.
+- An inference job runs all its rows in one engine process on this machine, passes numbers only
+  (no sets of elements or time steps), and does not choose between rival models with its references.
 
 - Only `generic_surrogate_v1/v2/v3` JSON (+ TorchScript twin) checkpoints are stored. Stratifier,
   optics-ridge and other loader formats are not registered yet.

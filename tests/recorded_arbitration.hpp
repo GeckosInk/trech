@@ -1,8 +1,9 @@
 #pragma once
 
-// Checks of a RECORDED arbitration (trech_arbitration_record_v1, options.record_arbitration of
-// ctx.evolveField) against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen,
-// Trech.Methods.LastError and Trech.Methods.ErrorReading.
+// Checks of a RECORDED arbitration (trech_arbitration_record_v1: options.record_arbitration of
+// ctx.evolveField, record_arbitration of ctx.evolve, ctx.react, ctx.cascade and ctx.interact)
+// against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen, Trech.Methods.LastError,
+// Trech.Methods.ErrorReading and Trech.Methods.EvidenceStart.
 //
 // `records` are the calls of one deployment in order; `state` is the trech_method_arbiter_v1 state
 // that deployment was restored from, frozen. Shared by trech_field_evolution_cross_run (records of
@@ -29,6 +30,15 @@
 // The first call of a learning restore must choose as recorded (select_before_reference), and a
 // learning restore stepped through all calls is the control: `learningDiverges` counts the elements
 // it chose differently, so a reader sees whether learning would have changed anything.
+//
+// `checkLearning` is the other half: the records of a run that LEARNED from its first call.
+//  - replay: a new arbiter stepped through the calls chooses as recorded on every one;
+//  - reference_free: at calls spread over the run, an arbiter taught by the earlier calls only chooses
+//    the same without the call's own reference (select_before_reference);
+//  - evidence_start: the median prior is in use exactly until `evidence_calls` calls have separated
+//    the methods, counted here from the predictions and references (started_iff), and until then
+//    every element takes the lower median (choice_before_start);
+//  - unseen_needs_restore: no element of a run that learned its own laws is ever unseen.
 
 #include "trech/core/FormalLaws.hpp"
 #include "trech/ml/MethodArbiter.hpp"
@@ -289,6 +299,121 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
     agree("unseen.recorded_not_learned", "Trech.Methods.Unseen.choice_unseen", learnedGot, std::vector<double>(out.prior, 0.0));
     agree("unseen.recorded_fresh_choice", "Trech.Methods.Unseen.choice_unseen_fresh", freshGot, freshWant);
   }
+  return out;
+}
+
+struct LearningOutcome {
+  std::vector<trech::formal::LawCheck> checks;
+  std::size_t calls = 0, elements = 0, graded = 0;
+  std::size_t separating = 0;   // calls that told the methods apart
+  std::size_t priorCalls = 0;   // calls decided by the median prior
+  std::size_t learnedCalls = 0; // calls on which the learned policy was applied
+  std::string leader;           // on the last call
+};
+
+// Whether the call's methods have mean squared errors that differ above the squared floor
+// (EvidenceStart.Separates), over the elements some method predicts. Written apart from the engine.
+inline bool separates(const trech::ml::ArbitrationRecord& r) {
+  const auto& b = r.batch;
+  if (b.reference.empty() || !b.ranks) return false;
+  const std::size_t M = r.options.methods.size(), K = r.options.outputs;
+  double lo = std::numeric_limits<double>::infinity(), hi = 0.0;
+  bool any = false, chosenGraded = false;
+  for (std::size_t m = 0; m < M; ++m) {
+    double sum = 0.0, count = 0.0;
+    for (std::size_t e = 0; e < b.count; ++e) {
+      double square = 0.0;
+      for (std::size_t k = 0; k < K; ++k) {
+        const double d = b.predictions[(e * M + m) * K + k] - b.reference[e * K + k];
+        square += d * d;
+      }
+      if (!std::isfinite(square)) continue;
+      sum += square / static_cast<double>(K);
+      count += 1.0;
+      if (r.selection[e] == static_cast<int>(m)) chosenGraded = true;
+    }
+    if (count == 0.0) continue;
+    any = true;
+    lo = std::min(lo, sum / count);
+    hi = std::max(hi, sum / count);
+  }
+  const double floor = trech::ml::methodErrorFloor(b.scale, K);
+  return any && chosenGraded && hi - lo > floor * floor;
+}
+
+inline LearningOutcome checkLearning(const std::vector<trech::ml::ArbitrationRecord>& records) {
+  namespace formal = trech::formal;
+  using trech::ml::MethodArbiter;
+  LearningOutcome out;
+  const std::size_t T = records.size();
+  out.calls = T;
+  if (!T) return out;
+  out.leader = records.back().leader;
+  std::vector<std::size_t> probes;  // calls checked without their reference
+  for (std::size_t i = 0; i < 8; ++i) {
+    const std::size_t t = T > 1 ? i * (T - 1) / 7 : 0;
+    if (probes.empty() || probes.back() != t) probes.push_back(t);
+  }
+  std::vector<std::vector<double>> replay(T), blind(probes.size());
+  std::vector<std::function<void()>> jobs;
+  jobs.push_back([&] {
+    MethodArbiter one(records.front().options);
+    for (std::size_t t = 0; t < T; ++t) replay[t] = flat(one.step(records[t].batch));
+  });
+  for (std::size_t i = 0; i < probes.size(); ++i)
+    jobs.push_back([&, i] {
+      MethodArbiter one(records.front().options);
+      for (std::size_t t = 0; t < probes[i]; ++t) (void)one.step(records[t].batch);
+      auto batch = records[probes[i]].batch;
+      batch.reference.clear();
+      blind[i] = flat(one.step(batch));
+    });
+  std::vector<std::thread> threads;
+  std::vector<std::exception_ptr> errors(jobs.size());
+  for (std::size_t i = 0; i < jobs.size(); ++i)
+    threads.emplace_back([&, i] {
+      try { jobs[i](); } catch (...) { errors[i] = std::current_exception(); }
+    });
+  for (auto& t : threads) t.join();
+  for (const auto& e : errors) if (e) std::rethrow_exception(e);
+
+  std::vector<double> want, got, blindWant, blindGot, startGot, startWant, priorGot, priorWant, unseenGot;
+  std::size_t counted = 0;
+  for (std::size_t t = 0; t < T; ++t) {
+    const auto& r = records[t];
+    const auto recorded = flat(r.selection, r.learned, r.unseen);
+    want.insert(want.end(), recorded.begin(), recorded.end());
+    got.insert(got.end(), replay[t].begin(), replay[t].end());
+    const bool started = counted >= r.options.evidenceCalls;
+    startGot.push_back(r.policy == "candidate_median" ? 0.0 : 1.0);
+    startWant.push_back(started ? 1.0 : 0.0);
+    out.elements += r.batch.count;
+    out.graded += r.batch.reference.empty() ? 0 : 1;
+    out.priorCalls += r.policy == "candidate_median" ? 1 : 0;
+    out.learnedCalls += r.policy == "learned_domains" ? 1 : 0;
+    for (std::size_t e = 0; e < r.batch.count; ++e) {
+      unseenGot.push_back(r.unseen[e]);
+      if (started) continue;
+      priorGot.push_back(r.selection[e]);
+      priorWant.push_back(lowerMedian(r.batch, e, r.options.methods.size(), r.options.outputs));
+    }
+    if (separates(r)) ++counted;
+  }
+  out.separating = counted;
+  for (std::size_t i = 0; i < probes.size(); ++i) {
+    const auto& r = records[probes[i]];
+    const auto recorded = flat(r.selection, r.learned, r.unseen);
+    blindWant.insert(blindWant.end(), recorded.begin(), recorded.end());
+    blindGot.insert(blindGot.end(), blind[i].begin(), blind[i].end());
+  }
+  const auto agree = [&](const char* law, const char* lean, const std::vector<double>& a, const std::vector<double>& b) {
+    out.checks.push_back(formal::checkAgreement(law, lean, a, b, 0.0, 0.0));
+  };
+  agree("learning.recorded_replay", "", got, want);
+  agree("learning.recorded_reference_free", "Trech.Methods.Frozen.select_before_reference", blindGot, blindWant);
+  agree("evidence_start.recorded_started", "Trech.Methods.EvidenceStart.started_iff", startGot, startWant);
+  agree("evidence_start.recorded_prior", "Trech.Methods.EvidenceStart.choice_before_start", priorGot, priorWant);
+  agree("unseen.recorded_needs_restore", "Trech.Methods.Unseen.unseen_needs_restore", unseenGot, std::vector<double>(unseenGot.size(), 0.0));
   return out;
 }
 

@@ -515,6 +515,7 @@ load. Changing either after startup requires a restart.
   calls. A model in the same band that reads a rival's output before the band ends still reads
   the last writer. `__cascade.rival_arbitration` has the shape described under rival arbitration
   below (`fields` lists the shared outputs). `report_arbitration: true` adds `summary`.
+  `record_arbitration: true` adds the [choice's record](#recording-a-rival-choice).
   `ctx.predict` names a single model, so it has no rivals.
   To show an inferred observer quantity beside an independent reference in Studio's Scale
   ladder, emit a top-level `observer_comparisons` list (with the `__cascade` report anywhere in
@@ -1209,6 +1210,26 @@ how). [Method and limits](../../AGENTS/engine/solids/AGENTS.md)
   must label the result as learned.
   Strict mode returns `null`. Set `TRECH_DEBUG_LEARNER=1` to print per-call errors and split and
   merge statistics to stderr. See [output schema](output_schema.md#response-domain-learning-emits).
+
+### Recording a rival choice
+
+`record_arbitration: true` in the spec of `ctx.evolve`, `ctx.react` or `ctx.interact`, or in the
+options of `ctx.cascade`, makes the engine write down how it chose (since 2026-12-23). Each entry of
+`rival_arbitration.sets` then also carries:
+
+- `set`: the rival set's key, the one `ctx.arbitrationState` exports it under;
+- `arbitration_record` (`trech_arbitration_record_v1`): what the arbiter saw (every candidate's
+  predictions, the context, the reference if any) and what it chose for each element.
+
+Emit the result and the choice can be checked later against the arbiter's
+[proven laws](formal_laws.md#checking-the-choices-of-a-real-run). It changes no result. Records are
+large, one number per candidate, output and element, so leave it off in ordinary runs. For example:
+
+```js
+const facts = ctx.cascade(inputs, ["observer", "observer_first"],
+                          {reference: measured, record_arbitration: true});
+ctx.emit("rivals", facts.__cascade.rival_arbitration);
+```
 
 ### Arbitration state
 

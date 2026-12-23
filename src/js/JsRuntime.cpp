@@ -1414,6 +1414,10 @@ static JSValue jsHookCascade(JSContext* ctx, JSValueConst /*this_val*/, int argc
     JSValue rep = JS_GetPropertyStr(ctx, argv[2], "report_arbitration");
     reportArbitration = JS_ToBool(ctx, rep) > 0;
     JS_FreeValue(ctx, rep);
+    // `record_arbitration`: each set's report carries the batch its arbiter saw and its choice.
+    JSValue rec = JS_GetPropertyStr(ctx, argv[2], "record_arbitration");
+    rivalCall.record = JS_ToBool(ctx, rec) > 0;
+    JS_FreeValue(ctx, rec);
   }
   if (!rivalNames.empty() && (!rivalCall.reference.empty() || !state->cascadeRivalArbitration.empty())) {
     rivalCall.fieldNames = rivalNames;
@@ -2997,6 +3001,10 @@ static JSValue jsHookEvolve(JSContext* ctx, JSValueConst /*this_val*/, int argc,
     JSValue rep = JS_GetPropertyStr(ctx, spec, "report_arbitration");
     reportArbitration = JS_ToBool(ctx, rep) > 0;
     JS_FreeValue(ctx, rep);
+    // `record_arbitration`: each set's report carries the batch its arbiter saw and its choice.
+    JSValue rec = JS_GetPropertyStr(ctx, spec, "record_arbitration");
+    rivalCall.record = JS_ToBool(ctx, rec) > 0;
+    JS_FreeValue(ctx, rec);
   }
   if (request.routeByDomain && (!rivalCall.reference.empty() || !state->rivalArbitration.empty())) {
     for (const auto& field : request.fields) rivalCall.fieldNames.push_back(field.name);
@@ -4091,6 +4099,10 @@ static JSValue jsHookReact(JSContext* ctx, JSValueConst /*this_val*/, int argc,
     JSValue rep = JS_GetPropertyStr(ctx, spec, "report_arbitration");
     reportArbitration = JS_ToBool(ctx, rep) > 0;
     JS_FreeValue(ctx, rep);
+    // `record_arbitration`: each set's report carries the batch its arbiter saw and its choice.
+    JSValue rec = JS_GetPropertyStr(ctx, spec, "record_arbitration");
+    rivalCall.record = JS_ToBool(ctx, rec) > 0;
+    JS_FreeValue(ctx, rec);
   }
   // Optional `odds` {channel: [probability this step | null, per element]}: driven odds from
   // another engine method (a frozen learned-domain law) that replace the stages' final odds of
@@ -4866,7 +4878,7 @@ static JSValue jsHookInteract(JSContext* ctx, JSValueConst /*this_val*/,
   // contribution to that accumulating output (RivalArbitration.hpp).
   std::map<std::pair<std::size_t, std::size_t>, std::size_t> referenceRow;
   std::map<std::string, std::vector<double>> referenceValues;
-  bool reportArbitration = false;
+  bool reportArbitration = false, recordArbitration = false;
   nlohmann::json rivalReports = nlohmann::json::array();
   {
     JSValue ref = JS_GetPropertyStr(ctx, spec, "reference_pairs");
@@ -4912,6 +4924,10 @@ static JSValue jsHookInteract(JSContext* ctx, JSValueConst /*this_val*/,
     JSValue rep = JS_GetPropertyStr(ctx, spec, "report_arbitration");
     reportArbitration = JS_ToBool(ctx, rep) > 0;
     JS_FreeValue(ctx, rep);
+    // `record_arbitration`: each set's report carries the batch its arbiter saw and its choice.
+    JSValue rec = JS_GetPropertyStr(ctx, spec, "record_arbitration");
+    recordArbitration = JS_ToBool(ctx, rec) > 0;
+    JS_FreeValue(ctx, rec);
   }
   if (request.routeByDomain && (!referenceValues.empty() || !runtime->interactRivalArbitration.empty())) {
     const std::uint64_t seed = runtime->activeHookContext.seed;
@@ -4921,6 +4937,7 @@ static JSValue jsHookInteract(JSContext* ctx, JSValueConst /*this_val*/,
       trech::ml::RivalArbitration::Call call;
       call.fieldNames = outputs;
       call.seed = seed;
+      call.record = recordArbitration;
       if (!referenceValues.empty()) {
         const std::size_t F = outputs.size();
         call.reference.assign(pairs.size() * F, std::numeric_limits<double>::quiet_NaN());

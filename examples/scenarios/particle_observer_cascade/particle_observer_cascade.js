@@ -11,6 +11,8 @@ const events = TRECH_PARAMETER("events");
 const observerModel = TRECH_PARAMETER("observer_model") || "data/particle_observer/observer_response.json";
 const liftCheckpoint = TRECH_PARAMETER("lift_checkpoint");
 const liftAtomicModel = TRECH_PARAMETER("lift_atomic_model");
+// Validation companion: optionally grades a second trained observer (off by default).
+const rivalStudy = TRECH_CHECKS["particle_observer_cascade"].rivalSetup();
 if (liftAtomicModel && !liftCheckpoint) throw new Error("Atomic specialists require a hierarchy checkpoint");
 // Authored composition inventories only: these are not measured material
 // densities, molecular geometries, bond laws or response targets.
@@ -55,8 +57,9 @@ globalThis.TRECH_CONFIG = {
       {name: "particle_volume", scale: "meso", path: liftCheckpoint + "/particle_volume.json"}
     ] : [], liftAtomicModel ? [
       {name: "particle_atomic_specialists", scale: "atomic", path: liftAtomicModel}
-    ] : []),
-  hooks: {registered: ["onRunStart"], maxEmitsPerCallback: liftCheckpoint ? 3 : 2, maxEmitPayloadBytes: 65536}
+    ] : [], rivalStudy.models),
+  hooks: {registered: ["onRunStart"], maxEmitsPerCallback: (liftCheckpoint ? 3 : 2) + rivalStudy.emits,
+    maxEmitPayloadBytes: Math.max(65536, rivalStudy.payloadBytes)}
 };
 
 globalThis.TRECH_HOOKS = {
@@ -177,5 +180,6 @@ globalThis.TRECH_HOOKS = {
     ctx.emit("observer_prediction", prediction);
     ctx.emit("material_frame", TRECH_VIEWS.particle_observer_cascade.frame(
       globalThis.TRECH_HELPERS.observer, prediction));
+    TRECH_CHECKS["particle_observer_cascade"].gradeRivals(ctx);
   }
 };

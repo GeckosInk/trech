@@ -20,6 +20,12 @@ TRECH_PARAMETERS({
   lift_atomic_model: function() { return {type: "string", default: "",
     label: "Atomic specialists checkpoint", group: "Run",
     description: "Optional .pt module matching the hierarchy training manifest."}; },
+  rival_rows: function() { return {type: "string", default: "",
+    label: "Rival observer evidence", group: "Validation",
+    description: "Optional table of Geant4 tallies. The engine grades the default observer and the archived first-campaign one on it and learns which to use where (scripts/validate_observer_rivals.py)."}; },
+  rival_state: function() { return {type: "string", default: "",
+    label: "Rival choice to deploy", group: "Validation",
+    description: "Optional arbiter state exported by an earlier rival study, deployed frozen on rival_rows."}; },
   events: function() { return {type: "integer", default: 4096, min: 1, max: 1000000,
     label: "Independent Monte Carlo photons", group: "Run"}; }
 });

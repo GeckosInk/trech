@@ -504,7 +504,7 @@ score does. The rows come from the `.search.json` file the outcome names; when t
 the details say so. Only the first 200 candidates are listed.
 
 The **Models** dock (**Models** menu) lists the `ml/` definition files (`*.model.js`,
-`*.search.js`, `*.harvest.js`) in a JS editor. Each edit is re-inspected from the unsaved draft by
+`*.search.js`, `*.harvest.js`, `*.inference.js`) in a JS editor. Each edit is re-inspected from the unsaved draft by
 `tools/ml/bin/trech-ml.cjs`, so structure IDs, parameter counts, search candidates, a harvest's
 runs and errors with line numbers update while typing. Files changed on disk reload when the
 draft is clean; nothing is written until Save. **Train ▶ / Search ▶** run the CLI and stream its
@@ -514,7 +514,9 @@ runs already finished unless their scenario sources, the `trech` binary, a loade
 PubChem record or a result-changing environment variable changed since (it reruns those);
 **Stop** removes only the runs in progress. For a harvest file, **runs at once** sets how many
 engine processes run side by side, and **keep runs of a rebuilt engine** reuses runs made by an
-older `trech` binary. The
+older `trech` binary. **Infer ▶** applies models to the rows of an
+[inference job](../docs/inference/ml_models.md#inference-jobs-applying-models-to-a-table-of-inputs)
+and says whether it met its error limits. The
 checkpoint table shows every version with its role (final/best/candidate/intermediate),
 structure, recorded uses, last use, size, active/pinned state and carried accuracy, sortable by
 most used, recently used, name or size. It offers pin, activate, delete and **Free space…**

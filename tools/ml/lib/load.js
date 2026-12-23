@@ -65,7 +65,7 @@ function evaluate(file, options = {}) {
   };
   run(fs.readFileSync(LIB, 'utf8'), LIB);
   const ml = context.TRECH_ML;
-  const result = { file: filename, ok: true, definitions: [], searches: [], harvests: [], errors: [], logs, records, ml, context, timeout };
+  const result = { file: filename, ok: true, definitions: [], searches: [], harvests: [], inferences: [], errors: [], logs, records, ml, context, timeout };
   try {
     run(source, filename);
   } catch (error) {
@@ -76,8 +76,9 @@ function evaluate(file, options = {}) {
   result.definitions = declared.definitions;
   result.searches = declared.searches;
   result.harvests = declared.harvests || [];
-  if (result.ok && !result.definitions.length && !result.searches.length && !result.harvests.length) {
-    result.errors.push({ message: 'file declares no TRECH_ML.defineModel(...), TRECH_ML.defineSearch(...) or TRECH_ML.defineHarvest(...)', line: null, column: null, warning: true });
+  result.inferences = declared.inferences || [];
+  if (result.ok && !result.definitions.length && !result.searches.length && !result.harvests.length && !result.inferences.length) {
+    result.errors.push({ message: 'file declares no TRECH_ML.defineModel(...), TRECH_ML.defineSearch(...), TRECH_ML.defineHarvest(...) or TRECH_ML.defineInference(...)', line: null, column: null, warning: true });
   }
   return result;
 }
@@ -111,7 +112,7 @@ function summarize(loaded) {
     });
   });
   return { schema: 'trech_ml_inspection_v1', file: loaded.file, ok: loaded.ok && searches.every((s) => !s.candidate_error),
-    definitions: plain(loaded.definitions), searches, harvests: plain(loaded.harvests || []), errors: loaded.errors.concat(searches.filter((s) => s.candidate_error)
+    definitions: plain(loaded.definitions), searches, harvests: plain(loaded.harvests || []), inferences: plain(loaded.inferences || []), errors: loaded.errors.concat(searches.filter((s) => s.candidate_error)
       .map((s) => ({ message: s.candidate_error, line: null, column: null }))), logs: loaded.logs, records: loaded.records };
 }
 

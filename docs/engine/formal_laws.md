@@ -324,6 +324,29 @@ through `--formal-audit` ([law checks in run outputs](#law-checks-in-run-outputs
 `-DTRECH_ENABLE_LEAN_CHECK=ON` runs the same check as the CTest entry `trech_formal_lean_build`. More detail:
 [`formal/README.md`](../../formal/README.md).
 
+### Checking the choices of a real run
+
+The arbiter laws in the table above are also checked on what the engine recorded in real runs, not
+only on constructed cases. A run that sets `record_arbitration` stores each choice, and
+`test_formal_laws` replays the records from the saved arbiter state:
+
+```bash
+# Fields (ctx.evolveField), deployed from a saved state:
+build/rel/tests/test_formal_laws --recorded-arbitration <run>/trech_hook_emits.jsonl state.json
+# Rival operators (ctx.evolve, react, cascade, interact): a learning run, then a frozen deployment.
+build/rel/tests/test_formal_laws --recorded-rivals <learning>/trech_hook_emits.jsonl -
+build/rel/tests/test_formal_laws --recorded-rivals <deployed>/trech_hook_emits.jsonl state.json
+```
+
+On a **learning run** (`-` instead of a state) every record is replayed from a fresh arbiter. The
+replay must make the same choices, choose before it reads the call's reference, count the start of
+its evidence as proven, take the median prior before that start, and never call a context unseen.
+On a **frozen deployment** the laws of the frozen and the unseen rows apply: each choice depends on
+its own call alone, and references or call order change nothing. The CTest `trech_rival_records`
+covers all four operators and forges records that must fail. `trech_observer_rivals` does the same
+on the [particle observer's two models](../inference/particle_observer.md#two-trained-observers-as-rivals),
+the one scenario with rival operators so far.
+
 ## Get and update the sources
 
 The checkouts are shallow submodules that track upstream `master`:

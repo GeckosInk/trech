@@ -969,7 +969,7 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 
 - Status: ledger `operator_partial`, companion `experimental`.
 - Authored residual still forcing behaviour: While the glass comes apart the trapped steam and air expand without taking heat (p V^1.3 constant, from the headspace at the burst and the volume the engine reports swept).
-- Ledger note: The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; the pressure and temperature of the sealed water and its film on the glass are learned ctx.evolve assignments; ctx.evolveSolid (engine method) conducts heat, solves the stress under that pressure, cracks the glass, books the work of the pressure and moves the pieces. The oven film and the film of the steam and air on the glass are declared boundary conditions. ledger_events: the law acts only once the vessel has burst, about 340 events into the default run.
+- Ledger note: The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; the pressure and temperature of the sealed water and its film on the glass are learned ctx.evolve assignments; ctx.evolveSolid (engine method) conducts heat, solves the stress under that pressure, cracks the glass, books the work of the pressure and moves the pieces. The oven film and the film of the steam and air on the glass are declared boundary conditions. ledger_events: the law acts only once the vessel has burst, about 340 events into the default run. ledger_params: a hotter oven, a thinner wall and a coarser mesh burst it within about 100 events, so the ledger test stays short in a Debug build.
 - Inference sites: 4 (`cascade` 1, `evolve` 3) · law-shaped math: 5 · inference share: 44%
 - Embedded coefficients: 50 in 641 code lines (7.8/100) · top-level literals: 18 · geometry math: 15
 - Geant4 fact reads: 2 · seeded RNG draws: 0 · hooks: yes
@@ -1523,7 +1523,7 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 - Status: ledger `no_active_material_law`, companion `learned_geant4_transport_candidate`.
 - Ledger note: Learned atomic/nano/meso transport observables predicted before an independent MC run; no authored material-state evolution. Proxy domains, held-out model accuracy and candidate promotion remain separate inference validation requirements.
 - Inference sites: 5 (`predict` 1, `cascade` 2, `evolve` 1, `lift` 1) · law-shaped math: 5 · inference share: 50%
-- Embedded coefficients: 0 in 241 code lines (0.0/100) · top-level literals: 0 · geometry math: 0
+- Embedded coefficients: 0 in 244 code lines (0.0/100) · top-level literals: 0 · geometry math: 0
 - Geant4 fact reads: 3 · seeded RNG draws: 0 · hooks: yes
 - Inherited from modules: `js/trech_molecular_particle.js` — 2 inference / 2 law-shaped / 0 coefficients
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`, `data/particle_molecule/response.js`

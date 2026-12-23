@@ -1,7 +1,8 @@
 # ML model definitions
 
-JavaScript definitions of learned models (`*.model.js`), structure searches (`*.search.js`) and
-harvests of the engine runs they learn from (`*.harvest.js`), run and managed with `node tools/ml/bin/trech-ml.cjs` and editable live in Studio's **Models**
+JavaScript definitions of learned models (`*.model.js`), structure searches (`*.search.js`),
+harvests of the engine runs they learn from (`*.harvest.js`) and inference jobs that apply them
+(`*.inference.js`), run and managed with `node tools/ml/bin/trech-ml.cjs` and editable live in Studio's **Models**
 dock. Contract, store layout and honesty rules: [`docs/inference/ml_models.md`](../docs/inference/ml_models.md).
 
 | Path | Content |
@@ -9,6 +10,7 @@ dock. Contract, store layout and honesty rules: [`docs/inference/ml_models.md`](
 | `definitions/` | fixed-structure models (`TRECH_ML.defineModel`) |
 | `searches/` | structure searches (`TRECH_ML.defineSearch`) |
 | `harvests/` | training-data runs (`TRECH_ML.defineHarvest`): a scenario, a grid of its values, seeds |
+| `inferences/` | models applied to a table of inputs (`TRECH_ML.defineInference`), graded when rows carry references |
 | `shared/` | host-neutral helpers included by definitions (column lists, run sets) |
 
 Checkpoints are written to the store (`$TRECH_MODEL_STORE` or `build/model_store/`), never here.

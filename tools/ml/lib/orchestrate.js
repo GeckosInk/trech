@@ -58,6 +58,50 @@ function harvestArgs(harvest, run, { scenario, output }) {
 
 const HARVEST_RUN_FILE = 'harvest_run.json';
 const HARVEST_MANIFEST_FILE = 'harvest_manifest.json';
+// The scenario `trech-ml infer` runs, and the files an inference job leaves.
+const INFERENCE_DRIVER = path.resolve(__dirname, '..', 'engine', 'inference_job.js');
+const INFERENCE_RUN_FILE = 'inference_run.json';
+const INFERENCE_REPORT_FILE = 'inference.json';
+
+// The predictions of a finished inference run, in row order, from its hook emits.
+function inferenceRows(runDir, count) {
+  const rows = new Array(count).fill(null);
+  for (const line of fs.readFileSync(path.join(runDir, 'trech_hook_emits.jsonl'), 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const emit = JSON.parse(line);
+    if (emit.tag === 'inference_row' && emit.payload && Number.isInteger(emit.payload.row)) rows[emit.payload.row] = emit.payload;
+  }
+  const lost = rows.findIndex((r) => !r);
+  if (lost >= 0) throw new Error('the engine returned no result for row ' + lost + ' of ' + count);
+  return rows;
+}
+
+// Predictions against the job's reference values, per output. Rows the models extrapolated on are
+// graded too, and also counted apart, because an in-domain error says nothing about them.
+function gradeInference(rows, maxRmse) {
+  const grades = {};
+  for (const row of rows) for (const [key, reference] of Object.entries(row.reference || {})) {
+    const g = grades[key] = grades[key] || { references: 0, graded: 0, errors: [], outside: [] };
+    g.references += 1;
+    if (row.predicted[key] === undefined) continue;
+    g.graded += 1;
+    (row.extrapolating.length ? g.outside : g.errors).push(row.predicted[key] - reference);
+  }
+  const rmse = (list) => list.length ? Math.sqrt(list.reduce((sum, e) => sum + e * e, 0) / list.length) : null;
+  for (const [key, g] of Object.entries(grades)) {
+    const all = g.errors.concat(g.outside);
+    const limit = maxRmse[key] === undefined ? null : maxRmse[key];
+    const value = rmse(all);
+    grades[key] = { references: g.references, graded: g.graded, rmse: value,
+      mean_error: all.length ? all.reduce((sum, e) => sum + e, 0) / all.length : null,
+      max_abs_error: all.length ? all.reduce((most, e) => Math.max(most, Math.abs(e)), 0) : null,
+      in_domain: { rows: g.errors.length, rmse: rmse(g.errors) }, extrapolating: { rows: g.outside.length, rmse: rmse(g.outside) },
+      max_rmse: limit,
+      // A reference the models could not predict fails a limit: it must not be met by leaving rows out.
+      status: limit === null ? 'ungated' : g.graded === g.references && value <= limit ? 'pass' : 'fail' };
+  }
+  return grades;
+}
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
@@ -937,6 +981,132 @@ class Orchestrator {
       message: harvest.name + ': ' + manifest.ran + ' run(s) ran, ' + manifest.reused + ' reused' });
     return manifest;
   }
+  // The model files an inference job loads, each with its bytes' SHA-256 and where it came from.
+  _inferenceModels(job) {
+    let index = null;
+    return job.models.map((m) => {
+      if (m.path !== null) {
+        const file = path.resolve(this.root, m.path);
+        if (!fs.existsSync(file)) throw new Error('inference ' + job.name + ': model file ' + m.path + ' not found');
+        return this._loadable({ name: m.name, scale: m.scale, source: 'file' }, file);
+      }
+      index = index || this.store.read();
+      const c = this.store.ml.resolve(index, m.model, { version: m.version === null ? undefined : m.version, structure_id: m.structure_id || undefined });
+      const stored = c.files.find((f) => f.format === m.format);
+      if (!stored) throw new Error('inference ' + job.name + ': checkpoint ' + c.id + ' has no ' + m.format + ' file');
+      const scale = m.scale || c.scale;
+      if (!scale) throw new Error('inference ' + job.name + ': checkpoint ' + c.id + ' records no scale; give models[].scale');
+      const entry = this._loadable({ name: m.name, scale, source: 'registry', checkpoint: c.id, version: c.version, resolved_by: c.resolved_by,
+        role: c.role, structure_id: c.structure_id, validation: c.validation ? c.validation.status : null }, path.join(this.store.dir, stored.path));
+      if (entry.sha256 !== stored.sha256) throw new Error('inference ' + job.name + ': ' + c.id + ' on disk is not the file that was registered (trech-ml verify)');
+      return entry;
+    });
+  }
+
+  _loadable(entry, file) {
+    const relative = path.relative(this.root, file);
+    const sidecar = file + '.io.json';
+    return Object.assign(entry, { path: relative.startsWith('..') ? file : relative, sha256: cachedSha(file) },
+      file.endsWith('.pt') && fs.existsSync(sidecar) ? { io_sidecar_sha256: cachedSha(sidecar) } : {});
+  }
+
+  // What an inference job would run: its models resolved to files, and the engine command. A run's
+  // directory is named after everything its predictions depend on (model bytes, row inputs, the
+  // engine, the driver scenario, the environment), so an unchanged job is reused and a changed one
+  // never overwrites an earlier result.
+  inferencePlan(job) {
+    const models = this._inferenceModels(job);
+    const engine = engineIdentity(this.trech, this.root);
+    const environment = engineEnvironment(this.root);
+    const prepared = { schema: 'trech_ml_inference_job_v1', name: job.name,
+      models: models.map((m) => ({ name: m.name, scale: m.scale, path: m.path })), rows: job.rows.map((r) => r.inputs) };
+    const key = this.store.ml.fnv1a64(this.store.ml.canonical({ models: models.map((m) => [m.name, m.scale, m.sha256, m.io_sidecar_sha256 || null]),
+      rows: prepared.rows, engine, environment, driver: cachedSha(INFERENCE_DRIVER) }));
+    const dir = path.join(path.resolve(this.root, job.output), 'runs', key);
+    const args = ['run', INFERENCE_DRIVER, '--strict-config', '--output', dir, '--param', 'job=' + JSON.stringify(path.join(dir, 'job.json'))];
+    return { name: job.name, inference_hash: job.inference_hash, output: job.output, rows: job.rows.length, models, key,
+      dir: path.relative(this.root, dir), command: this.trech.concat(args), engine, environment, prepared, args };
+  }
+
+  // Run an inference job: one `trech run` over every row, then `<output>/inference.json` with the
+  // predictions, how far each row lies outside what the models were trained on, the models'
+  // identities, and the errors against the job's references. A cancelled run is removed and a
+  // failed one kept as `<dir>.failed`; both leave the last report as it was.
+  async infer(job, { sourceFile = null } = {}) {
+    const plan = this.inferencePlan(job);
+    const dir = path.resolve(this.root, plan.dir);
+    const markerFile = path.join(dir, INFERENCE_RUN_FILE);
+    const known = readJson(markerFile);
+    const reused = !!(known && known.status === 'complete' && known.key === plan.key);
+    if (!reused) {
+      this._checkCancelled();
+      if (fs.existsSync(dir) && !(known && known.key === plan.key)) throw new Error('inference ' + job.name + ': ' + plan.dir + ' exists and is not a run of this job; move it or change output');
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      const marker = (status, extra = {}) => fs.writeFileSync(markerFile, JSON.stringify(Object.assign({ schema: 'trech_ml_inference_run_v1', status,
+        inference: job.name, key: plan.key, models: plan.models, rows: plan.rows, engine: plan.engine, environment: plan.environment,
+        command: plan.command, started_at: startedAt }, extra), null, 2) + '\n');
+      const startedAt = this.now().toISOString();
+      marker('running');
+      fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(plan.prepared) + '\n');
+      this.emit({ event: 'progress', done: 0, total: 1, message: job.name + ': ' + plan.rows + ' row(s) through ' + plan.models.map((m) => m.checkpoint || m.path).join(', ') });
+      const result = await runProcess(this.trech, plan.args, { cwd: this.root, signal: this.signal,
+        onLine: (line) => this.emit({ event: 'trech', run: job.name, line }) });
+      if (this._wasCancelled(result)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw new JobCancelled('inference ' + job.name + ' cancelled; its last report is unchanged');
+      }
+      try {
+        if (result.code !== 0) throw new Error('trech exit ' + result.code + ':\n' + result.tail.slice(-1500));
+        inferenceRows(dir, plan.rows);
+        // The engine must have loaded exactly the bytes resolved above.
+        const loaded = new Map(((provenanceInputs(dir) || {}).models || []).map((m) => [m.name, m]));
+        for (const m of plan.models) {
+          const got = loaded.get(m.name);
+          if (!got) throw new Error('the engine did not load model ' + m.name + ' (' + m.path + ')');
+          if (got.sha256 !== m.sha256 || (got.io_sidecar_sha256 || null) !== (m.io_sidecar_sha256 || null))
+            throw new Error('model ' + m.name + ' changed while the job was starting');
+        }
+      } catch (error) {
+        const failed = dir + '.failed';
+        marker('failed', { error: error.message, finished_at: this.now().toISOString() });
+        fs.rmSync(failed, { recursive: true, force: true });
+        fs.renameSync(dir, failed);
+        throw new Error('inference ' + job.name + ' failed, kept in ' + path.relative(this.root, failed) + ': ' + error.message);
+      }
+      marker('complete', { config_hash: provenanceConfigHash(dir), finished_at: this.now().toISOString() });
+      if (plan.models.some((m) => m.source === 'registry')) this.store.touchRun(dir);
+    }
+    const rows = inferenceRows(dir, plan.rows).map((result, i) => {
+      const trace = result.cascade ? result.cascade.trace : [];
+      const missing = {};
+      for (const stage of trace) if (!stage.ran) missing[stage.model] = stage.missingInputs;
+      return Object.assign({}, job.rows[i], { predicted: result.values, extrapolating: trace.filter((s) => s.ran && !s.inDomain).map((s) => s.model) },
+        Object.keys(missing).length ? { not_run: missing } : {});
+    });
+    const grades = gradeInference(rows, job.max_rmse);
+    const report = { schema: 'trech_ml_inference_v1', name: job.name, description: job.description, definition_file: sourceFile,
+      inference_hash: job.inference_hash, run: Object.assign({ dir: plan.dir, key: plan.key, reused }, { config_hash: provenanceConfigHash(dir) }),
+      engine: plan.engine, environment: plan.environment, models: plan.models,
+      summary: { rows: rows.length, incomplete: rows.filter((r) => r.not_run).length, extrapolating: rows.filter((r) => r.extrapolating.length).length },
+      grades, status: Object.values(grades).some((g) => g.status === 'fail') ? 'fail' : Object.values(grades).some((g) => g.status === 'pass') ? 'pass' : 'ungated',
+      written_at: this.now().toISOString(), rows };
+    const file = path.resolve(this.root, job.output, INFERENCE_REPORT_FILE);
+    const staged = file + '.' + process.pid + '.tmp';
+    fs.writeFileSync(staged, JSON.stringify(report, null, 2) + '\n');
+    fs.renameSync(staged, file);
+    if (report.summary.incomplete) this.emit({ event: 'warning', message: job.name + ': ' + report.summary.incomplete + ' of ' + rows.length +
+      ' row(s) lack inputs a model needs (see not_run in the report)' });
+    this.emit({ event: 'inferred', name: job.name, status: report.status, reused, report: path.relative(this.root, file), message: inferenceLine(report) });
+    return report;
+  }
+}
+
+function inferenceLine(report) {
+  return report.name + ': ' + report.summary.rows + ' row(s)' + (report.run.reused ? ' (reused)' : '') +
+    (report.summary.extrapolating ? ', ' + report.summary.extrapolating + ' outside the training range' : '') +
+    Object.entries(report.grades).map(([key, g]) => '; ' + key + ' RMSE ' + (g.rmse === null ? 'n/a' : g.rmse.toPrecision(3)) +
+      (g.max_rmse === null ? '' : ' (limit ' + g.max_rmse + ': ' + g.status + ')')).join('');
 }
 
 // The weights block of an exported model: v1 `layers`, v2 `network.layers`, v3 `network`.
@@ -957,4 +1127,5 @@ function instantiate(loaded, search, structure) {
 
 module.exports = { Orchestrator, JobCancelled, trainerArgs, evolvoArgs, pythonCommand, trechCommand, harvestArgs, provenanceSources,
   provenanceInputs, engineIdentity, repoRoot, expandRuns,
-  provenanceConfigHash, HARVEST_RUN_FILE, HARVEST_MANIFEST_FILE };
+  provenanceConfigHash, HARVEST_RUN_FILE, HARVEST_MANIFEST_FILE,
+  gradeInference, inferenceLine, INFERENCE_DRIVER, INFERENCE_RUN_FILE, INFERENCE_REPORT_FILE };

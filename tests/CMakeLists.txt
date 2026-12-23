@@ -34,6 +34,11 @@ target_link_libraries(test_js_runtime PRIVATE trech_js)
 target_compile_definitions(test_js_runtime PRIVATE TRECH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME trech_js_runtime COMMAND test_js_runtime)
 
+# The rival-operator choices recorded by the four batched operators, against the arbiter's laws.
+add_executable(test_rival_records test_rival_records.cpp)
+target_link_libraries(test_rival_records PRIVATE trech_js)
+add_test(NAME trech_rival_records COMMAND test_rival_records)
+
 # Observation-only engine trace: attribution, scenario reports, summary, no physics change.
 add_executable(test_engine_trace test_engine_trace.cpp)
 target_link_libraries(test_engine_trace PRIVATE trech_js)
@@ -285,6 +290,14 @@ if (Python3_Interpreter_FOUND)
     NAME trech_particle_observer
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_particle_observer.py
   )
+  # Two trained observers, stored Geant4 evidence: learn which to use, deploy it frozen on other
+  # conditions, and check both runs' records against the arbiter's laws.
+  add_test(
+    NAME trech_observer_rivals
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/validate_observer_rivals.py
+      --binary $<TARGET_FILE:trech> --law-checker $<TARGET_FILE:test_formal_laws>
+      --out ${CMAKE_CURRENT_BINARY_DIR}/observer_rivals
+  )
   add_test(
     NAME trech_validation_pairs
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_validation_pairs.py
@@ -440,6 +453,12 @@ if (TRECH_SPECTRA_NODE_EXECUTABLE)
   file(GLOB TRECH_ML_JS_TESTS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/ml/test/*.test.js")
   add_test(NAME trech_ml_models_js COMMAND "${TRECH_SPECTRA_NODE_EXECUTABLE}" --test ${TRECH_ML_JS_TESTS})
   set_tests_properties(trech_ml_models_js PROPERTIES TIMEOUT 300)
+  # `trech-ml infer` on this build's engine: the committed observer job and its Geant4 references.
+  if (TRECH_ENABLE_GEANT4)
+    add_test(NAME trech_ml_inference_engine COMMAND "${TRECH_SPECTRA_NODE_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tools/ml/test/infer_engine.cjs" "$<TARGET_FILE:trech>")
+    set_tests_properties(trech_ml_inference_engine PROPERTIES TIMEOUT 300)
+  endif()
 endif()
 # The same library inside the QuickJS host: TRECH_READ_JSON registry resolution + conflict refusal.
 if (TRECH_ENABLE_GEANT4)
@@ -616,7 +635,7 @@ if (TRECH_ENABLE_V8)
   add_test(NAME trech_js_engine_parity COMMAND test_js_engine_parity)
   # The engine-neutral JavaScript suites again, on V8 (TRECH_JS_ENGINE selects the engine of
   # every default-constructed JsRuntime).
-  foreach(_trech_js_suite IN ITEMS js_runtime lab_script_host deterministic_math scenario_bundle
+  foreach(_trech_js_suite IN ITEMS js_runtime rival_records lab_script_host deterministic_math scenario_bundle
           scenario_helpers geometry_generators)
     add_test(NAME trech_${_trech_js_suite}_v8 COMMAND test_${_trech_js_suite})
     set_tests_properties(trech_${_trech_js_suite}_v8 PROPERTIES ENVIRONMENT "TRECH_JS_ENGINE=v8")

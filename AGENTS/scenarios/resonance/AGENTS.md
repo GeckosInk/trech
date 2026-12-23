@@ -84,3 +84,21 @@ iterations (38 s and 4.2 GB at 96³). So with about as many samples as the koosh
 solver reaches the coverage limit, and the kooshball's 0.010–0.014 is its sampling's loss. The
 lead over the noisy Cartesian image at small grids is noise (1.7× more samples at one
 per-sample level, plus the discrepancy stop); noise-free it stays at or below Cartesian.
+
+`--stack-of-spirals-size` (2026-12-23, `spiral_encoding`, `stack_of_spirals_encoding`): slew-limited
+Archimedean interleaves on the same partitions. Limits are in `SPIRAL` (120 T/m/s, 5 ms readout);
+the amplitude limit is the Cartesian readout gradient, so one dwell never exceeds 1/FOV. The speed
+profile integrates v dv/ds = sqrt(slew² − (v²κ)²) along the arm (from rest at the centre), and
+interleaves are added until the readout fits. Weights are k-space areas (arm spacing × tangential
+path per dwell); they sum to the disc. `stack_comparison(shape, …)` is the shared comparison of both
+stacks. A spiral readout has no n + 1 samples, so pass `grid=n` to `acquire_radial_3d` and
+`radial_noise_sigma`, or the receiver noise takes the wrong scale. Iterative / Cartesian /
+cylinder: 16³ 0.977 / 0.976 / 0.976, 24³ 0.970 / 0.973 / 0.969, 48³ 0.988 / 0.986 / 0.989, 64³
+0.986 / 0.987 / 0.989, 96³ 0.987 / 0.988 / 0.990 in 3–4 iterations, with 1, 2, 6, 11 and 24
+interleaves per partition. The object has no off-resonance, which favours long spiral readouts.
+
+`--partition-rotation golden` turns partition q by q golden angles (π/φ for spokes, 2π/φ for
+interleaves) and `--stack-acceleration R` keeps 1/R of the shots; both apply to either stack. Golden
+rotation gains 0.002–0.003 on undersampled stars and nothing at R = 1. On undersampled spirals it is
+mixed (48³: −0.016 at R = 2, +0.135 at R = 3). A golden fraction of the arm gap was tried and did no
+better.

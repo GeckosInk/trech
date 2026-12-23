@@ -165,8 +165,9 @@ class ModelsPanel(QWidget):
         new_model = QPushButton("New model…"); new_model.clicked.connect(lambda: self.create_definition("model"))
         new_search = QPushButton("New search…"); new_search.clicked.connect(lambda: self.create_definition("search"))
         new_harvest = QPushButton("New harvest…"); new_harvest.clicked.connect(lambda: self.create_definition("harvest"))
+        new_inference = QPushButton("New inference…"); new_inference.clicked.connect(lambda: self.create_definition("inference"))
         file_bar = QHBoxLayout(); file_bar.addWidget(QLabel("Definitions (ml/)")); file_bar.addStretch(1)
-        file_bar.addWidget(new_model); file_bar.addWidget(new_search); file_bar.addWidget(new_harvest)
+        file_bar.addWidget(new_model); file_bar.addWidget(new_search); file_bar.addWidget(new_harvest); file_bar.addWidget(new_inference)
         self.editor = _JsEditor()
         self.editor.setFont(QFont("Menlo", 11))
         self.editor.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -323,18 +324,18 @@ class ModelsPanel(QWidget):
                 self.files.blockSignals(False)
         for option in (self.harvest_jobs, self.keep_engine_runs):
             option.setVisible(definition_kind(path) == "harvest")
-        self.run_button.setText({"search": "Search ▶", "harvest": "Harvest ▶"}.get(definition_kind(path) or "", "Train ▶"))
+        self.run_button.setText({"search": "Search ▶", "harvest": "Harvest ▶", "inference": "Infer ▶"}.get(definition_kind(path) or "", "Train ▶"))
         self._update_buttons()
         self._schedule_inspect(immediate=True)
 
     def create_definition(self, kind: str, name: Optional[str] = None) -> Optional[Path]:
         if name is None:
-            label = "Harvest name" if kind == "harvest" else "Model name"
+            label = {"harvest": "Harvest name", "inference": "Inference job name"}.get(kind, "Model name")
             name, ok = QInputDialog.getText(self, f"New {kind} definition", f"{label} (letters, digits, _ . -):")
             if not ok or not name.strip():
                 return None
         name = name.strip()
-        folder = self.ml_root / {"search": "searches", "harvest": "harvests"}.get(kind, "definitions")
+        folder = self.ml_root / {"search": "searches", "harvest": "harvests", "inference": "inferences"}.get(kind, "definitions")
         path = folder / f"{name}.{kind}.js"
         if path.exists():
             self.validation.setText(f"{path.relative_to(self.repo_root)} already exists.")
@@ -450,6 +451,17 @@ class ModelsPanel(QWidget):
                                        f"seed {r.get('seed')}"])
             self.outline.addTopLevelItem(item)
             item.setExpanded(True)
+        for j in inspection.inferences:
+            item = QTreeWidgetItem([f"inference {j.get('name')}", str(j.get("output")), str(j.get("inference_hash")),
+                                    f"{len(j.get('rows') or [])} rows"])
+            for m in j.get("models") or []:
+                source = m.get("path") or f"{m.get('model')}" + (f" v{m['version']}" if m.get("version") else "")
+                QTreeWidgetItem(item, ["model " + str(m.get("name")), source, str(m.get("scale") or "scale from the checkpoint"), ""])
+            for r in (j.get("rows") or [])[:200]:
+                QTreeWidgetItem(item, ["row " + str(r.get("id") or r.get("index")), json.dumps(r.get("inputs"), sort_keys=True), "",
+                                       "graded" if r.get("reference") else ""])
+            self.outline.addTopLevelItem(item)
+            item.setExpanded(True)
         for s in inspection.searches:
             item = QTreeWidgetItem([f"search {s.get('name')}", f"{s.get('strategy')} · objective {s.get('objective')}", "",
                                     f"{len(s.get('candidates') or [])} candidates"])
@@ -506,6 +518,10 @@ class ModelsPanel(QWidget):
                 lines.append(f"harvest {h['name']}: {len(h['runs'])} runs → {h['output']}")
                 lines += [f"  {r['name']}  " + " ".join(r["command"]) for r in h["runs"]]
             return "\n".join(lines)
+        if command == "infer":
+            return "\n".join(f"inference {p['name']}: {p['rows']} rows → {p['output']}\n" +
+                             "".join(f"  {m['scale']}  {m['name']}  {m.get('checkpoint') or m['path']}\n" for m in p["models"]) +
+                             "  " + " ".join(p["command"]) for p in plan)
         lines = []
         for s in plan:
             lines.append(f"search {s['name']}: {len(s['candidates'])} candidates")
@@ -793,7 +809,7 @@ class ModelsPanel(QWidget):
         has_file = self._path is not None
         running = self.job.is_running()
         valid = self.inspection is not None and self.inspection.ok and (self.inspection.definitions or self.inspection.searches
-                                                                        or self.inspection.harvests)
+                                                                        or self.inspection.harvests or self.inspection.inferences)
         self.save_button.setEnabled(has_file and self.is_dirty())
         self.revert_button.setEnabled(has_file and self.is_dirty())
         self.run_button.setEnabled(has_file and bool(valid) and not running)

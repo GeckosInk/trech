@@ -373,3 +373,7 @@ its own `*.build_record.json` written by `tools/torch/publish_domain_learner.py`
   real C++ inference/replay/strict behavior, engine-carried RMSE and independent MC fractions,
   preserving sparse-coverage warnings. Failed scientific gates return failure separately from
   software checks. No experimental measurement accuracy follows from this Geant4 reference.
+  [`scripts/validate_observer_rivals.py`](../../../scripts/validate_observer_rivals.py) (CTest
+  `trech_observer_rivals`) grades how the engine chooses between the two trained observers on stored
+  Geant4 rows and checks the recorded choices with `test_formal_laws`. It fails on a broken run or
+  law; the lost accuracy on held-out rows fails only under `--require-gain`.

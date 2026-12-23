@@ -90,6 +90,10 @@ nlohmann::json RivalArbitration::arbitrate(std::vector<RivalCandidates>& sets, c
     reports.push_back({{"models", rc.members}, {"fields", entry.fields}, {"elements", n}, {"graded", graded},
                        {"applied", apply}, {"policy", r.policy}, {"leader", r.leader}, {"selected", selected},
                        {"call_rmse", callRmse}, {"arbitrated_rmse", r.arbitratedRmse}, {"oracle_rmse", r.oracleRmse}});
+    if (call.record) {
+      reports.back()["set"] = key;  // the set's key in exportState
+      reports.back()["arbitration_record"] = arbitrationRecordToJson(entry.arbiter->options(), b, r);
+    }
   }
   return reports;
 }

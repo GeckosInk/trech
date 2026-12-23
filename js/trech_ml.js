@@ -26,6 +26,8 @@ globalThis.TRECH_ML = (function () {
   const HARVEST_SCHEMA = "trech_ml_harvest_definition_v1";
   const PARAM_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
   const MAX_HARVEST_RUNS = 4096;
+  const INFERENCE_SCHEMA = "trech_ml_inference_definition_v1";
+  const MAX_INFERENCE_ROWS = 20000;
   const SCALES = ["atomic", "nano", "micro", "meso", "macro"];
   const FAMILIES = ["linear", "mlp", "deepsets", "mpnn"];
   // Permutation-invariant set networks (generic_surrogate_v3): the flat inputs are `elements`
@@ -47,7 +49,7 @@ globalThis.TRECH_ML = (function () {
   const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
   const COLUMN_PATTERN = /^[A-Za-z_][A-Za-z0-9_.:/-]{0,127}$/;
 
-  let declared = { definitions: [], searches: [], harvests: [] };
+  let declared = { definitions: [], searches: [], harvests: [], inferences: [] };
 
   function fail(where, message) {
     throw new Error("TRECH_ML " + where + ": " + message);
@@ -1021,6 +1023,37 @@ globalThis.TRECH_ML = (function () {
     return entry;
   }
 
+  // {name: value | [values...]} as axes in sorted key order; an array is an axis, anything else one
+  // fixed value. `gridPoints` lists every combination, the last key varying fastest.
+  function gridAxes(where, label, values, pattern, what) {
+    if (!isObject(values)) fail(where, label + " must map " + what + " names to a value or an array of values (an axis)");
+    return Object.keys(values).sort().map(function (key) {
+      if (!pattern.test(key)) fail(where, label + " has an invalid " + what + " name " + JSON.stringify(key));
+      const value = values[key];
+      if (value === undefined || typeof value === "function") fail(where, label + "." + key + " must be a JSON value");
+      const list = Array.isArray(value) ? value : [value];
+      if (!list.length) fail(where, label + "." + key + " is an empty axis");
+      list.forEach(function (v) {
+        if (v === undefined || typeof v === "function" || (typeof v === "number" && !Number.isFinite(v)))
+          fail(where, label + "." + key + " holds a value JSON cannot carry: " + String(v));
+      });
+      return { key: key, values: JSON.parse(JSON.stringify(list)) };
+    });
+  }
+  function gridPoints(axes) {
+    return axes.reduce(function (points, axis) {
+      const next = [];
+      points.forEach(function (point) {
+        axis.values.forEach(function (value) {
+          const wider = Object.assign({}, point);
+          wider[axis.key] = value;
+          next.push(wider);
+        });
+      });
+      return next;
+    }, [{}]);
+  }
+
   // A harvest: the `trech run` jobs that produce training data, as an editable description.
   // `params` maps each typed scenario value (TRECH_VALUE, passed as --param name=<json>) to a fixed
   // value or, when it is an array, an axis; the grid is every combination (keys in sorted order,
@@ -1037,21 +1070,7 @@ globalThis.TRECH_ML = (function () {
     if (typeof spec.scenario !== "string" || !spec.scenario.length) fail(where, "scenario must be a scenario file path (repository-relative)");
     const output = spec.output === undefined ? "build/harvest/" + spec.name : spec.output;
     if (typeof output !== "string" || !output.length) fail(where, "output must be a directory path (repository-relative)");
-    const params = spec.params === undefined ? {} : spec.params;
-    if (!isObject(params)) fail(where, "params must map scenario value names to a value or an array of values (an axis)");
-    const keys = Object.keys(params).sort();
-    const axes = keys.map(function (key) {
-      if (!PARAM_PATTERN.test(key)) fail(where, "params has an invalid scenario value name " + JSON.stringify(key));
-      const value = params[key];
-      if (value === undefined || typeof value === "function") fail(where, "params." + key + " must be a JSON value");
-      const values = Array.isArray(value) ? value : [value];
-      if (!values.length) fail(where, "params." + key + " is an empty axis");
-      values.forEach(function (v) {
-        if (v === undefined || typeof v === "function" || (typeof v === "number" && !Number.isFinite(v)))
-          fail(where, "params." + key + " holds a value JSON cannot carry: " + String(v));
-      });
-      return { key: key, values: JSON.parse(JSON.stringify(values)) };
-    });
+    const axes = gridAxes(where, "params", spec.params === undefined ? {} : spec.params, PARAM_PATTERN, "scenario value");
     const seeds = spec.seeds === undefined ? [1] : spec.seeds;
     if (!Array.isArray(seeds) || !seeds.length || seeds.some(function (x) { return !Number.isInteger(x) || x < 0; }))
       fail(where, "seeds must be a non-empty array of non-negative integers");
@@ -1064,25 +1083,16 @@ globalThis.TRECH_ML = (function () {
     const width = Math.max(3, String(total - 1).length);
     const base = output.replace(/\/+$/, "");
     const runs = [];
-    const point = {};
-    const walk = function (depth) {
-      if (depth === axes.length) {
-        for (const seed of seeds) {
-          const index = runs.length;
-          const name = spec.name + "-" + String(index).padStart(width, "0");
-          const fixed = JSON.parse(JSON.stringify(point));
-          const identity = { scenario: spec.scenario, params: fixed, seed: seed, events: events, refinement: refinement };
-          runs.push({ index: index, name: name, dir: base + "/" + name, params: fixed, seed: seed,
-            run_hash: "fnv1a64:" + fnv1a64(canonical(identity)) });
-        }
-        return;
+    gridPoints(axes).forEach(function (point) {
+      for (const seed of seeds) {
+        const index = runs.length;
+        const name = spec.name + "-" + String(index).padStart(width, "0");
+        const fixed = JSON.parse(JSON.stringify(point));
+        const identity = { scenario: spec.scenario, params: fixed, seed: seed, events: events, refinement: refinement };
+        runs.push({ index: index, name: name, dir: base + "/" + name, params: fixed, seed: seed,
+          run_hash: "fnv1a64:" + fnv1a64(canonical(identity)) });
       }
-      for (const value of axes[depth].values) {
-        point[axes[depth].key] = value;
-        walk(depth + 1);
-      }
-    };
-    walk(0);
+    });
     const harvest = {
       schema: HARVEST_SCHEMA, name: spec.name,
       description: spec.description === undefined ? "" : String(spec.description),
@@ -1101,18 +1111,109 @@ globalThis.TRECH_ML = (function () {
     return harvest;
   }
 
+  // An inference job: which models to apply to which inputs, as an editable description.
+  // `trech-ml infer` resolves the models, runs them in the engine (`ctx.cascade`, lowest scale
+  // first, each model reading the outputs of the ones below), and writes one report.
+  // - `models`: what to load. A registered model by name or definition ({model, version?}: the
+  //   active checkpoint, else the newest final/best one), or a model file ({path, name}).
+  //   Every model needs a `scale`, from the entry, its definition or its checkpoint.
+  // - `rows` ([{inputs, reference?}]) or `inputs` (a grid: {name: value | [values...]}).
+  // - `reference` values are never given to the models. The report grades the predictions with
+  //   them, and `maxRmse` ({output: limit}) turns that into pass or fail.
+  function defineInference(spec) {
+    const where = "defineInference(" + (spec && spec.name ? spec.name : "?") + ")";
+    if (!isObject(spec)) fail("defineInference", "expects an object");
+    onlyKeys(where, spec, ["name", "description", "models", "inputs", "rows", "output", "maxRmse", "tags", "note"]);
+    if (typeof spec.name !== "string" || !NAME_PATTERN.test(spec.name)) fail(where, "name must match " + NAME_PATTERN);
+    const output = spec.output === undefined ? "build/inference/" + spec.name : spec.output;
+    if (typeof output !== "string" || !output.length) fail(where, "output must be a directory path (repository-relative)");
+    if (!Array.isArray(spec.models) || !spec.models.length) fail(where, "models must list at least one model");
+    const models = spec.models.map(function (raw, i) {
+      const at = "models[" + i + "]";
+      const entry = typeof raw === "string" || (isObject(raw) && raw.schema === DEFINITION_SCHEMA) ? { model: raw } : raw;
+      if (!isObject(entry)) fail(where, at + " must be a model name, a definition or an object");
+      onlyKeys(where + " " + at, entry, ["model", "path", "name", "version", "scale", "format"]);
+      if ((entry.model === undefined) === (entry.path === undefined)) fail(where, at + " needs either model (registered) or path (a model file)");
+      const definition = isObject(entry.model) ? entry.model : null;
+      if (definition && definition.schema !== DEFINITION_SCHEMA) fail(where, at + ".model must be a name or a defineModel result");
+      const registered = entry.model === undefined ? null : definition ? definition.name : String(entry.model);
+      const name = entry.name === undefined ? registered : entry.name;
+      if (typeof name !== "string" || !NAME_PATTERN.test(name)) fail(where, at + " needs a name matching " + NAME_PATTERN);
+      if (entry.path !== undefined && (typeof entry.path !== "string" || !entry.path.length)) fail(where, at + ".path must be a file path (repository-relative)");
+      if (entry.path !== undefined && entry.version !== undefined) fail(where, at + ": a model file has no version");
+      const scale = entry.scale !== undefined ? entry.scale : definition ? definition.scale : null;
+      if (scale) oneOf(where, at + ".scale", scale, SCALES);
+      else if (entry.path !== undefined) fail(where, at + " needs a scale (" + SCALES.join("/") + ")");
+      return { name: name, model: registered, path: entry.path === undefined ? null : entry.path,
+        version: entry.version === undefined ? null : positiveInt(where, at + ".version", entry.version),
+        structure_id: definition ? definition.structure_id : null, scale: scale || null,
+        format: entry.format === undefined ? "generic_surrogate" : oneOf(where, at + ".format", entry.format, FORMATS) };
+    });
+    models.forEach(function (m, i) {
+      if (models.findIndex(function (other) { return other.name === m.name; }) !== i) fail(where, "models repeat the name '" + m.name + "'");
+    });
+    if ((spec.rows === undefined) === (spec.inputs === undefined)) fail(where, "needs either rows or inputs (a grid)");
+    const numbers = function (at, values, optional) {
+      if (!isObject(values) || (!optional && !Object.keys(values).length)) fail(where, at + " must map names to numbers");
+      Object.keys(values).forEach(function (key) {
+        if (!COLUMN_PATTERN.test(key)) fail(where, at + " has an invalid name " + JSON.stringify(key));
+        finiteNumber(where, at + "." + key, values[key]);
+      });
+      return JSON.parse(JSON.stringify(values));
+    };
+    let rows;
+    if (spec.rows !== undefined) {
+      if (!Array.isArray(spec.rows) || !spec.rows.length) fail(where, "rows must be a non-empty array of {inputs, reference?}");
+      if (spec.rows.length > MAX_INFERENCE_ROWS) fail(where, "has " + spec.rows.length + " rows (at most " + MAX_INFERENCE_ROWS + ")");
+      rows = spec.rows.map(function (row, i) {
+        const at = "rows[" + i + "]";
+        if (!isObject(row)) fail(where, at + " must be {inputs, reference?}");
+        onlyKeys(where + " " + at, row, ["inputs", "reference", "id"]);
+        const out = { index: i, inputs: numbers(at + ".inputs", row.inputs) };
+        if (row.id !== undefined) out.id = String(row.id);
+        if (row.reference !== undefined) out.reference = numbers(at + ".reference", row.reference, true);
+        return out;
+      });
+    } else {
+      const axes = gridAxes(where, "inputs", spec.inputs, COLUMN_PATTERN, "input");
+      const total = axes.reduce(function (n, axis) { return n * axis.values.length; }, 1);
+      if (total > MAX_INFERENCE_ROWS) fail(where, "the grid expands to " + total + " rows (at most " + MAX_INFERENCE_ROWS + ")");
+      rows = gridPoints(axes).map(function (point, i) { return { index: i, inputs: numbers("inputs", point) }; });
+    }
+    const maxRmse = spec.maxRmse === undefined ? {} : numbers("maxRmse", spec.maxRmse, true);
+    Object.keys(maxRmse).forEach(function (key) {
+      finiteNumber(where, "maxRmse." + key, maxRmse[key], 0);
+      if (!rows.some(function (r) { return r.reference && r.reference[key] !== undefined; })) fail(where, "maxRmse." + key + " has no reference value to grade against");
+    });
+    const inference = {
+      schema: INFERENCE_SCHEMA, name: spec.name, description: spec.description === undefined ? "" : String(spec.description),
+      output: output.replace(/\/+$/, ""), models: models, rows: rows, max_rmse: maxRmse,
+      tags: spec.tags === undefined ? [] : [].concat(spec.tags).map(String),
+      note: spec.note === undefined ? null : String(spec.note)
+    };
+    inference.inference_hash = "fnv1a64:" + fnv1a64(canonical({ models: models, rows: rows, max_rmse: maxRmse }));
+    if (declared.inferences.some(function (x) { return x.name === inference.name || x.output === inference.output; }))
+      fail(where, "inference '" + inference.name + "' repeats a name or an output directory of the same evaluation");
+    declared.inferences.push(inference);
+    trace.debug("inference defined", {name: inference.name, rows: rows.length, inference_hash: inference.inference_hash});
+    return inference;
+  }
+
   function declarations() {
-    return { definitions: declared.definitions.slice(), searches: declared.searches.slice(), harvests: declared.harvests.slice() };
+    return { definitions: declared.definitions.slice(), searches: declared.searches.slice(), harvests: declared.harvests.slice(),
+      inferences: declared.inferences.slice() };
   }
   function reset() {
-    declared = { definitions: [], searches: [], harvests: [] };
+    declared = { definitions: [], searches: [], harvests: [], inferences: [] };
   }
 
   return {
     DEFINITION_SCHEMA: DEFINITION_SCHEMA, SEARCH_SCHEMA: SEARCH_SCHEMA, REGISTRY_SCHEMA: REGISTRY_SCHEMA, HARVEST_SCHEMA: HARVEST_SCHEMA,
+    INFERENCE_SCHEMA: INFERENCE_SCHEMA,
     SCALES: SCALES, FAMILIES: FAMILIES, LINKS: LINKS, SOURCES: SOURCES, FORMATS: FORMATS, ROLES: ROLES,
     STRATEGIES: STRATEGIES, OBJECTIVES: OBJECTIVES, ACTIVATIONS: ACTIVATIONS, SHAPES: SHAPES, SELECTION_RULES: SELECTION_RULES,
-    defineModel: defineModel, defineSearch: defineSearch, defineHarvest: defineHarvest, candidates: candidates, score: score, rank: rank,
+    defineModel: defineModel, defineSearch: defineSearch, defineHarvest: defineHarvest, defineInference: defineInference,
+    candidates: candidates, score: score, rank: rank,
     lossStats: lossStats, select: select, runFolds: runFolds, foldStats: foldStats,
     SET_FAMILIES: SET_FAMILIES, POOLS: POOLS, AGGREGATES: AGGREGATES,
     layerPlan: layerPlan, parameterCount: parameterCount, planParameterCount: planParameterCount, checkpointSignature: checkpointSignature,

@@ -541,6 +541,57 @@ def test_harvest_template_inspects_cleanly():
     assert [len(h["runs"]) for h in inspection.harvests] == [4]
 
 
+def test_inference_definitions_are_discovered_inspected_and_run_as_infer_jobs(tmp_path, monkeypatch):
+    dock = ModelsPanel(repo_root=REPO, ml_root=tmp_path / "ml", store=tmp_path / "store")
+    path = dock.create_definition("inference", "sweep")
+    assert path == tmp_path / "ml" / "inferences" / "sweep.inference.js"
+    assert definition_kind(path) == "inference" and job_command(path) == "infer"
+    assert discover_definition_files(tmp_path / "ml") == [path]
+    assert dock.run_button.text() == "Infer ▶" and dock.harvest_jobs.isHidden()
+    started = []
+    monkeypatch.setattr(dock.job, "start", lambda command, path, *args, store=None: started.append((command, args)) or True)
+    assert dock.start_job() and started == [("infer", ())]
+    inspection = parse_inspection({"schema": "trech_ml_inspection_v1", "ok": True, "inferences": [
+        {"name": "sweep", "output": "out", "models": [{"name": "low", "scale": "nano"}, {"name": "high", "scale": None}],
+         "rows": [{"index": 0, "inputs": {"a": 1}}]}]})
+    assert inspection.summary_lines() == ["inference sweep: 1 rows through low@nano → high@? → out"]
+
+
+@needs_node
+def test_the_committed_inference_job_and_the_template_inspect_cleanly():
+    from trech_studio.engine.models import inspect_source
+    folder = REPO / "ml" / "inferences"
+    template = parse_inspection(inspect_source(REPO, folder / "new.inference.js", source=new_definition_source("inference", "sweep")))
+    assert template.ok and [len(j["rows"]) for j in template.inferences] == [2], [e.describe() for e in template.errors]
+    committed = parse_inspection(inspect_source(REPO, folder / "observer_held_out.inference.js"))
+    assert committed.ok and [len(j["rows"]) for j in committed.inferences] == [32]
+
+
+@needs_node
+@pytest.mark.parametrize("limit, ok", ((1.0, True), (0.01, False)))
+def test_an_inference_job_says_when_it_misses_its_limit(tmp_path, limit, ok):
+    """Exit 1 is a finished job whose predictions missed maxRmse, not a crash: the dock says which."""
+    model = tmp_path / "m.json"
+    model.write_text(json.dumps({"input_features": ["a"], "output_features": ["y"]}))
+    definition = tmp_path / "probe.inference.js"
+    definition.write_text("TRECH_ML.defineInference(" + json.dumps({
+        "name": "probe", "output": str(tmp_path / "out"), "models": [{"name": "m", "scale": "nano", "path": str(model)}],
+        "rows": [{"inputs": {"a": 1}, "reference": {"y": 1.1}}], "maxRmse": {"y": limit}}) + ");")
+    fake = [NODE, str(REPO / "tools/ml/test/fake_trech.cjs")]
+    job, results = bridge.ModelJob(REPO), []
+    job.finished.connect(lambda *result: results.append(result))
+    assert job.start("infer", definition, "--trech", json.dumps(fake), store=tmp_path / "store")
+    app = QApplication.instance()
+    deadline = time.monotonic() + 15
+    while not results and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert results and results[0][0] is ok, results
+    if not ok:
+        assert results[0][1].startswith("missed its error limit: probe: 1 row(s); y RMSE 0.1")
+    assert json.loads((tmp_path / "out" / "inference.json").read_text())["status"] == ("pass" if ok else "fail")
+
+
 def test_harvest_options_show_only_for_harvests_and_reach_the_command(tmp_path, monkeypatch):
     """"Runs at once" and "keep runs of a rebuilt engine" become --jobs and --reuse-engine-change."""
     for name in ("m.model.js", "g.harvest.js"):

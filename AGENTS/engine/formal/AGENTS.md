@@ -273,7 +273,12 @@ conservation, exponential attenuation from a constant interaction rate, energy c
   <emits.jsonl> <state.json> [report.json]` replays every `arbitration_record`
   ([`recorded_arbitration.hpp`](../../../tests/recorded_arbitration.hpp), shared with
   `trech_field_evolution_cross_run`, which also forges a choice and expects the check to fail). A new
-  arbiter input must enter the record, or `frozen.recorded_call_alone` breaks.
+  arbiter input must enter the record, or `frozen.recorded_call_alone` breaks. Rival operators have
+  the same through `--recorded-rivals <emits.jsonl> <state.json | -> [report.json]` (2026-12-23),
+  which finds every report with an `arbitration_record` wherever an emit nests it and groups them by
+  `set`. `-` means a run that learned from its first call: `checkLearning` replays it from a fresh
+  arbiter (choice before the reference, evidence start, median prior before it, nothing unseen).
+  CTest `trech_rival_records` drives all four operators and forges records of both kinds.
 - **A nudge keeps the flux.** `Lattice::addScalar` adds `w_q δ` (the resting equilibrium of
   `δ`), so a cell's scalar rises by exactly `δ` and its flux is unchanged
   (`Trech.Methods.AddScalar`). At a velocity `u` the kept flux lags the shifted equilibrium flux

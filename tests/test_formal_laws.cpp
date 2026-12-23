@@ -3133,6 +3133,82 @@ int recordedArbitrationMode(const char* emitsPath, const char* statePath, const 
   return failures ? 1 : 0;
 }
 
+// Every rival-set report with a record inside one emitted payload, wherever the scenario put it.
+void collectRivalRecords(const nlohmann::json& j, std::map<std::string, std::vector<trech::ml::ArbitrationRecord>>& sets) {
+  if (j.is_object() && j.contains("arbitration_record") && j.contains("set")) {
+    sets[j.at("set").get<std::string>()].push_back(trech::ml::arbitrationRecordFromJson(j.at("arbitration_record")));
+    return;
+  }
+  if (j.is_object() || j.is_array())
+    for (const auto& child : j) if (child.is_structured()) collectRivalRecords(child, sets);
+}
+
+int recordedRivalsMode(const char* emitsPath, const char* statePath, const char* reportPath) {
+  // The rival-operator choices a run recorded (`record_arbitration: true` of ctx.evolve, ctx.react,
+  // ctx.cascade or ctx.interact, emitted by the scenario) against the arbiter's laws, one rival set
+  // at a time. With a state (trech_rival_arbitration_pools_v1) the run deployed it frozen
+  // (recorded_arbitration::check); with "-" the run learned from its first call (checkLearning).
+  const bool learning = std::string(statePath) == "-";
+  nlohmann::json state;
+  if (!learning) {
+    std::ifstream in(statePath);
+    if (!in) throw std::runtime_error(std::string("cannot read ") + statePath);
+    state = nlohmann::json::parse(in);
+    if (state.value("format", "") != "trech_rival_arbitration_pools_v1")
+      throw std::runtime_error("expected a trech_rival_arbitration_pools_v1 state");
+  }
+  std::ifstream in(emitsPath);
+  if (!in) throw std::runtime_error(std::string("cannot read ") + emitsPath);
+  std::map<std::string, std::vector<trech::ml::ArbitrationRecord>> sets;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.find("trech_arbitration_record_v1") == std::string::npos) continue;
+    collectRivalRecords(nlohmann::json::parse(line).at("payload"), sets);
+  }
+  if (sets.empty()) throw std::runtime_error(std::string("no rival arbitration record in ") + emitsPath);
+  nlohmann::json out = nlohmann::json::object();
+  for (const auto& [key, records] : sets) {
+    nlohmann::json checks = nlohmann::json::array(), entry;
+    const auto keep = [&](const std::vector<formal::LawCheck>& all) {
+      for (const auto& c : all) { expect(c); checks.push_back(c.toJson()); }
+    };
+    if (learning) {
+      const auto o = recorded_arbitration::checkLearning(records);
+      std::printf("recorded rivals %s: learned over %zu calls (%zu graded, %zu separate the rivals), %zu elements; "
+                  "prior on %zu calls, learned policy on %zu; last leader %s\n",
+                  key.c_str(), o.calls, o.graded, o.separating, o.elements, o.priorCalls, o.learnedCalls, o.leader.c_str());
+      keep(o.checks);
+      entry = {{"calls", o.calls}, {"elements", o.elements}, {"graded_calls", o.graded}, {"separating_calls", o.separating},
+               {"prior_calls", o.priorCalls}, {"learned_policy_calls", o.learnedCalls}, {"leader", o.leader}};
+    } else {
+      const nlohmann::json* arbiter = nullptr;
+      for (const auto& pool : state.at("pools"))
+        if (pool.at("sets").contains(key)) {
+          if (arbiter) throw std::runtime_error("two pools hold the rival set " + key);
+          arbiter = &pool.at("sets").at(key).at("arbiter");
+        }
+      if (!arbiter) throw std::runtime_error("the state does not hold the rival set " + key);
+      const auto o = recorded_arbitration::check(records, *arbiter);
+      std::printf("recorded rivals %s: deployed frozen over %zu calls, %zu elements, %zu unseen, %zu learned; policy %s, leader %s; "
+                  "a learning restore would choose differently on %zu elements\n",
+                  key.c_str(), o.calls, o.elements, o.unseen, o.learned, o.policy.c_str(), o.leader.c_str(), o.learningDiverges);
+      keep(o.checks);
+      entry = {{"calls", o.calls}, {"elements", o.elements}, {"unseen", o.unseen}, {"learned", o.learned},
+               {"abstentions", o.abstentions}, {"by_near_law", o.byNearLaw}, {"by_prior", o.prior},
+               {"policy", o.policy}, {"leader", o.leader}, {"learning_restore_differs", o.learningDiverges}};
+    }
+    entry["checks"] = checks;
+    out[key] = entry;
+  }
+  if (reportPath) {
+    std::ofstream report(reportPath);
+    report << nlohmann::json{{"format", "trech_recorded_rivals_v1"}, {"passed", failures == 0},
+                             {"mode", learning ? "learning" : "frozen"}, {"sets", out}}.dump(2) << "\n";
+    if (!report) throw std::runtime_error(std::string("cannot write ") + reportPath);
+  }
+  return failures ? 1 : 0;
+}
+
 void routePairs() {
   // Trech.Methods.Route on DomainLearner: three affine regimes (splits), then one shared law
   // (merges). Per call: every routed row is in a current domain, the domains' element counts add
@@ -5136,6 +5212,14 @@ int main(int argc, char** argv) {
   if ((argc == 4 || argc == 5) && std::string(argv[1]) == "--recorded-arbitration") {
     try {
       return recordedArbitrationMode(argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "%s\n", error.what());
+      return 1;
+    }
+  }
+  if ((argc == 4 || argc == 5) && std::string(argv[1]) == "--recorded-rivals") {
+    try {
+      return recordedRivalsMode(argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
     } catch (const std::exception& error) {
       std::fprintf(stderr, "%s\n", error.what());
       return 1;
