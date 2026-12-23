@@ -26,10 +26,21 @@ material to the properties a solid object needs. Every model takes those number 
 ``water_wall_film_operator`` (meso, ``ctx.evolve`` assignment, role ``water_wall_film``)
     Film coefficient between a wall and still water. Teacher: turbulent natural convection
     ``Nu = 0.15 Ra^(1/3)`` plus Rohsenow nucleate boiling, limited at the critical heat flux.
+``sealed_water_state_operator`` (meso, ``ctx.evolve`` assignment, role ``sealed_water_state``)
+    Temperature, absolute pressure and headspace of water sealed in a rigid vessel with air above it,
+    from the heat it has taken per kilogram, the share of the vessel it filled when sealed and the
+    temperature it was sealed at. Teacher: the IAPWS equations for saturated water and steam
+    (Supplementary Release SR1-86(1992), fitted to measured data), dry air as an ideal gas, and the
+    energy and mass balance of the closed vessel. No boiling point is assumed: the water stays on its
+    saturation line and the pressure follows.
+``sealed_water_film_operator`` (meso, ``ctx.evolve`` assignment, role ``sealed_water_film``)
+    Film coefficient between a wall and that water. Teacher: turbulent natural convection with the
+    properties of saturated water. Boiling is left out: under its own steam and the trapped air the
+    water is below its boiling point at any wall a few kelvin hotter.
 
 All teachers are closed-form references (``measured: false``); none runs on a scenario's normal
 path. Generated run-shaped datasets live under ``build/``; the portable JSON models and manifests
-under ``data/glass_material`` are source.
+under ``data/glass_material`` and, for sealed water, ``data/sealed_water`` are source.
 
     PYTHONPATH=tools/torch python3 tools/torch/distill_glass_operators.py
 """
@@ -207,6 +218,78 @@ def film_teacher(wall: float, water: float) -> float:
     return natural + boiling / difference
 
 
+# IAPWS SR1-86(1992): saturated water and steam from the triple to the critical point.
+T_CRITICAL, P_CRITICAL, RHO_CRITICAL = 647.096, 22.064e6, 322.0
+R_AIR, CV_AIR, ATMOSPHERE = 287.05, 718.0, 101325.0
+
+
+def _powers(theta: float, terms: Iterable[Tuple[float, float]]) -> float:
+    return sum(a * theta ** e for a, e in terms)
+
+
+_PRESSURE = [(-7.85951783, 1.0), (1.84408259, 1.5), (-11.7866497, 3.0), (22.6807411, 3.5), (-15.9618719, 4.0), (1.80122502, 7.5)]
+_LIQUID = [(1.99274064, 1 / 3), (1.09965342, 2 / 3), (-0.510839303, 5 / 3), (-1.75493479, 16 / 3), (-45.5170352, 43 / 3), (-6.74694450e5, 110 / 3)]
+_STEAM = [(-2.03150240, 2 / 6), (-2.68302940, 4 / 6), (-5.38626492, 8 / 6), (-17.2991605, 18 / 6), (-44.7586581, 37 / 6), (-63.9201063, 71 / 6)]
+
+
+def saturation_pressure(t: float) -> float:
+    return P_CRITICAL * math.exp(T_CRITICAL / t * _powers(1.0 - t / T_CRITICAL, _PRESSURE))
+
+
+def saturated_densities(t: float) -> Tuple[float, float]:
+    """Liquid and steam, kg/m3."""
+    tau = 1.0 - t / T_CRITICAL
+    return RHO_CRITICAL * (1.0 + _powers(tau, _LIQUID)), RHO_CRITICAL * math.exp(_powers(tau, _STEAM))
+
+
+def saturated_energies(t: float) -> Tuple[float, float]:
+    """Internal energy of saturated liquid and steam, J/kg."""
+    theta = t / T_CRITICAL
+    alpha = 1e3 * (-1135.905627715 - 5.65134998e-8 * theta ** -19 + 2690.66631 * theta + 127.287297 * theta ** 4.5
+                   - 135.003439 * theta ** 5 + 0.981825814 * theta ** 54.5)
+    slope = (saturation_pressure(t + 0.01) - saturation_pressure(t - 0.01)) / 0.02
+    return tuple(alpha + (t * slope - saturation_pressure(t)) / rho for rho in saturated_densities(t))
+
+
+def sealed_water(t: float, fill: float, sealed_at: float) -> Tuple[float, float, float]:
+    """Per m3 of vessel: energy (J), absolute pressure (Pa) and headspace (m3) of the contents at ``t``.
+
+    ``fill`` of the vessel was water at ``sealed_at``; the rest was moist air at one atmosphere.
+    """
+    liquid0, steam0 = saturated_densities(sealed_at)
+    water = fill * liquid0 + (1.0 - fill) * steam0
+    air = (1.0 - fill) * (ATMOSPHERE - saturation_pressure(sealed_at)) / (R_AIR * sealed_at)
+    liquid, steam = saturated_densities(t)
+    head = (liquid - water) / (liquid - steam)
+    if not 0.0 < head < 1.0:
+        raise ValueError("the vessel is full of one phase")
+    u_liquid, u_steam = saturated_energies(t)
+    energy = (1.0 - head) * liquid * u_liquid + head * steam * u_steam + air * CV_AIR * t
+    return energy, saturation_pressure(t) + air * R_AIR * t / head, head
+
+
+# Saturated water: temperature (K), heat capacity (J/kgK), viscosity (Pa s), conductivity (W/mK) and
+# expansion (1/K), from the usual heat-transfer tables, entered from memory.
+_WATER = [(280, 4198, 1422e-6, 0.582, 46e-6), (300, 4179, 855e-6, 0.613, 276e-6), (320, 4180, 577e-6, 0.640, 437e-6),
+          (340, 4188, 420e-6, 0.660, 566e-6), (360, 4203, 324e-6, 0.674, 698e-6), (380, 4226, 260e-6, 0.683, 788e-6),
+          (400, 4256, 217e-6, 0.688, 896e-6), (420, 4302, 185e-6, 0.688, 1010e-6), (440, 4360, 162e-6, 0.682, 1130e-6),
+          (460, 4440, 143e-6, 0.673, 1270e-6), (480, 4530, 129e-6, 0.660, 1430e-6), (500, 4660, 118e-6, 0.642, 1640e-6),
+          (520, 4840, 108e-6, 0.621, 1920e-6), (540, 5080, 101e-6, 0.594, 2300e-6), (560, 5430, 94e-6, 0.563, 2850e-6),
+          (580, 6000, 88e-6, 0.528, 3700e-6), (600, 7000, 81e-6, 0.497, 5200e-6)]
+
+
+def sealed_film_teacher(wall: float, water: float) -> float:
+    """Natural convection between a wall and water under its own steam, W/(m2 K)."""
+    mean = min(max(0.5 * (wall + water), _WATER[0][0]), _WATER[-1][0])
+    i = min(len(_WATER) - 2, int((mean - _WATER[0][0]) // 20))
+    f = (mean - _WATER[i][0]) / 20.0
+    heat, viscosity, conductivity, expansion = (a + f * (b - a) for a, b in zip(_WATER[i][1:], _WATER[i + 1][1:]))
+    density = saturated_densities(mean)[0]
+    difference = math.sqrt((wall - water) ** 2 + 1.0)
+    rayleigh = 9.80665 * expansion * difference * density * density * heat / (viscosity * conductivity)
+    return 0.15 * conductivity * rayleigh ** (1 / 3)
+
+
 def sample_soda_lime(rng: random.Random) -> Dict[str, float]:
     return normalised({"SiO2": rng.uniform(62, 80), "Na2O": rng.uniform(8, 20), "CaO": rng.uniform(4, 15),
                        "MgO": rng.uniform(0, 7), "Al2O3": rng.uniform(0, 3), "K2O": rng.uniform(0, 2)})
@@ -278,6 +361,21 @@ def film_rows(rng: random.Random) -> Row:
     return {"wall_temperature_k": wall, "water_temperature_k": water, "set_film_w_m2k": film_teacher(wall, water)}
 
 
+def sealed_state_rows(rng: random.Random) -> Row:
+    fill, sealed_at, t = rng.uniform(0.15, 0.62), rng.uniform(275.0, 325.0), rng.uniform(274.0, 592.0)
+    t = max(t, sealed_at)
+    energy, pressure, head = sealed_water(t, fill, sealed_at)
+    water = fill * saturated_densities(sealed_at)[0]
+    return {"heat_kj_kg": (energy - sealed_water(sealed_at, fill, sealed_at)[0]) / water * 1e-3, "fill_fraction": fill,
+            "seal_temperature_k": sealed_at, "set_temperature_k": t, "set_pressure_mpa": pressure * 1e-6, "set_headspace_fraction": head}
+
+
+def sealed_film_rows(rng: random.Random) -> Row:
+    water = rng.uniform(274.0, 592.0)
+    excess = rng.uniform(-5.0, 10.0) if rng.random() < 0.5 else rng.uniform(-15.0, 60.0)
+    return {"wall_excess_k": excess, "water_temperature_k": water, "set_film_w_m2k": sealed_film_teacher(water + excess, water)}
+
+
 # name: (row function, inputs, outputs, characteristic length mm (its scale band), widths, teacher, description, extra)
 MODELS = {
     "glass_network": (network_rows, DENSITIES, ["packing_fraction", "bond_energy_density_kj_cm3"], 1e-5, "32,32",
@@ -301,6 +399,14 @@ MODELS = {
     "water_wall_film_operator": (film_rows, ["wall_temperature_k", "water_temperature_k"], ["set_film_w_m2k"], 1.0, "48,48",
                                  "validation-only natural convection plus Rohsenow nucleate boiling with a critical flux",
                                  "Meso-band film coefficient between a wall and still water at 1 bar.", ["--log-outputs", "set_film_w_m2k"]),
+    "sealed_water_state_operator": (sealed_state_rows, ["heat_kj_kg", "fill_fraction", "seal_temperature_k"],
+                                    ["set_temperature_k", "set_pressure_mpa", "set_headspace_fraction"], 1.0, "48,48,48",
+                                    "validation-only IAPWS SR1-86(1992) saturation equations with ideal dry air in a closed vessel",
+                                    "Meso-band temperature, absolute pressure and headspace of water sealed with air, from the heat it took.",
+                                    ["--log-outputs", "set_pressure_mpa"]),
+    "sealed_water_film_operator": (sealed_film_rows, ["wall_excess_k", "water_temperature_k"], ["set_film_w_m2k"], 1.0, "48,48",
+                                   "validation-only turbulent natural convection of saturated water",
+                                   "Meso-band film coefficient between a wall and water under its own steam.", ["--log-outputs", "set_film_w_m2k"]),
 }
 
 
@@ -359,12 +465,16 @@ def anchors() -> None:
         print(f"{name}: E {young:.1f} GPa, nu {nu:.3f}, alpha {expansion_teacher(x):.2f} ppm/K, k(300 K) "
               f"{conductivity_teacher(x, density, 300):.2f} W/mK, cp(300 K) {heat_capacity_teacher(x, 300):.0f} J/kgK, "
               f"sampled density {molar_mass(x) / sum(f * VOLUME[o] for o, f in x.items()):.3f} for {density}")
+    for t in (293.15, 373.15, 473.15, 573.15):
+        (liquid, steam), (u, v) = saturated_densities(t), saturated_energies(t)
+        print(f"saturated water at {t} K: {saturation_pressure(t) * 1e-6:.6f} MPa, {liquid:.2f} and {steam:.4f} kg/m3, "
+              f"internal energy {u * 1e-3:.1f} and {v * 1e-3:.1f} kJ/kg, film at 5 K {sealed_film_teacher(t + 5, t):.0f} W/m2K")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--work-root", default="build/dev/glass_teachers")
-    parser.add_argument("--model-root", default="data/glass_material")
+    parser.add_argument("--model-root", default="data", help="holds glass_material/ and sealed_water/")
     parser.add_argument("--epochs", type=int, default=4000)
     parser.add_argument("--rows", type=int, default=16000)
     parser.add_argument("--only", action="append", choices=sorted(MODELS), help="train only this model (repeatable)")
@@ -373,9 +483,9 @@ def main() -> int:
     if args.anchors:
         anchors()
         return 0
-    model_root = Path(args.model_root).resolve()
-    model_root.mkdir(parents=True, exist_ok=True)
     for name in args.only or MODELS:
+        model_root = Path(args.model_root).resolve() / ("sealed_water" if name.startswith("sealed_water") else "glass_material")
+        model_root.mkdir(parents=True, exist_ok=True)
         train(name, Path(args.work_root).resolve(), model_root, args.rows, args.epochs)
     return 0
 

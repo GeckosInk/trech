@@ -1115,17 +1115,21 @@ flowchart LR
 The other direction of the ladder: a scenario declares an ideal object and its material, and the
 object behaves as the material does. The scenario supplies the two top boxes; the engine decides when
 the body changes phase ([contract](docs/engine/scenario_hooks.md#ctxevolvesolid),
-[example](docs/scenarios/glass_tumbler_flame.md)).
+examples: [tumbler on a flame](docs/scenarios/glass_tumbler_flame.md),
+[sealed vessel under steam](docs/scenarios/glass_vessel_burst.md)). A pressure on a named surface enters while
+the body is intact and while it cracks; its work is part of the energy balance.
 
 ```mermaid
 flowchart TD
   BATCH["trech_glass.js\nbatch + melt reaction + cooling"] --> G4["Geant4 material probe\nelement number densities"]
-  SHAPE["trech_cad.js\nvessel / plate: volumes + mesh"] --> BODY
+  SHAPE["trech_cad.js\nvessel / capsule / plate: volumes + mesh"] --> BODY
   G4 --> PROP["ctx.cascade + ctx.evolve\nstiffness, expansion, heat, viscosity"]
   PROP --> BODY["ctx.evolveSolid: declared body"]
   BODY --> INTACT["intact\nheat, relaxation, static stress"]
   INTACT -->|"cooling through the glass transition"| RESIDUAL["residual stress"]
   RESIDUAL --> INTACT
+  LOAD["loads\npressure on a named surface"] --> INTACT
+  LOAD --> CRACK
   INTACT -->|"pull at a flaw reaches its strength"| CRACK["fracturing\nexplicit dynamics, energy balance"]
   CRACK -->|"no crack grows any more"| DEBRIS["debris\npieces + liquid under gravity"]
 ```

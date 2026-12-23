@@ -1026,11 +1026,12 @@ for a break. The method names no material or object, uses no inference and no ra
 runs in strict mode too. The usual way in is
 [`js/trech_cad.js`](../../js/trech_cad.js) with a material such as
 [`js/trech_glass.js`](../../js/trech_glass.js), whose property models need predictive mode
-([worked example](../scenarios/glass_tumbler_flame.md)).
+(worked examples: [a tumbler on a flame](../scenarios/glass_tumbler_flame.md),
+[a sealed vessel under steam](../scenarios/glass_vessel_burst.md)).
 
 | Phase | What the engine advances | It ends when |
 | --- | --- | --- |
-| `intact` | heat conduction, stress relaxation where the material is soft, static thermal stress | the pull at a surface flaw reaches that flaw's strength |
+| `intact` | heat conduction, stress relaxation where the material is soft, static stress from warming and from pressure | the pull at a surface flaw reaches that flaw's strength |
 | `fracturing` | the moving, cracking body in explicit time steps | no crack has grown for the time a shear wave needs to cross the body |
 | `debris` | rigid pieces and the liquid the body held, under gravity, on the declared supports | the scenario stops looking |
 
@@ -1038,7 +1039,7 @@ The first call with a new `name` creates the body. These fields are read then an
 
 | Field | Meaning |
 | --- | --- |
-| `body` | `{vertices_mm: [[x,y,z]], tetrahedra: [[a,b,c,d]], surfaces: {name: [[a,b,c]]}}`: elements of positive volume that share whole faces, and named parts of the boundary with outward triangles |
+| `body` | `{vertices_mm: [[x,y,z]], tetrahedra: [[a,b,c,d]], surfaces: {name: [[a,b,c]]}}`: elements of positive volume that share whole faces, and named parts of the boundary (the winding of their triangles does not matter) |
 | `properties` | `young_modulus_gpa`, `poisson_ratio`, `density_g_cm3`, `expansion_per_k`, `toughness_mpa_sqrt_m`; `conductivity_w_mk` and `heat_capacity_j_kgk` as a number or `{temperature_k: [], value: []}`; optional `log10_viscosity_pa_s` in the same form (left out: elastic at every temperature), `branching_ratio` (2: stress intensity over toughness from which a running crack may fork) and `crack_speed_fraction` (0.5 of the Rayleigh wave speed) |
 | `temperature_k` | the uniform, stress-free start |
 | `flaw_depth_um` | depth of the worst surface scratch per vertex, 0 for none; only flawed vertices can start a crack. May be passed again while the body is intact, for example once a finished object has been handled |
@@ -1052,6 +1053,12 @@ Every call takes:
   while it is fracturing.
 - `exchanges` (while intact): `[{surface, film_w_m2k, ambient_k}]`, each value one number or one per
   body vertex. The heat into a vertex is film × area × (ambient − temperature), solved implicitly.
+- `loads` (while intact or fracturing): `[{surface, pressure_mpa}]`, a pressure on a named surface as one
+  number or one value per body vertex, positive when it pushes on the body. It acts for that call only:
+  a surface the call does not name carries none. Pass the difference from the pressure outside. Pressure
+  stays square to the surface as it moves, and it is not applied to crack faces or to loose pieces
+  (`debris` ignores it). An unbalanced push would accelerate a free body, so the static solve carries
+  it as the body's own inertia; the `supports` do not hold an intact body. Needs a `dt_s` above 0.
 - `report`: any of `"surface"` (`vertices_mm`, `faces`, `crack` flags, `temperature_k`,
   `principal_stress_mpa`), `"liquid"` (`liquid_mm`) and `"vertices"` (per body vertex `temperature_k`,
   `principal_stress_mpa`, `least_principal_stress_mpa`).
@@ -1066,7 +1073,10 @@ value per exchange), `stored_j`, `temperature_min_k`, `temperature_max_k`, `prin
   energy balance `stored_j = elastic_j + kinetic_j + cohesion_j + contact_j + damping_j`. `cohesion_j`
   is the work the opening cracks took, `contact_j` what crack faces lost by closing on each other and
   `damping_j` the ringing at mesh scale that the method damps. `surface_j` is what toughness times
-  crack area would ask for, for comparison;
+  crack area would ask for, for comparison. Once a call has named a load, `fracture` also has
+  `pressure_work_j` (the balance is then `stored_j + pressure_work_j = …`) and `swept_cm3`, the volume
+  each loaded surface has moved through since the crack started, from which a scenario can tell how far a
+  trapped gas has expanded;
 - `pieces`, `largest_piece` (share of the mass) and `debris` (`time_s`, `kinetic_j`), once it has come
   apart.
 

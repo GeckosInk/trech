@@ -311,7 +311,7 @@ class BundleFamilyExports(unittest.TestCase):
         "analytic_beer_lambert", "analytic_csda_range", "analytic_photo_fraction",
         "testscenario_magnetic_resonance_tissues", "testscenario_magnetic_resonance_brain",
         "analytic_compton_transfer", "analytic_pair_production", "hooks_track_ledger",
-        "gas_compression_heat", "glass_tumbler_flame",
+        "gas_compression_heat", "glass_tumbler_flame", "glass_vessel_burst",
     }
 
     def test_companions_name_existing_cases(self):
@@ -406,6 +406,31 @@ class BundleFamilyExports(unittest.TestCase):
                     self.assertEqual(result.status, "fail" if failing else "pass")
                     if failing:
                         self.assertIn(failing, result.notes[0])
+        finally:
+            if old is None:
+                os.environ.pop("TRECH_BIN", None)
+            else:
+                os.environ["TRECH_BIN"] = old
+
+    def test_glass_vessel_case_verdict_follows_declared_checks(self):
+        case = next(c for c in cases.ALL_CASES if c.name == "glass_vessel_under_steam")
+        gates = ("verdict_matches_closed_form", "water_follows_steam_table", "heat_balance_closed",
+                 "fracture_energy_balance_closed", "operators_in_domain", "vessel_validated")
+        payload = {"validation": {**{g: True for g in gates}, "closed_form": {"gauge_mpa": 2.51}}, "burst": True,
+                   "contents": {"pressure_mpa": 2.52, "temperature_k": 493.0}, "heating": {"time_s": 2037.0}, "pieces": 5541}
+        old = os.environ.get("TRECH_BIN")
+        os.environ["TRECH_BIN"] = str(_trech())
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                run = Path(tmp) / cases.RUN_GLASS_VESSEL
+                run.mkdir()
+                _write_jsonl(run / "trech_scores.jsonl", [{"phase": "run_end", "n_events": 1}])
+                for failing in (None, "burst") + gates:
+                    payload["burst"] = failing != "burst"
+                    payload["validation"].update({g: g != failing for g in gates})
+                    _write_jsonl(run / "trech_hook_emits.jsonl", [{"tag": "glass_vessel_summary", "payload": payload}])
+                    result = case.evaluate(RunContext(runs={cases.RUN_GLASS_VESSEL: RunOutputs.load(run)}))
+                    self.assertEqual(result.status, "fail" if failing else "pass", failing)
         finally:
             if old is None:
                 os.environ.pop("TRECH_BIN", None)
@@ -577,6 +602,7 @@ class BundleFamilyExports(unittest.TestCase):
                                      "analytic_photonuclear_fraction_giant_dipole"},
         "gas_compression_heat": {"gas_compression_quantum_heat_across_gases"},
         "glass_tumbler_flame": {"glass_tumbler_across_glasses"},
+        "glass_vessel_burst": {"glass_vessel_across_walls_and_ovens"},
     }
 
     def test_sweep_companions_name_existing_cases(self):

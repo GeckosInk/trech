@@ -1,7 +1,7 @@
 {
   "schema": "trech_media_refresh_v1",
-  "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
-  "engine_sha256": "a73b81731b0eeeada360570707ae48a7d97b0307c5e6e17b79a995bc52e0538e",
+  "source_identity": "135e15b693518dabc6c2d0f87819dd76a4c6126609b50ae60701ceb916d95dc4",
+  "engine_sha256": "32b93f691083d707184cce042a6d9eb24ee8e67ae5134cfcb0abb0d477e61d60",
   "classic": {
     "molecular_ethane": {
       "status": "ok",
@@ -1044,6 +1044,30 @@
       "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame_annealed.render.log",
       "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
       "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
+    },
+    "glass_vessel_burst": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_vessel_burst.gif",
+          "sha256": "986e30216381a017767eebacf75028d62ae1ab739a42f114ec557e342840aa4b",
+          "bytes": 4342787
+        },
+        {
+          "path": "tools/viz/demos/glass_vessel_burst.png",
+          "sha256": "3455d20307e2d4819308352223e32d8a38d086ed025f9a9432da5058737b0fa5",
+          "bytes": 595618
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_vessel_burst",
+          "glass_vessel_burst.js"
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_130756_3ena0_cn/runs/glass_vessel_burst.render.log",
+      "source_identity": "135e15b693518dabc6c2d0f87819dd76a4c6126609b50ae60701ceb916d95dc4",
+      "refresh_session": "build/media_refresh/20261223_130756_3ena0_cn"
     }
   },
   "studio": {
@@ -2625,10 +2649,34 @@
       "config_hash": "6b4d44aed23aa15c",
       "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
       "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
+    },
+    "glass_vessel_burst": {
+      "status": "ok",
+      "run": "build/media_refresh/20261223_130756_3ena0_cn/runs/glass_vessel_burst",
+      "assets": [
+        {
+          "path": "studio/previews/glass_vessel_burst.png",
+          "sha256": "1b64ed6de016abedb3ee97efb2913c274fe1edd83b075835381fbf9504540d93",
+          "bytes": 123229
+        },
+        {
+          "path": "studio/previews/glass_vessel_burst.gif",
+          "sha256": "92e14927f3b4a9537ee2806a6266d0f41a350cd614ccdd060170c12365a0d750",
+          "bytes": 383442
+        },
+        {
+          "path": "studio/previews/glass_vessel_burst.json",
+          "sha256": "4e7558392bdfe8760d8d36c070373a0dccafb7612f1ca1c367a0c22962dcd8c8",
+          "bytes": 6485
+        }
+      ],
+      "config_hash": "70a314954bcca3ad",
+      "source_identity": "135e15b693518dabc6c2d0f87819dd76a4c6126609b50ae60701ceb916d95dc4",
+      "refresh_session": "build/media_refresh/20261223_130756_3ena0_cn"
     }
   },
   "exclusions": "trech_*.js are libraries; include_error_*.js are intentional failure fixtures; native window screenshots are historical captures and are never synthesized",
-  "data_identity": "2d4f3e777ac9ac4406bbd73462b6f18b35e8d3ddc566d86c755bd3becbdb3025",
+  "data_identity": "9684ee4ec7a2bf7695f535f6ed4df9a1126c588d601d10807398623fc29200cd",
   "inventory": {
     "classic_capture_keys": [
       "lava_lamp",
@@ -2669,6 +2717,7 @@
       "briggs_rauscher",
       "glass_tumbler_flame",
       "glass_tumbler_flame_annealed",
+      "glass_vessel_burst",
       "glass_from_sand",
       "beaker",
       "cnt_band",
@@ -2712,6 +2761,7 @@
       "glass_of_water_spectral",
       "glass_of_water_varied",
       "glass_tumbler_flame",
+      "glass_vessel_burst",
       "h2o_bulk_freeze_boil",
       "h2o_bulk_water",
       "h2o_cluster_fluid",
@@ -2751,18 +2801,18 @@
       "water_salt_recipe"
     ],
     "selection": [
-      "glass_tumbler_flame"
+      "glass_vessel_burst"
     ]
   },
   "renderer_source_sha256": {
-    "tools/viz/demos/render_readme_3d.py": "5aa27cb733c6fccdff0cb41452e628df90d10410fd7b5f3089cd207614969521",
+    "tools/viz/demos/render_readme_3d.py": "5da56cddf59ba93fc738413aa0fea006a49f2940c893e4481a214d89f705c904",
     "studio/trech_studio/capture.py": "67f6567b94c5206e4a745681455d251b3f80d918aab5080fb589d426c985e6c1",
     "scripts/update_experiment_media.py": "95f5fc34773e9c230f6ae0c45e7ca42952226f1f2bc8fa1a9e2e7999ed17208e"
   },
   "references": {},
   "summary": {
     "classic": {
-      "ok": 2
+      "ok": 1
     },
     "studio": {
       "ok": 1

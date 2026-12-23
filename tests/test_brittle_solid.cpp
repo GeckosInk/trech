@@ -13,7 +13,14 @@
 //     surface never exceed the energy the plate stored, the crack front is no faster than the terminal
 //     speed; a tempered plate ends as many small pieces, an annealed one as one or two large ones
 //     when a weak edge fails and as several when a stronger one does;
-//  8. the same run twice gives the same bytes, and invalid declarations are refused.
+//  8. the same run twice gives the same bytes, and invalid declarations are refused;
+//  9. a tube with free ends under internal pressure carries Lame's hoop and radial stress and widens as he
+//     says, for a thin wall (where the hoop stress is also p R / t) and a thick one, pressed from inside or
+//     outside; a wall declared softer than it is loaded gives everything back when the pressure goes;
+// 10. a body pressed on one face only is stressed by its own inertia, p (1 - z / L), and then flies off with
+//     the momentum p A t and the work the pressure did;
+// 11. a pressurised tube that bursts at a flaw closes its energy balance with that work, which is the
+//     pressure times the volume its wall swept.
 #include "trech/core/BrittleSolid.hpp"
 
 #include <algorithm>
@@ -102,6 +109,45 @@ PropertyTable viscosity() {
     t.value.push_back(12.0 - (k - 830.0) / 25.0);
   }
   return t;
+}
+
+// A tube of inner radius a and outer radius b with free ends, along z.
+BrittleSolidSpec tube(double a, double b, double length, int radial, int around, int along) {
+  auto s = box(1, 1, 1, 1, 1, 1);  // for its properties
+  s.vertices.clear();
+  s.tetrahedra.clear();
+  auto id = [&](int i, int j, int k) { return i + (radial + 1) * (j % around + around * k); };
+  for (int k = 0; k <= along; ++k)
+    for (int j = 0; j < around; ++j)
+      for (int i = 0; i <= radial; ++i) {
+        const double r = a + (b - a) * i / radial, angle = 2 * kPi * j / around;
+        s.vertices.push_back({r * std::cos(angle), r * std::sin(angle), length * k / along});
+      }
+  const int order[6][3] = {{0, 1, 2}, {1, 2, 0}, {2, 0, 1}, {1, 0, 2}, {0, 2, 1}, {2, 1, 0}};
+  SolidSurface inside{"inside", {}}, outside{"outside", {}};
+  for (int k = 0; k < along; ++k)
+    for (int j = 0; j < around; ++j) {
+      for (int i = 0; i < radial; ++i)
+        for (int p = 0; p < 6; ++p) {
+          int at[3] = {i, j, k};
+          std::array<int, 4> t{id(i, j, k), 0, 0, 0};
+          for (int q = 0; q < 3; ++q) {
+            ++at[order[p][q]];
+            t[q + 1] = id(at[0], at[1], at[2]);
+          }
+          if (p >= 3) std::swap(t[2], t[3]);
+          s.tetrahedra.push_back(t);
+        }
+      for (auto* skin : {&inside, &outside}) {
+        const int i = skin == &inside ? 0 : radial;
+        skin->faces.push_back({id(i, j, k), id(i, j + 1, k), id(i, j + 1, k + 1)});
+        skin->faces.push_back({id(i, j, k), id(i, j + 1, k + 1), id(i, j, k + 1)});
+      }
+    }
+  s.surfaces = {inside, outside};
+  s.flawDepthM.assign(s.vertices.size(), 0.0);
+  s.temperatureK.assign(s.vertices.size(), 300.0);
+  return s;
 }
 
 BrittleSolid cooled(double film, double seconds, double dt, bool viscous, int cells = 10, int layers = 6, double flaw = 0.0) {
@@ -303,6 +349,135 @@ void annealed() {  // 7
   check(strong[0] > 0.2, "even then an annealed plate keeps large pieces");
 }
 
+// Mean hoop and radial stress and radial displacement of a tube at one of its radii, away from the ends.
+std::array<double, 3> around(const BrittleSolid& b, double r) {
+  std::array<double, 3> sum{0, 0, 0};
+  int count = 0;
+  const auto moved = b.positions();
+  double length = 0;
+  for (const auto& v : b.spec().vertices) length = std::max(length, v[2]);
+  for (std::size_t i = 0; i < moved.size(); ++i) {
+    const auto& v = b.spec().vertices[i];
+    if (std::abs(std::hypot(v[0], v[1]) - r) > 1e-9 || std::abs(v[2] - 0.5 * length) > 1e-9) continue;
+    if (++count > 6) break;
+    const int at = static_cast<int>(i);
+    sum[0] += b.stressIn(at, {-v[1], v[0], 0});
+    sum[1] += b.stressIn(at, {v[0], v[1], 0});
+    sum[2] += std::hypot(moved[i][0], moved[i][1]) - r;
+  }
+  for (double& x : sum) x /= std::min(count, 6);
+  return sum;
+}
+
+void pressure() {
+  {  // 9
+    const double p = 3e6, e = 70e9, nu = 0.22;
+    struct Tube { double a, b; int radial; double hoop, move; const char* name; };
+    for (const Tube& t : {Tube{0.050, 0.052, 4, 0.01, 0.005, "thin"}, Tube{0.020, 0.040, 20, 0.03, 0.005, "thick"}}) {
+      const auto s = tube(t.a, t.b, 0.012, t.radial, 72, 4);
+      // Lame, free ends: sigma = A +- B / r^2, u = ((1 - nu) A r + (1 + nu) B / r) / E.
+      auto lame = [&](double inside, double outside, double r) {
+        const double a2 = t.a * t.a, b2 = t.b * t.b;
+        const double A = (inside * a2 - outside * b2) / (b2 - a2), B = (inside - outside) * a2 * b2 / (b2 - a2);
+        return std::array<double, 3>{A + B / (r * r), A - B / (r * r), ((1 - nu) * A * r + (1 + nu) * B / r) / e};
+      };
+      for (const bool inner : {true, false}) {
+        BrittleSolid b(s);
+        b.setPressure({{inner ? "inside" : "outside", {p}}});
+        check(b.equilibrate(1e-9).converged, "the static solve converges under pressure");
+        const double most = std::abs(lame(inner ? p : 0, inner ? 0 : p, t.a)[0]);
+        for (const double r : {t.a, 0.5 * (t.a + t.b), t.b}) {
+          const auto got = around(b, r), want = lame(inner ? p : 0, inner ? 0 : p, r);
+          const std::string what = std::string(t.name) + " tube pressed from " + (inner ? "inside" : "outside") + ", r = " + std::to_string(r * 1e3);
+          std::printf("%s mm: hoop %.3f MPa (%.3f), radial %.3f (%.3f), moved %.4f um (%.4f)\n", what.c_str(), got[0] / 1e6, want[0] / 1e6,
+                      got[1] / 1e6, want[1] / 1e6, got[2] * 1e6, want[2] * 1e6);
+          near(got[0], want[0], t.hoop * most, what + ", hoop stress");
+          near(got[1], want[1], 0.25 * p, what + ", radial stress");
+          near(got[2], want[2], t.move * std::abs(lame(inner ? p : 0, inner ? 0 : p, t.a)[2]), what + ", displacement");
+        }
+        if (inner && t.radial == 4) near(around(b, 0.051)[0], p * 0.051 / 0.002, 0.03 * p * 0.051 / 0.002, "p R / t in a thin wall");
+        // Equal pressure on both sides: the wall is only squeezed.
+        b.setPressure({{"inside", {p}}, {"outside", {p}}});
+        b.equilibrate(1e-9);
+        near(around(b, 0.5 * (t.a + t.b))[0], -p, 0.03 * p, "a tube pressed on both sides");
+        b.setPressure({});
+        check(b.equilibrate(1e-9).converged, "the static solve converges without a load");
+        double left = 0;
+        for (double q : b.principalStress()) left = std::max(left, std::abs(q));
+        check(left < 1.0, "nothing is left when the pressure goes");
+      }
+    }
+  }
+  {  // 10
+    const double L = 0.02, p = 5e6, area = 1e-4;
+    const auto s = box(4, 4, 8, 0.01, 0.01, L);
+    BrittleSolid b(s);
+    b.setPressure({{"low", {p}}});
+    check(b.equilibrate(1e-9).converged, "an unbalanced load has a static answer in the moving body");
+    for (const double z : {0.25 * L, 0.5 * L, 0.75 * L})
+      near(b.stressIn(nearest(s, 0.005, 0.005, z), {0, 0, 1}), -p * (1 - z / L), 0.02 * p, "stress of a body pushed at one end");
+    b.beginFracture();
+    const auto r = b.fracture(50e-6);
+    Vec3 momentum{0, 0, 0};
+    for (const auto& l : b.lumps())
+      for (int k = 0; k < 3; ++k) momentum[k] += l.massKg * l.velocity[k];
+    near(momentum[2], p * area * r.timeS, 1e-3 * p * area * r.timeS, "momentum a pressure gives");
+    check(std::abs(momentum[0]) + std::abs(momentum[1]) < 1e-3 * momentum[2], "and no other");
+    near(r.kineticJ, momentum[2] * momentum[2] / (2 * b.massKg()), 1e-3 * r.kineticJ, "it moves as one piece");
+    near(r.pressureJ, p * r.sweptM3[0], 1e-9 * r.pressureJ, "work is pressure times swept volume");
+    near(r.initialElasticJ + r.pressureJ, r.elasticJ + r.kineticJ + r.dampingJ, 1e-3 * r.pressureJ, "the work goes into motion");
+    // Linear over the face: the force is the mean pressure, applied where it is higher.
+    std::vector<double> slope(s.vertices.size());
+    for (std::size_t i = 0; i < slope.size(); ++i) slope[i] = p * s.vertices[i][0] / 0.01;
+    BrittleSolid tilted(s);
+    tilted.setPressure({{"low", slope}});
+    check(tilted.equilibrate(1e-9).converged, "a tilting load converges too");
+    tilted.beginFracture();
+    const auto half = tilted.fracture(20e-6);
+    double up = 0;
+    for (const auto& l : tilted.lumps()) up += l.massKg * l.velocity[2];
+    near(up, 0.5 * p * area * half.timeS, 1e-3 * up, "a pressure that varies over a face");
+  }
+  {  // 11
+    auto s = tube(0.020, 0.022, 0.030, 3, 40, 8);
+    s.flawDepthM[nearest(s, 0.020, 0, 0.015)] = 150e-6;
+    BrittleSolid b(s);
+    double p = 0;
+    while (b.failure().index < 1 && p < 1e7) {
+      p += 2e4;
+      b.setPressure({{"inside", {p}}});
+      b.equilibrate();
+    }
+    const double a2 = 0.020 * 0.020, b2 = 0.022 * 0.022, want = b.strengthPa(150e-6) * (b2 - a2) / (b2 + a2);
+    near(p, want, 0.03 * want, "burst pressure of a scratched tube");
+    b.beginFracture();
+    double open = 0, last = 0;
+    BrittleSolid::FractureReport r;
+    for (int i = 0; i < 60; ++i) {
+      r = b.fracture(1e-6);
+      const double in = r.initialElasticJ + r.pressureJ, out = r.elasticJ + r.kineticJ + r.cohesionJ + r.contactJ + r.dampingJ;
+      last = std::abs(out / in - 1.0);
+      open = std::max(open, last);
+    }
+    std::printf("burst tube: %.3f MPa (%.3f); J: stored %.4g, pressure %.4g -> elastic %.3g, moving %.4g, cohesion %.3g, contact %.3g, damping %.3g; "
+                "open by at most %.2g, %.2g at the end; %d cuts, %d pieces, %.0f m/s\n", p / 1e6, want / 1e6, r.initialElasticJ, r.pressureJ, r.elasticJ, r.kineticJ,
+                r.cohesionJ, r.contactJ, r.dampingJ, open, last, r.cuts, r.fragments, r.maxSpeedMS);
+    check(open < 3e-3 && last < 1e-3, "stored energy and the pressure's work add up to where the energy went");
+    check(r.cuts > 8 && r.pressureJ > r.initialElasticJ && r.sweptM3[0] > 0 && r.sweptM3[1] == 0, "the pressure drives the burst");
+    near(r.pressureJ, p * r.sweptM3[0], 1e-9 * r.pressureJ, "work is pressure times swept volume through cuts");
+    check(r.cohesionJ > 0 && r.contactJ >= 0 && r.dampingJ > 0, "no sink returns energy under pressure");
+    // Internal pressure pushes every way: the pieces take no momentum with them as a whole.
+    Vec3 momentum{0, 0, 0};
+    double size = 0;
+    for (const auto& l : b.lumps())
+      for (int k = 0; k < 3; ++k) {
+        momentum[k] += l.massKg * l.velocity[k];
+        size += l.massKg * std::abs(l.velocity[k]);
+      }
+    std::printf("burst tube: net momentum %.3g of %.3g\n", std::hypot(momentum[0], momentum[1]), size);
+  }
+}
+
 void contract() {
   {  // 8
     auto run = [] {
@@ -326,6 +501,16 @@ void contract() {
       try { BrittleSolid b(s); } catch (const std::invalid_argument&) { return true; }
       return false;
     };
+    auto unloadable = [](std::vector<SurfacePressure> loads) {
+      BrittleSolid b(box(2, 2, 2, 1, 1, 1));
+      try { b.setPressure(loads); } catch (const std::invalid_argument&) { return true; }
+      return false;
+    };
+    check(unloadable({{"lid", {1.0}}}), "a pressure on an unknown surface is refused");
+    check(unloadable({{"low", {1.0, 2.0}}}), "a pressure of the wrong length is refused");
+    check(unloadable({{"low", {std::nan("")}}}), "a pressure that is not finite is refused");
+    check(unloadable({{"low", {1.0}}, {"low", {2.0}}}), "two pressures on one surface are refused");
+    check(!unloadable({{"low", {-1.0}}, {"high", {2.0}}}), "a pull is a pressure too");
     check(refused([](auto& s) { std::swap(s.tetrahedra[0][0], s.tetrahedra[0][1]); }), "an inverted tetrahedron is refused");
     check(refused([](auto& s) { s.tetrahedra[0][0] = 999; }), "an unknown vertex is refused");
     check(refused([](auto& s) { s.youngModulusPa = 0; }), "a missing modulus is refused");
@@ -338,7 +523,7 @@ void contract() {
 
 int main(int argc, char** argv) {
   const std::string only = argc > 1 ? argv[1] : "";
-  const std::pair<const char*, void (*)()> groups[] = {{"statics", statics}, {"tempered", tempered}, {"annealed", annealed}, {"contract", contract}};
+  const std::pair<const char*, void (*)()> groups[] = {{"statics", statics}, {"tempered", tempered}, {"annealed", annealed}, {"pressure", pressure}, {"contract", contract}};
   bool known = only.empty();
   for (const auto& [name, run] : groups)
     if (only.empty() || only == name) {

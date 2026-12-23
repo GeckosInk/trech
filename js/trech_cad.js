@@ -1,6 +1,6 @@
 // Ideal objects made of a real material: the "CAD inverse" of TRECH's upward cascade.
 //
-// A shape here is pure geometry (a vessel, a plate): it knows its Geant4 volumes and its mesh, and
+// A shape here is pure geometry (a vessel, a closed capsule, a plate): it knows its Geant4 volumes and its mesh, and
 // nothing about matter. `solid()` makes it out of a material and hands it to the engine:
 //
 //   const cup   = TRECH_CAD.vessel({ innerRadiusMm: 30, heightMm: 90, wallMm: 3, baseMm: 5 });
@@ -110,8 +110,9 @@
         rim.push([a + l * n, b + l * n, b + (l + 1) * n], [a + l * n, b + (l + 1) * n, a + (l + 1) * n]);
       }
     }
-    return { vertices_mm: vertices, tetrahedra, volumeMm3: total,
-             surfaces: { [names[0]]: triangles.map((t) => t.slice()), [names[1]]: triangles.map((t) => t.map((i) => i + layers * n)), rim } };
+    const surfaces = { [names[0]]: triangles.map((t) => t.slice()), [names[1]]: triangles.map((t) => t.map((i) => i + layers * n)) };
+    if (rim.length) surfaces.rim = rim;  // a closed shape has none
+    return { vertices_mm: vertices, tetrahedra, volumeMm3: total, surfaces };
   }
 
   // A round open vessel standing on z = 0: flat base, straight wall.
@@ -171,6 +172,96 @@
           for (let j = -m; j <= m; j++)
             for (let i = -m; i <= m; i++)
               if (Math.hypot(i * d, j * d) <= Ri - d / 2) out.push([i * d, j * d, base + (k + 0.5) * d]);
+        return out;
+      }
+    };
+  }
+
+  // A closed round vessel standing on z = 0: a straight tube of `bodyMm` between two half spheres.
+  function capsule(options) {
+    const o = Object.assign({ spacingMm: 5.5, layers: 4, seed: 1, irregularity: 0.22 }, options);
+    const Ri = positive(o.innerRadiusMm, "innerRadiusMm"), L = positive(o.bodyMm, "bodyMm"), wall = positive(o.wallMm, "wallMm");
+    const h = positive(o.spacingMm, "spacingMm"), layers = whole(o.layers, "layers"), random = generator(o.seed);
+    const Ro = Ri + wall, H = L + 2 * Ro, low = Ro, high = Ro + L;  // centres of the half spheres
+    const around = Math.max(8, Math.round(TAU * (Ri + wall / 2) / h));
+    const domeRings = Math.max(2, Math.round((Math.PI / 2) * (Ri + wall / 2) / (h * 0.9))), bodyRings = Math.max(2, Math.round(L / (h * 0.87)));
+    const points = [], rings = [];
+    // A ring at `polar` from the axis of a half sphere, or on the tube (polar = 90 degrees).
+    const add = (centre, side, polar, count, phase, loose) => {
+      const ring = { ids: [], angles: [] };
+      for (let i = 0; i < count; i++) {
+        const shake = () => o.irregularity * (random() - 0.5) * 2;
+        const angle = TAU * (i + phase + (count > 1 ? 0.8 * shake() : 0)) / count;
+        const t = polar + (loose === "polar" ? shake() * h * 0.8 / Ri : 0), z = centre + (loose === "z" ? shake() * h * 0.8 : 0);
+        const at = (r) => [r * Math.sin(t) * Math.cos(angle), r * Math.sin(t) * Math.sin(angle), z + side * r * Math.cos(t)];
+        ring.ids.push(points.length);
+        ring.angles.push(angle);
+        points.push({ inner: at(Ri), outer: at(Ro) });
+      }
+      rings.push(ring);
+    };
+    const dome = (centre, side, k) => {
+      const polar = Math.PI / 2 * k / domeRings;
+      if (k === 0) add(centre, side, 0, 1, 0, null);
+      else add(centre, side, polar, Math.max(6, Math.round(around * Math.sin(polar))), 0.5 * (k % 2), "polar");
+    };
+    for (let k = 0; k < domeRings; k++) dome(low, -1, k);
+    for (let k = 0; k <= bodyRings; k++) add(low + L * k / bodyRings, 1, Math.PI / 2, around, 0.5 * (k % 2), k > 0 && k < bodyRings ? "z" : null);
+    for (let k = domeRings - 1; k >= 0; k--) dome(high, 1, k);
+    const triangles = [];
+    for (let k = 1; k < rings.length; k++) triangles.push(...strip(rings[k - 1], rings[k]));
+    const ball = (r) => 4 / 3 * Math.PI * r * r * r, capacity = ball(Ri) + Math.PI * Ri * Ri * L;
+    // Mean square radius of the body of radius r (outer or inner wall) between two heights: a disc of that
+    // radius holds exactly the slice's volume.
+    const meanSquare = (r, z0, z1) => {
+      const antiderivative = (z) => {
+        const a = Math.max(-r, Math.min(0, z - low)), b = Math.max(0, Math.min(L, z - low)), c = Math.max(0, Math.min(r, z - high));
+        return r * r * a - a * a * a / 3 + r * r * b + r * r * c - c * c * c / 3;
+      };
+      return (antiderivative(z1) - antiderivative(z0)) / (z1 - z0);
+    };
+    const contentVolumeMm3 = (levelMm) => levelMm <= 0 ? 0 : Math.PI * meanSquare(Ri, wall, wall + levelMm) * levelMm;
+    return {
+      kind: "capsule", mesh: thicken(points, triangles, layers, [], ["inside", "outside"]), exactVolumeMm3: ball(Ro) + Math.PI * Ro * Ro * L - capacity,
+      dimensions: { inner_radius_mm: Ri, outer_radius_mm: Ro, body_mm: L, height_mm: H, wall_mm: wall },
+      heightMm: H, capacityMm3: capacity, contentVolumeMm3,
+      // Height of a liquid of this volume above the lowest point inside.
+      levelMm(volumeMm3) {
+        if (!(volumeMm3 > 0) || volumeMm3 > capacity) throw new Error("TRECH_CAD: the volume is outside the capsule's capacity");
+        let a = 0, b = L + 2 * Ri;
+        for (let i = 0; i < 60; i++) { const m = 0.5 * (a + b); if (contentVolumeMm3(m) < volumeMm3) a = m; else b = m; }
+        return 0.5 * (a + b);
+      },
+      // Geant4 volumes. The engine has tubes and whole spheres, so each dome is a stack of discs and rings
+      // holding the exact volume of their slices.
+      volumes(name, material, contents, offsetZMm) {
+        const z0 = offsetZMm || 0, slices = 5, list = [];
+        const tube = (id, m, r2i, r2o, a, b, tags) => { if (b - a > 1e-9 && r2o - r2i > 1e-9) list.push({ name: id, material: m,
+          shape: { type: "tube", innerRadiusMm: Math.sqrt(Math.max(0, r2i)), outerRadiusMm: Math.sqrt(r2o), lengthMm: b - a },
+          placement: { parent: "world", positionMm: [0, 0, z0 + (a + b) / 2], rotationDeg: [0, 0, 0] }, tags }); };
+        const top = contents ? wall + positive(contents.levelMm, "contents.levelMm") : 0;
+        const cuts = [0, wall];
+        for (let k = 1; k <= slices; k++) cuts.push(wall + Ri * k / slices);
+        for (let k = 0; k <= slices; k++) cuts.push(high + Ri * k / slices);
+        cuts.push(H);
+        for (let k = 1; k < cuts.length; k++) {
+          const a = cuts[k - 1], b = cuts[k], hollow = a >= wall - 1e-9 && b <= H - wall + 1e-9;
+          tube(name + "_glass_" + k, material, hollow ? meanSquare(Ri, a, b) : 0, meanSquare(Ro, a, b), a, b, ["solid", name]);
+          // The level cuts a slice: the contents then fill its lower part.
+          if (hollow && a < top) tube(name + "_contents_" + k, contents.material, 0, Math.min(meanSquare(Ri, a, Math.min(b, top)), meanSquare(Ri, a, b)), a, Math.min(b, top), ["contents", name]);
+        }
+        return list;
+      },
+      // Parcels of a liquid filling the vessel to a level above its lowest point inside.
+      fill(levelMm, spacingMm) {
+        const d = positive(spacingMm, "fill spacing"), out = [], m = Math.floor(Ri / d);
+        if (!(levelMm > 0) || levelMm > L + 2 * Ri) throw new Error("TRECH_CAD: the level is outside the vessel");
+        for (let k = 0; (k + 0.5) * d <= levelMm; k++) {
+          const z = wall + (k + 0.5) * d, off = z < low ? low - z : z > high ? z - high : 0;
+          for (let j = -m; j <= m; j++)
+            for (let i = -m; i <= m; i++)
+              if (Math.hypot(i * d, j * d, off) <= Ri - d / 2) out.push([i * d, j * d, z]);
+        }
         return out;
       }
     };
@@ -266,5 +357,5 @@
     };
   }
 
-  globalThis.TRECH_CAD = { vessel, plate, solid };
+  globalThis.TRECH_CAD = { vessel, capsule, plate, solid };
 })();

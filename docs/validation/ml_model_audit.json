@@ -2113,6 +2113,72 @@
       "trust": "none"
     },
     {
+      "accuracy_warnings": [],
+      "gates": {
+        "carried_accuracy": "pass",
+        "finite_on_domain": "pass",
+        "portable_metadata": "pass",
+        "structure": "pass",
+        "trust_profile": "pass"
+      },
+      "holdout_n": 4000,
+      "holdout_r2_min": 0.9996,
+      "inputs": 2,
+      "kind": "generic_surrogate_v2",
+      "measured": false,
+      "outputs": 1,
+      "parameter_count": 2545,
+      "path": "data/sealed_water/sealed_water_film_operator.json",
+      "problems": [],
+      "profile": {
+        "holdout_r2": true,
+        "joint_reference": true,
+        "measured_flag": false,
+        "measured_hull": true,
+        "occupancy": true,
+        "per_output_rmse": true,
+        "prediction_interval": false,
+        "scale_bands": true
+      },
+      "sha256": "dd3c46dc38236f36bbfec13da94a3cd6b11129cc32c81d725d6815dfda79eeed",
+      "status": "pass",
+      "structure": "mlp(48x2,silu)",
+      "trust": "complete"
+    },
+    {
+      "accuracy_warnings": [],
+      "gates": {
+        "carried_accuracy": "pass",
+        "finite_on_domain": "pass",
+        "portable_metadata": "pass",
+        "structure": "pass",
+        "trust_profile": "pass"
+      },
+      "holdout_n": 4000,
+      "holdout_r2_min": 0.9998,
+      "inputs": 3,
+      "kind": "generic_surrogate_v2",
+      "measured": false,
+      "outputs": 3,
+      "parameter_count": 5043,
+      "path": "data/sealed_water/sealed_water_state_operator.json",
+      "problems": [],
+      "profile": {
+        "holdout_r2": true,
+        "joint_reference": true,
+        "measured_flag": false,
+        "measured_hull": true,
+        "occupancy": true,
+        "per_output_rmse": true,
+        "prediction_interval": false,
+        "scale_bands": true
+      },
+      "sha256": "44e6eda03f22ec925f38b66803671e5acae3d60c58e2b85596419193c7be548d",
+      "status": "pass",
+      "structure": "mlp(48x3,silu)",
+      "trust": "complete"
+    },
+    {
       "accuracy_warnings": [
         "its own holdout R2min is -9.132: 22 output(s) predict worse than the holdout mean"
       ],
@@ -2190,20 +2256,20 @@
   "schema": "trech_ml_model_audit_v1",
   "totals": {
     "carried_r2_negative": 2,
-    "distilled_measured_false": 36,
+    "distilled_measured_false": 38,
     "failing": 0,
-    "finite_on_domain": 66,
-    "models": 66,
-    "structure_ok": 66,
-    "trust_complete": 30,
+    "finite_on_domain": 68,
+    "models": 68,
+    "structure_ok": 68,
+    "trust_complete": 32,
     "trust_none": 28,
     "trust_partial": 8,
-    "with_holdout_r2": 38,
-    "with_joint_reference": 30,
-    "with_measured_hull": 38,
-    "with_occupancy": 38,
-    "with_per_output_rmse": 38,
+    "with_holdout_r2": 40,
+    "with_joint_reference": 32,
+    "with_measured_hull": 40,
+    "with_occupancy": 40,
+    "with_per_output_rmse": 40,
     "with_prediction_interval": 6,
-    "with_scale_bands": 38
+    "with_scale_bands": 40
   }
 }

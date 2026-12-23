@@ -245,6 +245,14 @@
       "ledger_events": 16,
       "note": "The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; ctx.evolveSolid (engine method) conducts heat, relaxes and solves stress, cracks the glass and moves pieces and water; the water-wall film is a learned ctx.evolve assignment. The flame is a declared boundary condition. ledger_events: the tumbler is formed and cooled during the first events, before the water takes any heat."
     },
+    "examples/scenarios/glass_vessel_burst/glass_vessel_burst.js": {
+      "status": "operator_partial",
+      "operators": ["ctx.cascade", "ctx.evolve", "ctx.evolveSolid"],
+      "residual": "While the glass comes apart the trapped steam and air expand without taking heat (p V^1.3 constant, from the headspace at the burst and the volume the engine reports swept).",
+      "authored_laws": ["glass_vessel_burst.gas_expansion"],
+      "ledger_events": 360,
+      "note": "The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; the pressure and temperature of the sealed water and its film on the glass are learned ctx.evolve assignments; ctx.evolveSolid (engine method) conducts heat, solves the stress under that pressure, cracks the glass, books the work of the pressure and moves the pieces. The oven film and the film of the steam and air on the glass are declared boundary conditions. ledger_events: the law acts only once the vessel has burst, about 340 events into the default run."
+    },
     "examples/scenarios/testscenario_pascal/testscenario_pascal.js": {
       "status": "reference_only",
       "operators": [],

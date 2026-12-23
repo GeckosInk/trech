@@ -55,6 +55,20 @@ std::array<int, 3> sorted(std::array<int, 3> f) {
   std::sort(f.begin(), f.end());
   return f;
 }
+
+// Inverse of a positive definite 3x3 block in rows; false when it has none.
+bool invert(const std::array<double, 9>& m, std::array<double, 9>& out) {
+  const double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+  if (!(det > 0)) return false;
+  out = {(m[4] * m[8] - m[5] * m[7]) / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
+         (m[5] * m[6] - m[3] * m[8]) / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
+         (m[3] * m[7] - m[4] * m[6]) / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det};
+  return true;
+}
+
+V times(const std::array<double, 9>& m, const V& v) {
+  return {m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]};
+}
 }  // namespace
 
 double PropertyTable::at(double t) const {
@@ -134,6 +148,7 @@ BrittleSolid::BrittleSolid(BrittleSolidSpec spec) : spec_(std::move(spec)) {
   incident_.assign(n, {});
   vertexVolume_.assign(n, 0.0);
   std::map<std::array<int, 3>, std::array<int, 3>> open;
+  std::map<std::array<int, 3>, std::array<int, 2>> behind;  // the element and which of its faces
   for (std::size_t t = 0; t < tets_.size(); ++t) {
     for (int v : tets_[t])
       if (v < 0 || static_cast<std::size_t>(v) >= n) refuse("a tetrahedron names an unknown vertex");
@@ -146,12 +161,13 @@ BrittleSolid::BrittleSolid(BrittleSolidSpec spec) : spec_(std::move(spec)) {
       incident_[v].push_back(static_cast<int>(t));
       vertexVolume_[v] += 0.25 * el.volume;
     }
-    for (const auto& f : kFace) {
-      const std::array<int, 3> face{tets_[t][f[0]], tets_[t][f[1]], tets_[t][f[2]]};
+    for (int f = 0; f < 4; ++f) {
+      const std::array<int, 3> face{tets_[t][kFace[f][0]], tets_[t][kFace[f][1]], tets_[t][kFace[f][2]]};
       const auto key = sorted(face);
       const auto found = open.find(key);
       if (found == open.end()) open.emplace(key, face);
       else open.erase(found);
+      behind[key] = {static_cast<int>(t), f};
     }
   }
   for (std::size_t i = 0; i < n; ++i)
@@ -166,14 +182,18 @@ BrittleSolid::BrittleSolid(BrittleSolidSpec spec) : spec_(std::move(spec)) {
   for (const auto& s : spec_.surfaces) {
     if (s.name.empty() || !names.insert(s.name).second) refuse("surfaces need distinct names");
     std::vector<double> area(n, 0.0);
+    std::vector<std::array<int, 2>> faces;
     for (const auto& f : s.faces) {
       if (!open.count(sorted(f))) refuse("surface '" + s.name + "' names a face that is not on the boundary");
+      faces.push_back(behind.at(sorted(f)));
       const V& a = spec_.vertices[f[0]];
       const double third = norm(cross(sub(spec_.vertices[f[1]], a), sub(spec_.vertices[f[2]], a))) / 6.0;
       for (int v : f) area[v] += third;
     }
     surfaceArea_.push_back(std::move(area));
+    surfaceFaces_.push_back(std::move(faces));
   }
+  pressure_.resize(spec_.surfaces.size());
 
   std::vector<int> shell;
   normal_.assign(n, Vec3{0, 0, 0});
@@ -233,12 +253,7 @@ BrittleSolid::BrittleSolid(BrittleSolidSpec spec) : spec_(std::move(spec)) {
   inverseDiagonal_.resize(n);
   for (std::size_t i = 0; i < n; ++i) {
     const auto at = std::lower_bound(column_.begin() + rowStart_[i], column_.begin() + rowStart_[i + 1], static_cast<int>(i)) - column_.begin();
-    const auto& m = block_[at];
-    const double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-    if (!(det > 0)) refuse("the stiffness is singular at vertex " + std::to_string(i));
-    inverseDiagonal_[i] = {(m[4] * m[8] - m[5] * m[7]) / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
-                           (m[5] * m[6] - m[3] * m[8]) / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
-                           (m[3] * m[7] - m[4] * m[6]) / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det};
+    if (!invert(block_[at], inverseDiagonal_[i])) refuse("the stiffness is singular at vertex " + std::to_string(i));
   }
 }
 
@@ -248,6 +263,77 @@ void BrittleSolid::setFlaws(std::vector<double> depthM) {
   for (double a : depthM)
     if (!(a >= 0) || !std::isfinite(a)) refuse("flaw depths must not be negative");
   spec_.flawDepthM = std::move(depthM);
+}
+
+void BrittleSolid::setPressure(const std::vector<SurfacePressure>& loads) {
+  const std::size_t n = spec_.vertices.size();
+  std::vector<std::vector<double>> next(spec_.surfaces.size());
+  for (const auto& l : loads) {
+    std::size_t s = 0;
+    while (s < spec_.surfaces.size() && spec_.surfaces[s].name != l.surface) ++s;
+    if (s == spec_.surfaces.size()) refuse("unknown surface '" + l.surface + "'");
+    if (!next[s].empty()) refuse("surface '" + l.surface + "' has two pressures");
+    if (l.pressurePa.size() != 1 && l.pressurePa.size() != n) refuse("pressure needs one value or one per vertex");
+    for (double p : l.pressurePa)
+      if (!std::isfinite(p)) refuse("pressure must be finite");
+    next[s] = l.pressurePa;
+  }
+  pressure_ = std::move(next);
+  loaded_.clear();
+  for (std::size_t s = 0; s < pressure_.size(); ++s)
+    if (!pressure_[s].empty())
+      for (const auto& [tet, face] : surfaceFaces_[s]) loaded_.push_back({tet, face, s, {0, 0, 0}});
+  if (loaded_.empty()) return;
+  push_.assign(vertexCount(), Vec3{0, 0, 0});
+  addPressure(push_);  // a cut made before the next step needs the areas
+}
+
+std::array<int, 3> BrittleSolid::corners(const LoadedFace& l) const {
+  const auto& t = tets_[l.tet];
+  return {t[kFace[l.face][0]], t[kFace[l.face][1]], t[kFace[l.face][2]]};
+}
+
+std::array<Vec3, 3> BrittleSolid::push(const LoadedFace& l) const {
+  const auto& pressure = pressure_[l.surface];
+  const auto at = corners(l);
+  double p[3];
+  for (int k = 0; k < 3; ++k) p[k] = pressure.size() == 1 ? pressure[0] : pressure[fracturing_ ? origin_[at[k]] : at[k]];
+  std::array<Vec3, 3> out;
+  for (int k = 0; k < 3; ++k) out[k] = scale(l.area, -(p[0] + p[1] + p[2] + p[k]) / 12.0);
+  return out;
+}
+
+void BrittleSolid::addPressure(std::vector<Vec3>& force) {
+  const auto& where = fracturing_ ? position_ : spec_.vertices;
+  for (auto& l : loaded_) {
+    const auto at = corners(l);
+    l.area = scale(cross(sub(where[at[1]], where[at[0]]), sub(where[at[2]], where[at[0]])), 0.5);
+    const auto f = push(l);
+    for (int k = 0; k < 3; ++k) axpy(force[at[k]], 1.0, f[k]);
+  }
+}
+
+// Takes from each vertex the force that accelerates its mass as the body's rigid motion under `force`
+// does: what is left stretches the body and moves it nowhere.
+void BrittleSolid::balanceByInertia(std::vector<Vec3>& force) const {
+  V total{0, 0, 0}, moment{0, 0, 0}, centre{0, 0, 0};
+  for (std::size_t i = 0; i < force.size(); ++i) {
+    axpy(total, 1.0, force[i]);
+    axpy(centre, vertexVolume_[i] / volume_, spec_.vertices[i]);
+  }
+  std::array<double, 9> inertia{}, inverse{};  // over the density, which cancels
+  for (std::size_t i = 0; i < force.size(); ++i) {
+    const V r = sub(spec_.vertices[i], centre);
+    axpy(moment, 1.0, cross(r, force[i]));
+    for (int a = 0; a < 3; ++a)
+      for (int b = 0; b < 3; ++b) inertia[3 * a + b] += vertexVolume_[i] * ((a == b ? dot(r, r) : 0.0) - r[a] * r[b]);
+  }
+  if (!invert(inertia, inverse)) refuse("the body has no moment of inertia");
+  const V spin = times(inverse, moment);
+  for (std::size_t i = 0; i < force.size(); ++i) {
+    const V acceleration = add(scale(total, 1.0 / volume_), cross(spin, sub(spec_.vertices[i], centre)));
+    axpy(force[i], -vertexVolume_[i], acceleration);
+  }
 }
 
 double BrittleSolid::strengthPa(double flawDepthM) const {
@@ -446,6 +532,12 @@ BrittleSolid::SolveReport BrittleSolid::equilibrate(double tolerance, int maxIte
     const Sym3 s = stressFromStrain(eigen);
     for (int p = 0; p < 4; ++p) axpy(rhs[tets_[e][p]], elements_[e].volume, traction(s, elements_[e].gradient[p]));
   }
+  if (!loaded_.empty()) {
+    std::vector<Vec3> force(n, Vec3{0, 0, 0});
+    addPressure(force);
+    balanceByInertia(force);
+    for (std::size_t i = 0; i < n; ++i) axpy(rhs[i], 1.0, force[i]);
+  }
   auto multiply = [&](const std::vector<Vec3>& x, std::vector<Vec3>& y) {
     for (std::size_t i = 0; i < n; ++i) {
       double a = 0, b = 0, c = 0;
@@ -460,11 +552,7 @@ BrittleSolid::SolveReport BrittleSolid::equilibrate(double tolerance, int maxIte
     }
   };
   auto precondition = [&](const std::vector<Vec3>& x, std::vector<Vec3>& y) {
-    for (std::size_t i = 0; i < n; ++i) {
-      const auto& m = inverseDiagonal_[i];
-      const V& v = x[i];
-      y[i] = {m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]};
-    }
+    for (std::size_t i = 0; i < n; ++i) y[i] = times(inverseDiagonal_[i], x[i]);
   };
   std::vector<Vec3> r(n), z(n), p(n), ap(n);
   multiply(displacement_, ap);
@@ -475,6 +563,7 @@ BrittleSolid::SolveReport BrittleSolid::equilibrate(double tolerance, int maxIte
   }
   SolveReport report;
   if (load == 0) {
+    displacement_.assign(n, Vec3{0, 0, 0});
     report.converged = true;
     return report;
   }
@@ -615,6 +704,8 @@ void BrittleSolid::beginFracture() {
   steps_ = 0;
   cuts_ = nucleations_ = 0;
   initialElastic_ = -1;
+  pressureJ_ = 0;
+  swept_.assign(spec_.surfaces.size(), 0.0);
 }
 
 void BrittleSolid::dynamicNodalStress(std::vector<Sym3>& out) const {
@@ -724,6 +815,14 @@ int BrittleSolid::split(int v, const std::vector<int>& leaving, int driver) {
       staying.push_back(t);
       faces(t, [&](const std::pair<int, int>& key, const V& area) { stayingFace[key] = area; });
     }
+  }
+  for (const auto& l : loaded_) {  // a pressure pulls the two sides apart too, or holds them together
+    const auto at = corners(l);
+    const auto k = std::find(at.begin(), at.end(), v) - at.begin();
+    if (k == 3) continue;
+    const V force = push(l)[k];
+    axpy(total, 1.0, force);
+    if (gone.count(l.tet)) axpy(pulled, 1.0, force);
   }
   // The outward area of the staying side over the faces both sides share: the zigzag of the element
   // faces cancels, so a flat crack costs its flat area.
@@ -965,6 +1064,11 @@ BrittleSolid::FractureReport BrittleSolid::fracture(double duration) {
       axpy(grip_[bond.b], left, bond.pull);
       axpy(grip_[bond.a], -left, bond.pull);
     }
+    if (!loaded_.empty()) {
+      push_.assign(position_.size(), Vec3{0, 0, 0});
+      addPressure(push_);
+      for (std::size_t i = 0; i < position_.size(); ++i) axpy(force_[i], 1.0, push_[i]);
+    }
     // The work of a force in this leapfrog scheme: half with the speeds before its kick, half with those
     // the vertices then move at. With the contact loss below, the energy balance closes exactly.
     auto bookHalf = [&]() {
@@ -972,6 +1076,10 @@ BrittleSolid::FractureReport BrittleSolid::fracture(double duration) {
         dampingJ_ -= 0.5 * step_ * dot(drag_[i], velocity_[i]);
         cohesionJ_ -= 0.5 * step_ * dot(grip_[i], velocity_[i]);
       }
+      if (loaded_.empty()) return;
+      for (std::size_t i = 0; i < position_.size(); ++i) pressureJ_ += 0.5 * step_ * dot(push_[i], velocity_[i]);
+      for (const auto& l : loaded_)
+        for (int v : corners(l)) swept_[l.surface] -= 0.5 * step_ * dot(l.area, velocity_[v]) / 3.0;
     };
     bookHalf();
     for (std::size_t i = 0; i < position_.size(); ++i) axpy(velocity_[i], step_ / mass_[i], force_[i]);
@@ -1008,6 +1116,8 @@ BrittleSolid::FractureReport BrittleSolid::fracture(double duration) {
   report.contactJ = contactJ_;
   report.cohesionJ = cohesionJ_;
   report.dampingJ = dampingJ_;
+  report.pressureJ = pressureJ_;
+  report.sweptM3 = swept_;
   for (std::size_t i = 0; i < position_.size(); ++i) {
     const double v2 = dot(velocity_[i], velocity_[i]);
     report.kineticJ += 0.5 * mass_[i] * v2;

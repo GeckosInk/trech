@@ -89,7 +89,7 @@ starts at 66 % of its strength, from the quench alone, and ends at 62 %.
   making. The batch (`silica_sand`, `soda_ash`, `limestone`, `borax` …) melts into oxides and gives off
   CO₂ and water; atoms are counted through the reaction. Declare your own glass by passing
   `{ batch, densityGcm3, toughnessMpaSqrtM }` instead of a preset name.
-- **[`js/trech_cad.js`](../../js/trech_cad.js)** holds ideal shapes: `vessel` and `plate`, each with
+- **[`js/trech_cad.js`](../../js/trech_cad.js)** holds ideal shapes: `vessel`, `capsule` (closed) and `plate`, each with
   Geant4 volumes and a mesh. `solid` makes a shape out of a material. Any object with the small
   interface listed at the top of that file can be a material, so other materials can follow.
 
@@ -155,7 +155,7 @@ crack faces knocking together 0.08 J, and 0.47 J went into ringing too fast for 
 - **The flame is a boundary condition**, hot gas with a film coefficient, not combustion.
 - **The water is one well-mixed parcel** with an authored first-law balance. It does not press on the
   glass while it cracks, and steam plays no part: the glass breaks from its own stress, not from
-  pressure. A sealed vessel that bursts is a different experiment and is queued.
+  pressure. [A sealed vessel that bursts](glass_vessel_burst.md) is a different experiment.
 - **Do not try this at home:** glass really does shatter on a flame.
 
 Each limit is queued in the [solid-body roadmap](../../AGENTS/engine/solids/ROADMAP.md#priority-queue) or

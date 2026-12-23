@@ -45,9 +45,9 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 
 ## Summary
 
-73 scenario bundles. Grade distribution: **A** 4, **B** 12, **C** 6, **D** 2, **E** 12, **M** 3, **G** 27, **V** 5, **R** 2.
+74 scenario bundles. Grade distribution: **A** 4, **B** 12, **C** 7, **D** 2, **E** 12, **M** 3, **G** 27, **V** 5, **R** 2.
 
-10 bundles carry review flags (see their sections).
+11 bundles carry review flags (see their sections).
 
 | Scenario | Grade | Status | Inference share | Inference / law sites | Coeff. /100 lines | Models (normal path) | Scales | Validation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -86,7 +86,8 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | [glass_of_water_shaken](#glass_of_water_shaken) | **C** ⚠ | `operator_partial` | 25% | 1 / 3 | 7.4 | 3×hand | nano→micro→macro | 1 pass |
 | [glass_of_water_spectral](#glass_of_water_spectral) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | none recorded |
 | [glass_of_water_varied](#glass_of_water_varied) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 1 pass |
-| [glass_tumbler_flame](#glass_tumbler_flame) | **C** ⚠ | `operator_partial` | 33% | 3 / 6 | 7.1 | 7×dist | nano→micro→meso | none recorded |
+| [glass_tumbler_flame](#glass_tumbler_flame) | **C** ⚠ | `operator_partial` | 33% | 3 / 6 | 7.3 | 7×dist | nano→micro→meso | none recorded |
+| [glass_vessel_burst](#glass_vessel_burst) | **C** ⚠ | `operator_partial` | 44% | 4 / 5 | 7.8 | 9×dist | nano→micro→meso | none recorded |
 | [h2o_bulk_freeze_boil](#h2o_bulk_freeze_boil) | **E** | `reference_only` | 0% | 0 / 2 | 3.7 | — | — | none recorded |
 | [h2o_bulk_water](#h2o_bulk_water) | **E** | `reference_only` | 0% | 0 / 3 | 8.1 | — | — | 1 pass |
 | [h2o_cluster_fluid](#h2o_cluster_fluid) | **E** | `reference_only` | — | 0 / 0 | 2.3 | — | — | 1 pass |
@@ -932,9 +933,9 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 - Authored residual still forcing behaviour: The water is one well-mixed parcel with a first-law balance (dT = Q / (m c), capped at 373.15 K with the excess boiled off at the latent heat).
 - Ledger note: The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; ctx.evolveSolid (engine method) conducts heat, relaxes and solves stress, cracks the glass and moves pieces and water; the water-wall film is a learned ctx.evolve assignment. The flame is a declared boundary condition. ledger_events: the tumbler is formed and cooled during the first events, before the water takes any heat.
 - Inference sites: 3 (`cascade` 1, `evolve` 2) · law-shaped math: 6 · inference share: 33%
-- Embedded coefficients: 41 in 574 code lines (7.1/100) · top-level literals: 19 · geometry math: 6
+- Embedded coefficients: 48 in 655 code lines (7.3/100) · top-level literals: 19 · geometry math: 15
 - Geant4 fact reads: 2 · seeded RNG draws: 0 · hooks: yes
-- Inherited from modules: `js/trech_glass.js`, `js/trech_cad.js` — 2 inference / 2 law-shaped / 37 coefficients
+- Inherited from modules: `js/trech_glass.js`, `js/trech_cad.js` — 2 inference / 2 law-shaped / 44 coefficients
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
 - Scale bands reached by declared models: nano → micro → meso
 
@@ -949,6 +950,46 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 | [`data/glass_material/glass_viscosity_borosilicate.json`](../../data/glass_material/glass_viscosity_borosilicate.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
 | [`data/glass_material/glass_viscosity_soda_lime.json`](../../data/glass_material/glass_viscosity_soda_lime.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
 | [`data/glass_material/water_wall_film_operator.json`](../../data/glass_material/water_wall_film_operator.json) | distilled from authored teacher | meso | 0.9988 | 4000 |
+
+**Performance**
+
+- No case in the committed validation report runs this bundle.
+
+**Review flags**
+
+- ⚠ ledger says `operator_partial`, validation companion says `experimental`
+
+### glass_vessel_burst
+
+**Grade C — Partially operator-backed** · entry [`examples/scenarios/glass_vessel_burst/glass_vessel_burst.js`](../../examples/scenarios/glass_vessel_burst/glass_vessel_burst.js)
+
+> A sealed glass capsule, half full of water, in a hot oven. Graded: the pressure and the heat of the sealed water against the steam table, the pressure at which the glass gives way (or the one it holds) against the closed-form stress of a thick tube with round ends, the heat balance of the glass, the fracture energy balance with the work the steam does, and in-domain operators. The sweep grades that the same vessel holds when tempered or in a cooler oven and that a thicker wall bursts at a higher pressure.
+
+**Purity**
+
+- Status: ledger `operator_partial`, companion `experimental`.
+- Authored residual still forcing behaviour: While the glass comes apart the trapped steam and air expand without taking heat (p V^1.3 constant, from the headspace at the burst and the volume the engine reports swept).
+- Ledger note: The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; the pressure and temperature of the sealed water and its film on the glass are learned ctx.evolve assignments; ctx.evolveSolid (engine method) conducts heat, solves the stress under that pressure, cracks the glass, books the work of the pressure and moves the pieces. The oven film and the film of the steam and air on the glass are declared boundary conditions. ledger_events: the law acts only once the vessel has burst, about 340 events into the default run.
+- Inference sites: 4 (`cascade` 1, `evolve` 3) · law-shaped math: 5 · inference share: 44%
+- Embedded coefficients: 50 in 641 code lines (7.8/100) · top-level literals: 18 · geometry math: 15
+- Geant4 fact reads: 2 · seeded RNG draws: 0 · hooks: yes
+- Inherited from modules: `js/trech_glass.js`, `js/trech_cad.js` — 2 inference / 2 law-shaped / 44 coefficients
+- Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
+- Scale bands reached by declared models: nano → micro → meso
+
+**Models**
+
+| Normal-path model | Origin | Scale | Held-out R² (min) | n |
+| --- | --- | --- | --- | --- |
+| [`data/glass_material/glass_elastic.json`](../../data/glass_material/glass_elastic.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
+| [`data/glass_material/glass_expansion.json`](../../data/glass_material/glass_expansion.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
+| [`data/glass_material/glass_heat_operator.json`](../../data/glass_material/glass_heat_operator.json) | distilled from authored teacher | micro | 0.9998 | 4000 |
+| [`data/glass_material/glass_network.json`](../../data/glass_material/glass_network.json) | distilled from authored teacher | nano | 0.9987 | 4000 |
+| [`data/glass_material/glass_viscosity_borosilicate.json`](../../data/glass_material/glass_viscosity_borosilicate.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
+| [`data/glass_material/glass_viscosity_soda_lime.json`](../../data/glass_material/glass_viscosity_soda_lime.json) | distilled from authored teacher | micro | 1.0000 | 4000 |
+| [`data/glass_material/water_wall_film_operator.json`](../../data/glass_material/water_wall_film_operator.json) | distilled from authored teacher | meso | 0.9988 | 4000 |
+| [`data/sealed_water/sealed_water_film_operator.json`](../../data/sealed_water/sealed_water_film_operator.json) | distilled from authored teacher | meso | 0.9996 | 4000 |
+| [`data/sealed_water/sealed_water_state_operator.json`](../../data/sealed_water/sealed_water_state_operator.json) | distilled from authored teacher | meso | 0.9998 | 4000 |
 
 **Performance**
 

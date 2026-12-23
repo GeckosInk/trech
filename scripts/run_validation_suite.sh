@@ -48,7 +48,7 @@
 #   SKIP_SCENARIOS  (default: 0)              set to 1 to skip running scenarios
 #   SKIP_GOW        (default: 0)              set to 1 to skip the glass-of-water validator
 #   SKIP_H2O        (default: 0)              set to 1 to skip the h2o_fluid regression run
-#   SKIP_FLUID      (default: 0)              set to 1 to skip the pascal/osmotic/gas-compression/glass-tumbler runs
+#   SKIP_FLUID      (default: 0)              set to 1 to skip the pascal/osmotic/gas-compression/glass-tumbler/glass-vessel runs
 #   SKIP_BULK       (default: 0)              set to 1 to skip the slow bulk-water MD (~4.3 min)
 #   SKIP_DIFFUSION_T(default: 0)              set to 1 to skip the slow D(T) sweep (~20 min)
 #   SKIP_MR         (default: 0)              set to 1 to skip the magnetic-resonance run
@@ -429,6 +429,24 @@ if [[ "${SKIP_SCENARIOS}" != "1" ]]; then
       TUMBLER_PIDS+=($!)
     done
     for tumbler_pid in "${TUMBLER_PIDS[@]}"; do wait "${tumbler_pid}"; done
+
+    echo "  - glass_vessel_burst (sealed glass vessel with water in an oven; annealed, tempered, cooler oven, thicker wall; side by side, ~80 s)"
+    VESSEL_PIDS=()
+    for vessel in "" tempered cooler_oven thicker_wall; do
+      vessel_args=()
+      case "${vessel}" in
+        tempered) vessel_args=(--param 'cooling="tempered"') ;;
+        cooler_oven) vessel_args=(--param oven_temperature_k=470) ;;
+        thicker_wall) vessel_args=(--param wall_mm=3) ;;
+      esac
+      vessel_out="${RUNS_DIR}/out_glass_vessel_burst${vessel:+_${vessel}}"
+      rm -rf "${vessel_out}"
+      (TRECH_RUN_LOG="${TRECH_RUN_LOG}.vessel${vessel:+_${vessel}}"
+       trech_run examples/scenarios/glass_vessel_burst/glass_vessel_burst.js \
+         ${vessel_args[@]+"${vessel_args[@]}"} --output "${vessel_out}" >/dev/null 2>&1) &
+      VESSEL_PIDS+=($!)
+    done
+    for vessel_pid in "${VESSEL_PIDS[@]}"; do wait "${vessel_pid}"; done
 
     echo "  - testscenario_osmotic (osmosis across a semipermeable membrane)"
     rm -rf "${RUNS_DIR}/out_osmotic"

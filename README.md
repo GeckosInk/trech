@@ -152,6 +152,17 @@ property models are distilled from published formulas, and no measured break is 
 [Studio replay](studio/previews/glass_tumbler_flame.gif) ·
 [Guide, checks and limits](docs/scenarios/glass_tumbler_flame.md)
 
+Seal the water in and heat it in an oven, and its steam pushes on the glass. The vessel bursts, or
+holds if it was tempered or the oven is cooler. The engine carries the pressure as a load and books
+the work it does; the burst pressure is within 4 % of the closed-form value for the same scratches.
+No measured burst is compared, and the hot water's own flash to steam is not modelled.
+
+![A sealed glass capsule of water bursts in an oven, with charts of pressure, stress and energy](tools/viz/demos/glass_vessel_burst.gif)
+
+[`glass_vessel_burst`](examples/scenarios/glass_vessel_burst/glass_vessel_burst.js) ·
+[Studio replay](studio/previews/glass_vessel_burst.gif) ·
+[Guide, checks and limits](docs/scenarios/glass_vessel_burst.md)
+
 ### Polyurethane foam · Expansion and curing
 
 A reduced foaming model follows a mixture as it expands and cures. Geant4 material

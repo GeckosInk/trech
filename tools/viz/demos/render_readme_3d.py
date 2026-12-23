@@ -482,6 +482,14 @@ CAPTURES: List[Capture] = [
            "The glass is described by its batch and its quench; the engine decides when and how it breaks."),
           ("glass_tumbler_flame_annealed", "the same glass, cooled slowly", ("--param", 'cooling="annealed"'),
            "Same batch, shape and flame. Without the quench's stored stress only the base breaks away."))],
+    Capture("glass_vessel_burst", "glass_vessel_burst.gif",
+            "Sealed glass vessel in an oven: bursting under its own steam",
+            runs=[["glass_vessel_burst", "glass_vessel_burst.js"]],
+            render=frame_args(
+                "glass_vessel_burst", "--seconds", "8", "--fps", "10", "--orbit", "20", "--elevation", "0.12",
+                "--colors", "64", *caption(
+                    "Half full of water and sealed. The engine presses the steam on the glass and decides when it gives way.",
+                    "Glass colour shows temperature. Playback slows a millionfold while the cracks run; steam is not drawn."))),
     Capture("glass_from_sand", "glass_from_sand.gif",
             "Glass from sand: soda-lime glass forming in a heated crucible",
             runs=[["glass_from_sand", "glass_from_sand.js", "--viz"]],

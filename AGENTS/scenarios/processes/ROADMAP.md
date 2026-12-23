@@ -23,8 +23,22 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Glass stiffness reads 14 % low (soda-lime) and 10 % low (borosilicate), and borosilicate conductivity 17 % low, because the property models are distilled from published formulas. Train them on measured glasses (for example SciGlass; the download needs the owner's permission) with a held-out composition split, then on a particle-derived input beyond number densities. ([detail](#a-tumbler-declared-from-its-batch-2026-12-23))
 - **P3** · R2 · Declared glass inputs that should be inferred or measured: density, fracture toughness, scratch depth and the stress intensity at which a crack forks; and the viscosity, heat-capacity and Poisson coefficients that were entered from memory and still need checking against the original papers. ([detail](#a-tumbler-declared-from-its-batch-2026-12-23))
 - **P3** · R3 · The tumbler's flame is hot gas with a film coefficient. Let a combustion source set the gas temperature and film, and check the pair against a measured heating curve. ([detail](#a-tumbler-declared-from-its-batch-2026-12-23))
+- **P2** · R2 · The sealed-water operators of `glass_vessel_burst` are distilled from the IAPWS SR1-86 equations and film correlations, with saturated-water transport properties entered from memory. Check that table against a source, then derive the state from a particle- or molecule-trained water model. ([detail](#water-sealed-in-glass-2026-12-23))
+- **P3** · R3 · The steam and air above the sealed water hand their heat over with a declared 25 W/m²K, and the water is one parcel at one temperature. Learn the gas film from pressure and wall temperature, and let the water stratify: both set how much hotter the dry wall runs, which costs the vessel about 6 % of its burst pressure. ([detail](#water-sealed-in-glass-2026-12-23))
 - **P3** · R3 · Coupled thermal/latent energy, mass transport and 3D solution state; the `energy_balance` contract (2026-11-28) refuses steps whose sensible and latent energy do not balance, `react` bindings account reaction enthalpy per channel and pass their heat to a thermal binding through an aux power source (2026-12-08; the engine names each element's fired channel since 2026-12-09), and `interact` bindings transport a capacity-weighted quantity between elements, keeping energy or solute amount between members of unequal capacity (2026-12-16). Still open: no recipe or furnace binding declares any of these contracts; only synthetic maps emit a heat or molar flow for a capacity-weighted field (no trained transport operator, no particle-derived conductance); a bound that clips a carried exchange is limited rather than refused since 2026-12-16 (`bounds: "limit"`, [detail](#2026-12-16-bounds-that-keep-the-exchange)), but no binding chooses a step short enough that it rarely bites; supersaturation, nucleation and reversible faceted growth; generalize the domain libraries across families. ([detail](#2026-12-16-energy-transport-between-elements))
 - **gated** · R5 · Calibrated microscope-scale interface data (no calibrated 3D sequence is bundled; external data needed). ([detail](#deep-reusable-js-process-libraries))
+
+## Water sealed in glass (2026-12-23)
+
+- [x] `glass_vessel_burst`: a capsule from `js/trech_cad.js`, glass from `js/trech_glass.js`, water and air sealed
+  in it. Two `ctx.evolve` assignments give the contents' state and the wet film; the pressure loads the glass
+  through [`ctx.evolveSolid`](../../engine/solids/ROADMAP.md#a-pressure-on-a-declared-solid-2026-12-23).
+- [x] Against the steam table at the end of each run: pressure within 0.6 %, heat taken within 0.3 %. The state
+  operator's own error is 0.29 K and 0.018 MPa on its holdout.
+- [x] The film operator's first form took the absolute wall temperature and reached R² 0.957; with the wall's
+  excess over the water as its input it reaches 0.9996.
+- Residuals: the queue above, the [solid-body queue](../../engine/solids/ROADMAP.md#priority-queue) and the authored
+  gas law in the [migration ledger](../migrations/ROADMAP.md#priority-queue).
 
 ## A tumbler declared from its batch (2026-12-23)
 

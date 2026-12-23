@@ -40,6 +40,7 @@ These are viewer replays, not new physical validation. Salt inventory animation 
 | glass_of_water_spectral | ok | [image](glass_of_water_spectral.png) · [GIF](glass_of_water_spectral.gif) |
 | glass_of_water_varied | ok | [image](glass_of_water_varied.png) · [GIF](glass_of_water_varied.gif) |
 | glass_tumbler_flame | ok | [image](glass_tumbler_flame.png) · [GIF](glass_tumbler_flame.gif) |
+| glass_vessel_burst | ok | [image](glass_vessel_burst.png) · [GIF](glass_vessel_burst.gif) |
 | h2o_bulk_water | ok | [image](h2o_bulk_water.png) · [GIF](h2o_bulk_water.gif) |
 | h2o_cluster_fluid | ok | [image](h2o_cluster_fluid.png) · [GIF](h2o_cluster_fluid.gif) |
 | h2o_diffusion_temperature | ok | [image](h2o_diffusion_temperature.png) · [GIF](h2o_diffusion_temperature.gif) |

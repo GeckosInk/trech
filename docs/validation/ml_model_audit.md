@@ -10,20 +10,20 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 
 | Measure | Count |
 | --- | ---: |
-| Models scanned | 66 |
-| Load under engine rules (`structure`) | 66 |
-| Finite on their trained domain | 66 |
+| Models scanned | 68 |
+| Load under engine rules (`structure`) | 68 |
+| Finite on their trained domain | 68 |
 | Failing a static gate | 0 |
-| Trust profile complete / partial / none | 30 / 8 / 28 |
-| Measured hull | 38 |
-| Occupancy histogram | 38 |
-| Joint reference | 30 |
-| Held-out R² | 38 |
-| Per-output measured σ (RMSE) | 38 |
-| Trained scale bands | 38 |
+| Trust profile complete / partial / none | 32 / 8 / 28 |
+| Measured hull | 40 |
+| Occupancy histogram | 40 |
+| Joint reference | 32 |
+| Held-out R² | 40 |
+| Per-output measured σ (RMSE) | 40 |
+| Trained scale bands | 40 |
 | Calibrated prediction interval | 6 |
 | Own holdout R²min below 0 (worse than the mean on some output) | 2 |
-| Labelled `measured:false` (distilled) | 36 |
+| Labelled `measured:false` (distilled) | 38 |
 
 ## Models
 
@@ -93,6 +93,8 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 | `data/polyurethane_cascade/meso_mechanics_operator.json` | mlp(64x2,silu) 6→3 | 4803 | yes | yes | yes | 0.9980 (6006) | yes | yes | false | complete | pass |
 | `data/polyurethane_cascade/meso_reaction_operator.json` | mlp(32x2,silu) 27→8 | 2216 | yes | yes | — | 0.9929 (38565) | yes | yes | false | partial | warn |
 | `data/polyurethane_cascade/nano_reagent_descriptors.json` | linear 11→6 | 72 | — | — | — | — | — | — | — | none | warn |
+| `data/sealed_water/sealed_water_film_operator.json` | mlp(48x2,silu) 2→1 | 2545 | yes | yes | yes | 0.9996 (4000) | yes | yes | false | complete | pass |
+| `data/sealed_water/sealed_water_state_operator.json` | mlp(48x3,silu) 3→3 | 5043 | yes | yes | yes | 0.9998 (4000) | yes | yes | false | complete | pass |
 | `data/spectrum_prediction/models/spectrum_atomic.json` | mlp(32x2,tanh) 30→40 | 3368 | yes | yes | yes | -9.1320 (6) | yes | yes | — | complete | warn |
 | `data/spectrum_prediction/models/spectrum_molecular.json` | mlp(32x1,tanh) 33→32 | 2144 | yes | yes | yes | -0.4742 (33) | yes | yes | — | complete | warn |
 

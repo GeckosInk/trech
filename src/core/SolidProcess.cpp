@@ -254,6 +254,21 @@ json SolidProcess::surfaceJson(bool stress) const {
   return out;
 }
 
+// The pressures of this call: a surface that is not named, or a call without `loads`, has none.
+void SolidProcess::setPressure(const json& r) {
+  std::vector<SurfacePressure> loads;
+  if (r.contains("loads"))
+    for (const auto& x : r.at("loads")) {
+      if (!x.contains("pressure_mpa")) refuse("a load needs pressure_mpa");
+      const auto& p = x.at("pressure_mpa");
+      loads.push_back({x.value("surface", std::string()), p.is_number() ? std::vector<double>{p.get<double>()} : numbers(p, "pressure_mpa")});
+      for (double& v : loads.back().pressurePa) v *= 1e6;
+    }
+  if (loads.empty() && !pressed_) return;
+  solid_->setPressure(loads);
+  pressed_ = true;
+}
+
 json SolidProcess::advance(const json& r) {
   // The observation interval: one number, or one per phase.
   auto interval = [&](const char* phase) {
@@ -271,7 +286,8 @@ json SolidProcess::advance(const json& r) {
     solid_->setFlaws(std::move(flaws));
   }
   if (r.at("dt_s").is_number() && r.at("dt_s").get<double>() == 0.0) {
-    // Look without advancing.
+    // Look without advancing. A pressure would have nothing to act over: say so rather than drop it.
+    if (r.contains("loads") && !r.at("loads").empty()) refuse("loads need a dt_s above 0 to act over");
   } else if (phase_ == Phase::Intact) {
     advanced = interval("intact");
     std::vector<SurfaceExchange> exchanges;
@@ -283,6 +299,7 @@ json SolidProcess::advance(const json& r) {
         };
         exchanges.push_back({x.value("surface", std::string()), values("film_w_m2k"), values("ambient_k")});
       }
+    setPressure(r);
     const auto heat = solid_->heat(advanced, exchanges);
     const auto solve = solid_->equilibrate();
     if (!solve.converged) throw std::runtime_error("the static stress did not converge");
@@ -309,6 +326,7 @@ json SolidProcess::advance(const json& r) {
     }
   } else if (phase_ == Phase::Fracturing) {
     advanced = interval("fracturing");
+    setPressure(r);
     last_ = solid_->fracture(advanced);
     const double shear = std::sqrt(solid_->spec().youngModulusPa / (2.0 * (1.0 + solid_->spec().poissonRatio) * solid_->spec().densityKgM3));
     if (last_.sinceLastCutS > size_ / shear || last_.timeS > 20.0 * size_ / shear) {
@@ -332,6 +350,13 @@ json SolidProcess::advance(const json& r) {
                        {"stored_j", last_.initialElasticJ}, {"elastic_j", last_.elasticJ}, {"kinetic_j", last_.kineticJ},
                        {"cohesion_j", last_.cohesionJ}, {"contact_j", last_.contactJ}, {"damping_j", last_.dampingJ},
                        {"surface_j", last_.surfaceEnergyJ}, {"crack_area_cm2", last_.crackAreaM2 * 1e4}, {"max_speed_m_s", last_.maxSpeedMS}};
+    if (pressed_) {
+      json swept = json::object();
+      for (std::size_t s = 0; s < last_.sweptM3.size(); ++s)
+        if (last_.sweptM3[s] != 0) swept[solid_->spec().surfaces[s].name] = last_.sweptM3[s] * 1e6;
+      out["fracture"]["pressure_work_j"] = last_.pressureJ;
+      out["fracture"]["swept_cm3"] = std::move(swept);
+    }
   }
   if (phase_ == Phase::Debris) {
     out["pieces"] = pieces_;

@@ -513,7 +513,49 @@ globalThis.TRECH_HELPERS = (function() {
     function legend(entries) {
       return entries.map(([label, rgba]) => ({ label, color_rgba: rgba.slice(0, 3) }));
     }
-    return { elementRgba, elementRadiusA, frame, atoms, legend, round, linearClock };
+    // A surface of revolution about z through [radius, z] points, one colour per point. `closed` joins
+    // the last point to the first (a ring).
+    function turned(profile, sides, label, colours, closed) {
+      const vertices = [], faces = [], rgba = [], rings = profile.length;
+      profile.forEach(([radius, z], k) => {
+        for (let i = 0; i < sides; i++) {
+          const a = 2 * Math.PI * i / sides;
+          vertices.push([Math.round(radius * Math.cos(a) * 100) / 100, Math.round(radius * Math.sin(a) * 100) / 100, z]);
+          rgba.push(colours[k]);
+        }
+      });
+      for (let k = 0; k < (closed ? rings : rings - 1); k++)
+        for (let i = 0; i < sides; i++) {
+          const a = k * sides + i, b = k * sides + (i + 1) % sides, c = ((k + 1) % rings) * sides + i, d = ((k + 1) % rings) * sides + (i + 1) % sides;
+          faces.push([a, b, d], [a, d, c]);
+        }
+      return { shape: "mesh", vertices, faces, vertex_rgba: rgba, label };
+    }
+    // The `surface` report of ctx.evolveSolid as two meshes, so that each keeps its own shading: the skin,
+    // coloured by temperature (`colour(kelvin)`), and the faces cracks opened. Broken bodies have ten times
+    // the vertices; coordinates are kept to 1 / `scale` mm.
+    function solidMeshes(surface, o) {
+      const part = (wanted, label, colour) => {
+        const ids = new Map(), vertices = [], rgba = [], faces = [];
+        surface.faces.forEach((face, f) => {
+          if (Boolean(surface.crack[f]) !== wanted) return;
+          faces.push(face.map((v) => {
+            let id = ids.get(v);
+            if (id === undefined) {
+              id = vertices.length;
+              ids.set(v, id);
+              vertices.push(surface.vertices_mm[v].map((x) => Math.round(x * o.scale) / o.scale));
+              if (colour) rgba.push(colour(surface.temperature_k[v]));
+            }
+            return id;
+          }));
+        });
+        if (!faces.length) return [];
+        return [Object.assign({ shape: "mesh", vertices, faces, label }, colour ? { vertex_rgba: rgba } : { color_rgba: o.crackRgba, style: "solid" })];
+      };
+      return part(false, o.label, o.colour).concat(part(true, "fracture faces", null));
+    }
+    return { elementRgba, elementRadiusA, frame, atoms, legend, round, linearClock, turned, solidMeshes };
   })();
 
   // Carbon-nanotube geometry from its chirality: the (n,m) graphene sheet rolled along the

@@ -2529,7 +2529,7 @@ static JSValue jsHookEvolveField(JSContext* ctx, JSValueConst, int argc, JSValue
 // ctx.evolveSolid(spec): the scenario declares a solid body (mesh, properties, flaws, surroundings,
 // the liquid it holds); the engine advances it and decides from its state when it breaks
 // (trech/core/SolidProcess.hpp). Numerical mechanics without inference or randomness, so it also
-// runs in strict mode. Persistent per run under `name`; everything but dt_s, exchanges and report
+// runs in strict mode. Persistent per run under `name`; everything but dt_s, exchanges, loads and report
 // is read on the creating call only.
 static JSValue jsHookEvolveSolid(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   auto* state = static_cast<JsRuntimeState*>(JS_GetContextOpaque(ctx));

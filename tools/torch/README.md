@@ -325,9 +325,10 @@ PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/distill_gas_comp
 
 ## Glass property distillation
 
-`distill_glass_operators.py` trains the seven models in `data/glass_material/` that
-[`js/trech_glass.js`](../../js/trech_glass.js) and
-[`glass_tumbler_flame`](../../docs/scenarios/glass_tumbler_flame.md) load. Every glass model takes the
+`distill_glass_operators.py` trains the seven models in `data/glass_material/` and the two in `data/sealed_water/` that
+[`js/trech_glass.js`](../../js/trech_glass.js),
+[`glass_tumbler_flame`](../../docs/scenarios/glass_tumbler_flame.md) and
+[`glass_vessel_burst`](../../docs/scenarios/glass_vessel_burst.md) load. Every glass model takes the
 element number densities (atoms/nm³) that Geant4 reports for the declared composition. The teachers are
 published formulas, so each model says `measured:false` and names its teacher. The errors below are against
 the teacher on 4,000 independent draws (16,000 train each model), not against measurements:
@@ -341,6 +342,11 @@ the teacher on 4,000 independent draws (16,000 train each model), not against me
 | `glass_viscosity_soda_lime` (micro) | log₁₀ viscosity at T | Lakatos 1972 | 0.016 |
 | `glass_viscosity_borosilicate` (micro) | log₁₀ viscosity at T | measured curve of borosilicate 3.3 | 0.018 |
 | `water_wall_film_operator` (meso) | wall-to-water film coefficient | turbulent convection, Rohsenow boiling | 93 W/m²K |
+| `sealed_water_state_operator` (meso) | temperature, pressure and free space of water sealed with air, from the heat it has taken and the fill | IAPWS SR1-86 saturation equations in a rigid vessel, ideal-gas air | 0.29 K, 0.018 MPa, 7·10⁻⁴ |
+| `sealed_water_film_operator` (meso) | film coefficient of a wet wall in hot water under pressure | the film correlations above with saturated-water properties | 10 W/m²K |
+
+The saturated-water table behind the last film (viscosity, conductivity, expansion against temperature) was
+entered from memory. `--anchors` prints the state teacher against steam-table values.
 
 The stiffness formula reads low on measured glasses (−14 % on container glass) and is not adjusted.
 

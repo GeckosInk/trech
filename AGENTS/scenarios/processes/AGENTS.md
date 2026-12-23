@@ -13,6 +13,12 @@ scenario, and keep any new material behind the interface at the top of `trech_ca
 `glass_tumbler_flame.water_first_law`; its wall exchange is linearised around the wall temperature because
 the boiling film is steep.
 
+`glass_vessel_burst` ([guide](../../../docs/scenarios/glass_vessel_burst.md)) seals the water in. Pressure,
+temperature and free space of the contents are one learned `ctx.evolve` assignment on the heat they have
+taken (role `sealed_water_state`), so there is no first law in the scenario; the pressure goes to the engine as
+`loads` on `inside`. Its one authored law, `glass_vessel_burst.gas_expansion`, acts only while the glass comes
+apart. The heating step follows the pressure (about 1 % per step): a fixed step overshoots the burst.
+
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
 disabled. Both require `engine_field_evolution=true` and leave the furnace's own state

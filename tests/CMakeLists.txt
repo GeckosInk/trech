@@ -87,7 +87,7 @@ add_test(NAME trech_shallow_water COMMAND test_shallow_water)
 add_executable(test_brittle_solid test_brittle_solid.cpp)
 target_link_libraries(test_brittle_solid PRIVATE trech_core)
 # One entry per group, so they run in parallel.
-foreach(group IN ITEMS statics tempered annealed contract)
+foreach(group IN ITEMS statics tempered annealed pressure contract)
   add_test(NAME trech_brittle_solid_${group} COMMAND test_brittle_solid ${group})
 endforeach()
 

@@ -20,7 +20,8 @@ struct PropertyTable {
   double at(double temperatureK) const;
 };
 
-// A named part of the body's boundary (outside, inside, rim ...), as outward-wound triangles.
+// A named part of the body's boundary (outside, inside, rim ...), as triangles of it. Their winding is
+// not used: outward is away from the tetrahedron behind each one.
 struct SolidSurface {
   std::string name;
   std::vector<std::array<int, 3>> faces;
@@ -59,6 +60,13 @@ struct SurfaceExchange {
   std::vector<double> ambientK;   // same
 };
 
+// Pressure on one named surface: the difference between its two sides, pushing into the body (a
+// negative value pulls). It follows the surface as the body moves and stays on the pieces after a cut.
+struct SurfacePressure {
+  std::string surface;
+  std::vector<double> pressurePa;  // one value, or one per vertex of the body (linear over each face)
+};
+
 // A thermoelastic, viscously relaxing, brittle solid on a tetrahedral mesh.
 //
 //  * heat():        implicit (backward Euler) conduction with film exchange. The heat each surface
@@ -67,7 +75,9 @@ struct SurfaceExchange {
 //                   glass transition a stress vanishes in seconds, below it never does, so a body cooled
 //                   unevenly through the transition keeps a residual stress. Nothing prescribes it.
 //  * equilibrate(): static linear elasticity (preconditioned conjugate gradients) under the thermal
-//                   and relaxed strains; the body is free (no supports, no weight).
+//                   and relaxed strains and the surface pressures; the body is free (no supports, no
+//                   weight). What a pressure leaves unbalanced accelerates a free body, so its own
+//                   inertia carries that part and the stress is the one of the accelerating body.
 //  * beginFracture() / fracture(): explicit dynamics from the static state. A flawed vertex starts a
 //                   crack when its largest principal stress reaches K_IC / (1.12 sqrt(pi a)). A vertex
 //                   ahead of a crack is cut when that stress reaches K_IC / sqrt(2 pi R), the mean
@@ -82,10 +92,11 @@ struct SurfaceExchange {
 //                   opens (a cohesive zone), taking exactly G_c times its area out of the motion: a
 //                   crack grows only where the released elastic energy can pay for it. The cut at a
 //                   flaw is open from the start: the flaw is a crack already.
+//                   Surface pressures keep pushing on the moving pieces, and their work is booked.
 //
 // Limits, stated: linear tetrahedra; one expansion coefficient (the liquid's larger one is ignored);
 // deviatoric relaxation only (no structural relaxation of volume); cracks follow the mesh, so fragment
-// sizes below the element size are not resolved.
+// sizes below the element size are not resolved; a pressure does not enter the cracks it opens.
 class BrittleSolid {
  public:
   // Throws std::invalid_argument on an invalid mesh, property or size.
@@ -97,6 +108,8 @@ class BrittleSolid {
     int iterations = 0;
   };
   HeatReport heat(double dtS, const std::vector<SurfaceExchange>& exchanges);
+  // The pressures from now on, in equilibrate() and fracture(). A surface that is not named has none.
+  void setPressure(const std::vector<SurfacePressure>& loads);
   // Returns the largest fraction of deviatoric stress relaxed at any vertex this step.
   double relax(double dtS);
   struct SolveReport {
@@ -125,7 +138,9 @@ class BrittleSolid {
     int fragments = 0;
     double elasticJ = 0.0, kineticJ = 0.0, initialElasticJ = 0.0;
     double crackAreaM2 = 0.0;     // fully open cracks, one side
-    // Where the stored energy went: initialElastic = elastic + kinetic + cohesion + contact + damping.
+    // Where the energy went: initialElastic + pressure = elastic + kinetic + cohesion + contact + damping.
+    double pressureJ = 0.0;       // work the surface pressures did on the body since the break
+    std::vector<double> sweptM3;  // per named surface: the volume it left behind while under pressure
     double surfaceEnergyJ = 0.0;  // what the toughness asks for the opened area (G_c * area), for comparison
     double cohesionJ = 0.0;       // net work the cohesion of opening cracks really took
     double contactJ = 0.0;        // lost where crack faces close on each other: they do not rebound
@@ -175,6 +190,17 @@ class BrittleSolid {
     std::array<Vec3, 4> gradient;
     double volume = 0.0;
   };
+  struct LoadedFace {
+    int tet, face;                            // the element behind it and which of its faces
+    std::size_t surface;
+    Vec3 area;                                // outward, where the face stood when it last pushed
+  };
+  // Adds the pressure force at the corners of each loaded face, as the faces stand now (the declared
+  // shape until the break).
+  void addPressure(std::vector<Vec3>& force);
+  std::array<int, 3> corners(const LoadedFace& face) const;
+  std::array<Vec3, 3> push(const LoadedFace& face) const;  // on its corners, from its area
+  void balanceByInertia(std::vector<Vec3>& force) const;
   Sym3 stressFromStrain(const Sym3& strain) const;
   Sym3 staticStrain(std::size_t e) const;
   void eigenStrain(std::vector<Sym3>& out) const;
@@ -202,6 +228,9 @@ class BrittleSolid {
   std::vector<std::array<double, 9>> block_;
   std::vector<std::array<double, 9>> inverseDiagonal_;
   std::vector<std::vector<double>> surfaceArea_;  // per surface, lumped per vertex
+  std::vector<std::vector<std::array<int, 2>>> surfaceFaces_;  // per surface: element, face of it
+  std::vector<std::vector<double>> pressure_;     // per surface: one value or one per declared vertex
+  std::vector<LoadedFace> loaded_;                // the faces under pressure; empty without a load
   std::vector<Vec3> normal_;                      // of the nearest boundary point
   std::vector<std::array<int, 3>> declaredBoundary_;  // sorted vertex triples
 
@@ -231,8 +260,9 @@ class BrittleSolid {
   }
   double opening(const Bond& bond) const;     // along the bond's pull
   std::vector<Bond> bonds_;
-  std::vector<Vec3> drag_, grip_;            // damping and cohesion parts of the nodal force
-  double step_ = 0.0, viscous_ = 0.0, timeS_ = 0.0, lastCutS_ = 0.0, initialElastic_ = 0.0, contactJ_ = 0.0, cohesionJ_ = 0.0, dampingJ_ = 0.0;
+  std::vector<Vec3> drag_, grip_, push_;     // damping, cohesion and pressure parts of the nodal force
+  std::vector<double> swept_;                 // per named surface, m3
+  double step_ = 0.0, viscous_ = 0.0, timeS_ = 0.0, lastCutS_ = 0.0, initialElastic_ = 0.0, contactJ_ = 0.0, cohesionJ_ = 0.0, dampingJ_ = 0.0, pressureJ_ = 0.0;
   std::uint64_t steps_ = 0;
   int cuts_ = 0, nucleations_ = 0;
 };

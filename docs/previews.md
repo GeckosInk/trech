@@ -197,6 +197,11 @@ a scratch gives way. Its stress, its cracks and its fall follow from the glass's
 
 <img src="../studio/previews/glass_tumbler_flame.gif" width="360" alt="A tumbler of water shattering over a flame">
 
+**`glass_vessel_burst`.** A sealed glass capsule, half full of water, in an oven. The steam presses on the
+glass until a scratch gives way ([guide](scenarios/glass_vessel_burst.md)).
+
+<img src="../studio/previews/glass_vessel_burst.gif" width="360" alt="A sealed glass capsule bursting in an oven">
+
 **`testscenario_h2o_electrolysis_combustion`.** Electrolysis (2 H₂O → 2 H₂ + O₂) followed by the
 reverse combustion. The scenario declares conserved atom inventories, and `ctx.react` carries
 the integer molecule counts.

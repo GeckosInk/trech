@@ -1134,6 +1134,15 @@ that cooling left, MPa), `heating` (time, heat balance, water), `broke`, and aft
 reports them, plus `operators` (inference counts) and the companion's `validation` block
 ([guide](../scenarios/glass_tumbler_flame.md)).
 
+The `glass_vessel_burst` scenario ends with a `glass_vessel_summary` hook emit. It shares `glass`,
+`cooling`, `shape`, `material`, `forming`, `residual`, `failure`, `fracture`, `pieces`, `largest_piece`
+and `operators` with the tumbler's. Its own fields are `burst` (true or false), `at_burst` (`time_s`,
+`pressure_mpa` absolute, `gauge_mpa` above the air outside, `water_temperature_k`, `headspace_cm3`; null when
+it held), `contents` (water mass, fill, last temperature and pressure), `heating` (heat balance and a
+`trace` row per step) and `gas_pressure_left_mpa`. `fracture` carries `pressure_work_j` and
+`swept_cm3`. The `validation` block holds the closed-form burst pressure and the steam-table comparison
+([guide](../scenarios/glass_vessel_burst.md)).
+
 Scenario emitters: `h2o_molecule_stability` / `h2o_cluster_fluid` / `h2o_bulk_water` /
 `h2o_diffusion_temperature` (Å atoms + bonds; contacts, restraint sphere, periodic cell, 480 fs O
 displacement trails, live g(r)/D HUD), `h2o_bulk_freeze_boil` (Å mW molecules coloured by the CHILL+ phase detected

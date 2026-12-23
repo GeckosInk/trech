@@ -15,7 +15,8 @@ namespace trech::solid {
 // properties, what surrounds it and how often it wants to look. The engine decides what happens and
 // which of its methods applies, from the body's own state:
 //
-//   intact      heat, viscous relaxation and static stress (BrittleSolid), until a flaw fails;
+//   intact      heat, viscous relaxation and static stress, with the pressures the caller declares on
+//               its surfaces (BrittleSolid), until a flaw fails;
 //   fracturing  the dynamic crack stage, until no crack has moved for the time a shear wave needs
 //               to cross the body;
 //   debris      rigid pieces and the liquid the body held (DebrisDynamics).
@@ -29,6 +30,7 @@ class SolidProcess {
 
  private:
   nlohmann::json surfaceJson(bool stress) const;
+  void setPressure(const nlohmann::json& request);
   void beginDebris();
 
   enum class Phase { Intact, Fracturing, Debris } phase_ = Phase::Intact;
@@ -42,6 +44,7 @@ class SolidProcess {
   BrittleSolid::Failure broke_;
   std::array<double, 3> brokeAt_{0, 0, 0};
   BrittleSolid::FractureReport last_;
+  bool pressed_ = false;                     // some call has put a pressure on a surface
   // The broken surface as separate pieces: a vertex shared by two pieces appears once in each.
   struct Skin {
     std::vector<std::array<int, 3>> faces;

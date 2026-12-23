@@ -13,6 +13,7 @@ JavaScript bundles, reusable processes, molecular examples and scenario validati
 | [Author a scenario](authoring.md) | Build up from a physical system to a runnable configuration and hooks. |
 | [Gas compression and quantized heat](gas_compression_heat.md) | How compression work disperses into molecular rotational and vibrational levels and then into the walls, how `ctx.react` detailed balance keeps the populations exact, and how the run is graded against the exact quantum isentrope. |
 | [A glass of water on a flame](glass_tumbler_flame.md) | How to declare an object by shape and material and let it behave from its chemistry up: a tumbler that is cooled, heated by a flame and shatters or survives, plus how to reuse the glass and the shapes. |
+| [A sealed glass vessel in an oven](glass_vessel_burst.md) | How to put a pressure on a declared object: water sealed in glass is heated until its steam bursts the vessel or the vessel holds, graded against a closed-form burst pressure. |
 | [Magnetic resonance imaging](magnetic_resonance_imaging.md) | How the brain phantom acquires Cartesian, 2D radial, 3D radial and stack-of-stars k-space, how radial data are reconstructed (density-compensated adjoint and iterative least squares), and what its geometry checks grade. |
 | [Molecular series](molecular_series.md) | Scenarios, sources, validation and media regeneration. |
 | [Independent process references](process_references.md) | NaCl interface and airflow comparisons and their limits. |

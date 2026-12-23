@@ -41,6 +41,10 @@ RUN_GLASS_TUMBLER = "out_glass_tumbler_flame"                        # tempered 
 RUN_GLASS_TUMBLER_ANNEALED = "out_glass_tumbler_flame_annealed"
 RUN_GLASS_TUMBLER_BORO = "out_glass_tumbler_flame_borosilicate"
 RUN_GLASS_TUMBLER_BORO_ANNEALED = "out_glass_tumbler_flame_borosilicate_annealed"
+RUN_GLASS_VESSEL = "out_glass_vessel_burst"                          # annealed, 2 mm wall, 525 K oven (default)
+RUN_GLASS_VESSEL_TEMPERED = "out_glass_vessel_burst_tempered"
+RUN_GLASS_VESSEL_COOLER = "out_glass_vessel_burst_cooler_oven"
+RUN_GLASS_VESSEL_THICKER = "out_glass_vessel_burst_thicker_wall"
 RUN_OSMOTIC = "out_osmotic"
 RUN_OSMOTIC_REFERENCE = "out_osmotic_reference"
 RUN_OSMOTIC_MEMBRANE_OPERATOR = "out_osmotic_membrane_operator"
@@ -2154,6 +2158,97 @@ class GlassTumblerAcrossGlasses(ValidationCase):
             status="pass" if ok else "fail",
             summary=f"{sum(1 for m in measured if m['validated'])}/{len(self.RUNS)} glasses validated, "
                     f"{sum(1 for m in measured if m['broke'])} broke",
+            measured=measured, notes=rows)
+
+
+def _vessel_outcome(v: Dict[str, Any]) -> str:
+    """One line on what a glass_vessel_summary says happened."""
+    nan = float("nan")
+    form = ((v.get("validation") or {}).get("closed_form") or {}).get("gauge_mpa") or nan
+    contents, heating = v.get("contents") or {}, v.get("heating") or {}
+    gauge = (contents.get("pressure_mpa") or nan) - 0.101325
+    verb = f"burst into {v.get('pieces')} pieces" if v.get("burst") else "held"
+    return (f"{verb} at {gauge:.2f} MPa above the air outside (closed form {form:.2f}), "
+            f"water {contents.get('temperature_k') or nan:.0f} K after {heating.get('time_s') or nan:.0f} s")
+
+
+class GlassVesselUnderSteam(ValidationCase):
+    name = "glass_vessel_under_steam"
+    description = (
+        "A sealed capsule of annealed soda-lime glass, half full of water, in a 525 K oven. Learned "
+        "ctx.evolve operators give the pressure of the sealed water and its film on the glass; "
+        "ctx.evolveSolid carries the pressure as a load on the inner surface and breaks the glass. "
+        "Gates the scenario's own verdict: it bursts within 12 % of the closed-form pressure of a "
+        "thick tube with round ends, the water follows the steam table, the heat and fracture energy "
+        "balances close with the work of the steam booked, and the operators stay in domain."
+    )
+    category = "materials"
+
+    def required_runs(self) -> List[str]:
+        return [RUN_GLASS_VESSEL]
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        run = _need_run(ctx, RUN_GLASS_VESSEL)
+        if run is None:
+            return _skip(self.name, self.description, self.category, RUN_GLASS_VESSEL)
+        v = _last_emit_payload(run, "glass_vessel_summary")
+        if not v or "validation" not in v:
+            return CaseResult(
+                name=self.name, description=self.description, category=self.category,
+                status="fail", summary="no glass_vessel_summary emit (run incomplete?)")
+        val = v["validation"]
+        ok, declared = _declared_family_verdict(self.name, "glass_vessel_burst", run)
+        return CaseResult(
+            name=self.name, description=self.description, category=self.category,
+            status="pass" if ok else "fail",
+            notes=[declared],
+            summary=_vessel_outcome(v),
+            measured={"gauge_over_closed_form": val.get("gauge_over_closed_form"),
+                      "closed_form": val.get("closed_form"),
+                      "pressure_relative_error": val.get("pressure_relative_error"),
+                      "heat_relative_error": val.get("heat_relative_error"),
+                      "fracture_energy_balance_error": val.get("fracture_energy_balance_error")},
+            references=["Lame's thick tube and sphere with the shell-bending correction at the seam and "
+                        "the thermal stress of a long shell; saturated-water properties of the steam table"])
+
+
+class GlassVesselAcrossWallsAndOvens(ValidationCase):
+    name = "glass_vessel_across_walls_and_ovens"
+    description = (
+        "The same capsule and water with one declaration changed at a time. Each run passes its own "
+        "verdict; the annealed vessel bursts, holds when tempered or in a cooler oven, and bursts at "
+        "a higher pressure with a thicker wall."
+    )
+    category = "materials"
+    RUNS = {"annealed": RUN_GLASS_VESSEL, "tempered": RUN_GLASS_VESSEL_TEMPERED,
+            "cooler_oven": RUN_GLASS_VESSEL_COOLER, "thicker_wall": RUN_GLASS_VESSEL_THICKER}
+
+    def required_runs(self) -> List[str]:
+        return list(self.RUNS.values())
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        if all(ctx.get(name) is None for name in self.RUNS.values()):
+            return _skip(self.name, self.description, self.category, RUN_GLASS_VESSEL)
+        rows, measured = [], []
+        for vessel, name in self.RUNS.items():
+            run = ctx.get(name)
+            v = _last_emit_payload(run, "glass_vessel_summary") if run is not None else None
+            if not v or "validation" not in v:
+                rows.append(f"{vessel}: no glass_vessel_summary emit")
+                continue
+            val = v["validation"]
+            rows.append(f"{vessel}: {_vessel_outcome(v)}, validated={val.get('vessel_validated')}")
+            measured.append({"vessel": vessel, "burst": v.get("burst"),
+                             "burst_gauge_mpa": (v.get("at_burst") or {}).get("gauge_mpa"),
+                             "gauge_over_closed_form": val.get("gauge_over_closed_form"),
+                             "validated": val.get("vessel_validated")})
+        ok, declared = _declared_sweep_verdict(self.name, "glass_vessel_burst", ctx, self.RUNS)
+        rows.insert(0, declared)
+        return CaseResult(
+            name=self.name, description=self.description, category=self.category,
+            status="pass" if ok else "fail",
+            summary=f"{sum(1 for m in measured if m['validated'])}/{len(self.RUNS)} vessels validated, "
+                    f"{sum(1 for m in measured if m['burst'])} burst",
             measured=measured, notes=rows)
 
 
@@ -6977,6 +7072,8 @@ ALL_CASES: List[ValidationCase] = [
     GasCompressionQuantumHeatAcrossGases(),
     GlassTumblerOnFlame(),
     GlassTumblerAcrossGlasses(),
+    GlassVesselUnderSteam(),
+    GlassVesselAcrossWallsAndOvens(),
     OsmoticShiftObserved(),
     OperatorReferencePairCase(OSMOTIC_OPERATOR_PAIR),
     OsmoticMembraneOperatorTracksTeacher(),

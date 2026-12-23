@@ -16,50 +16,9 @@ TRECH_VIEWS["glass_tumbler_flame"] = {
   const V = TRECH_VIEWS["glass_tumbler_flame"], x = Math.max(0, Math.min(1, (kelvin - 300) / 500));
   return V.coolGlass.map((c, i) => Math.round((c + (V.hotGlass[i] - c) * x) * 100) / 100);
 },
-// A surface of revolution about z through [radius, z] points.
-"turned": function(profile, sides, label, colours, closed) {
-  const vertices = [], faces = [], rgba = [], rings = profile.length;
-  profile.forEach(([radius, z], k) => {
-    for (let i = 0; i < sides; i++) {
-      const a = 2 * Math.PI * i / sides;
-      vertices.push([Math.round(radius * Math.cos(a) * 100) / 100, Math.round(radius * Math.sin(a) * 100) / 100, z]);
-      rgba.push(colours[k]);
-    }
-  });
-  for (let k = 0; k < (closed ? rings : rings - 1); k++)
-    for (let i = 0; i < sides; i++) {
-      const a = k * sides + i, b = k * sides + (i + 1) % sides, c = ((k + 1) % rings) * sides + i, d = ((k + 1) % rings) * sides + (i + 1) % sides;
-      faces.push([a, b, d], [a, d, c]);
-    }
-  return { shape: "mesh", vertices, faces, vertex_rgba: rgba, label };
-},
-// The glass skin (coloured by temperature) and the faces the cracks opened, as two meshes so that each
-// keeps its own shading. Broken glass has ten times the vertices: 0.1 mm is then plenty for a picture.
-"glassMeshes": function(surface, scale) {
-  const V = TRECH_VIEWS["glass_tumbler_flame"];
-  const part = (wanted, label, colour) => {
-    const ids = new Map(), vertices = [], rgba = [], faces = [];
-    surface.faces.forEach((face, f) => {
-      if (Boolean(surface.crack[f]) !== wanted) return;
-      faces.push(face.map((v) => {
-        let id = ids.get(v);
-        if (id === undefined) {
-          id = vertices.length;
-          ids.set(v, id);
-          vertices.push(surface.vertices_mm[v].map((x) => Math.round(x * scale) / scale));
-          if (colour) rgba.push(colour(surface.temperature_k[v]));
-        }
-        return id;
-      }));
-    });
-    if (!faces.length) return [];
-    return [Object.assign({ shape: "mesh", vertices, faces, label }, colour ? { vertex_rgba: rgba } : { color_rgba: V.crackGlass, style: "solid" })];
-  };
-  return part(false, "glass", V.glassColour).concat(part(true, "fracture faces", null));
-},
 "stand": function(k) {
-  const V = TRECH_VIEWS["glass_tumbler_flame"], steel = [0.42, 0.45, 0.50, 1.0], R = k.RING, z = -R.heightMm;
-  const ring = V.turned([[R.innerMm, 0], [R.outerMm, 0], [R.outerMm, z], [R.innerMm, z]], 48, "tripod ring", [steel, steel, steel, steel], true);
+  const turned = k.helpers.observer.turned, steel = [0.42, 0.45, 0.50, 1.0], R = k.RING, z = -R.heightMm;
+  const ring = turned([[R.innerMm, 0], [R.outerMm, 0], [R.outerMm, z], [R.innerMm, z]], 48, "tripod ring", [steel, steel, steel, steel], true);
   const legs = [0, 1, 2].map((i) => {
     const a = 2 * Math.PI * i / 3 + 0.4, at = R.outerMm - 3;
     return { shape: "cylinder", center: [at * Math.cos(a), at * Math.sin(a), (z + k.BENCH_MM) / 2], radius: 2.2, height: z - k.BENCH_MM, axis: "z",
@@ -73,12 +32,12 @@ TRECH_VIEWS["glass_tumbler_flame"] = {
   ].concat(legs);
 },
 "flame": function(k) {
-  const V = TRECH_VIEWS["glass_tumbler_flame"], top = k.BURNER.topMm, gap = -top, r = k.BURNER.radiusMm, wide = k.flameRadiusMm;
+  const turned = k.helpers.observer.turned, top = k.BURNER.topMm, gap = -top, r = k.BURNER.radiusMm, wide = k.flameRadiusMm;
   const blue = (a) => [0.25, 0.50, 1.0, a], tip = (a) => [1.0, 0.62, 0.20, a], core = (a) => [0.70, 0.95, 1.0, a];
   return [
-    V.turned([[0.8 * r, top], [1.1 * r, top + 0.3 * gap], [1.3 * r, top + 0.65 * gap], [wide, -3.0], [1.4 * wide, -1.0]], 40, "flame",
+    turned([[0.8 * r, top], [1.1 * r, top + 0.3 * gap], [1.3 * r, top + 0.65 * gap], [wide, -3.0], [1.4 * wide, -1.0]], 40, "flame",
              [blue(0.85), blue(0.80), tip(0.75), tip(0.70), tip(0.35)], false),
-    V.turned([[0.55 * r, top], [0.45 * r, top + 0.3 * gap], [0.05 * r, top + 0.65 * gap]], 28, "flame cone", [core(0.95), core(0.95), core(0.9)], false)
+    turned([[0.55 * r, top], [0.45 * r, top + 0.3 * gap], [0.05 * r, top + 0.65 * gap]], 28, "flame cone", [core(0.95), core(0.95), core(0.9)], false)
   ];
 },
 "charts": function() {
@@ -137,7 +96,7 @@ TRECH_VIEWS["glass_tumbler_flame"] = {
     physicalTimeS: formingS + st.timeS, playbackTimeS: st.playbackS, timeScale: (formingS + st.timeS - (st.lastFrameS || 0)) / step,
     clockText: clock, phase, lengthUnit: "mm", upAxis: "z", digits: 2,
     positions: water, colors: water.map(() => V.waterColour),
-    apparatus: V.stand(k).concat(lit ? V.flame(k) : [], V.glassMeshes(seen.surface, broken ? 10 : 100)),
+    apparatus: V.stand(k).concat(lit ? V.flame(k) : [], k.helpers.observer.solidMeshes(seen.surface, { label: "glass", colour: V.glassColour, crackRgba: V.crackGlass, scale: broken ? 10 : 100 })),
     renderSurface: water.length ? { mode: "metaball", kernel: "gaussian", grid_spacing_mm: 0.5 * k.PARCEL_MM, sigma_mm: 0.62 * k.PARCEL_MM, iso_level: 0.42,
                                     opacity: V.waterColour[3], gloss: 0.8, fresnel_r0: 0.02, positions_unmodified: true,
                                     policy: "one surface over the engine's water parcels; parcel centres are unchanged" } : undefined,

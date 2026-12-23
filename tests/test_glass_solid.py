@@ -9,7 +9,10 @@ ctx.evolveSolid, then heated on one face by a run that no scenario companion tou
   cooled plate has almost none;
 * looking (dt_s 0) changes nothing, and requests the engine cannot honour are refused by name;
 * the same run twice emits the same bytes;
-* strict determinism, which switches learned models off, refuses to lift a glass.
+* strict determinism, which switches learned models off, refuses to lift a glass;
+* a closed capsule fills its shape, takes a pressure on its inside in strict mode with the hoop
+  stress of a thick tube, forgets it when the next call names none, and bursts when it is raised:
+  the work of the pressure is booked, and loads the engine cannot honour are refused by name.
 
 Usage: test_glass_solid.py <path to trech>
 """
@@ -102,13 +105,68 @@ globalThis.TRECH_CONFIG = {
 };
 """
 
+# A made-up brittle material with constant properties and no learned model: the pressure path is
+# mechanics only, so it runs in strict mode.
+CAPSULE = """
+TRECH_INCLUDE(%(cad)s);
+const CAD = globalThis.TRECH_CAD;
+function check(ok, message) { if (!ok) throw new Error("check failed: " + message); }
+function refused(action, part) {
+  try { action(); } catch (error) { check(String(error.message).includes(part), "'" + error.message + "' should mention " + part); return; }
+  throw new Error("check failed: nothing refused " + part);
+}
+const material = {
+  name: "declared_ceramic", geant4: () => ({ name: "declared_ceramic", densityGcm3: 2.5, components: [{ element: "Si", fraction: 0.4674 }, { element: "O", fraction: 0.5326 }] }),
+  models: () => [], flawDepthUm: () => 50, forming: { temperatureK: 300, filmWM2K: 1, airK: 300, flawDepthUm: 50 },
+  properties: () => ({ record: {}, properties: { young_modulus_gpa: 70, poisson_ratio: 0.22, density_g_cm3: 2.5, expansion_per_k: 9e-6, toughness_mpa_sqrt_m: 0.75,
+    branching_ratio: 2.0, conductivity_w_mk: 1, heat_capacity_j_kgk: 800 } })
+};
+const Ri = 10, wall = 2, shape = CAD.capsule({ innerRadiusMm: Ri, bodyMm: 30, wallMm: wall, spacingMm: 3 });
+check(!shape.mesh.surfaces.rim && Math.abs(shape.mesh.volumeMm3 / shape.exactVolumeMm3 - 1) < 0.03, "a closed capsule fills its shape");
+check(Math.abs(shape.contentVolumeMm3(shape.levelMm(0.4 * shape.capacityMm3)) / shape.capacityMm3 - 0.4) < 1e-9, "level and volume agree");
+refused(() => shape.levelMm(2 * shape.capacityMm3), "capacity");
+const body = CAD.solid({ name: "capsule", shape, material });
+const layer = shape.mesh.vertices_mm.length / 5;
+globalThis.TRECH_HOOKS = {
+  onRunStart(ctx) {
+    body.create(ctx);
+    const load = (pressure, extra) => body.advance(ctx, Object.assign({ dt_s: 1, report: ["vertices"], loads: [{ surface: "inside", pressure_mpa: pressure }] }, extra));
+    refused(() => body.advance(ctx, { dt_s: 1, loads: [{ surface: "lid", pressure_mpa: 1 }] }), "lid");
+    refused(() => load(1, { dt_s: 0 }), "dt_s");
+    refused(() => load([1, 2]), "pressure");
+    refused(() => load(NaN), "pressure_mpa");
+    refused(() => body.advance(ctx, { dt_s: 1, loads: [{ surface: "inside", pressure_mpa: 1 }, { surface: "inside", pressure_mpa: 1 }] }), "inside");
+    const hoop = (out) => {
+      let sum = 0, count = 0;
+      for (let i = 0; i < layer; i++)
+        if (Math.abs(shape.mesh.vertices_mm[i][2] - shape.heightMm / 2) < 8) { sum += out.vertices.principal_stress_mpa[i]; count++; }
+      return sum / count;
+    };
+    const pressed = load(3), each = load(shape.mesh.vertices_mm.map(() => 3));
+    check(pressed.phase === "intact" && Math.abs(hoop(each) / hoop(pressed) - 1) < 1e-9, "one number or one per vertex, the same push");
+    const free = body.advance(ctx, { dt_s: 1, report: ["vertices"] });
+    ctx.emit("pressed", { hoop_mpa: hoop(pressed), lame_mpa: 3 * (Ri * Ri + (Ri + wall) * (Ri + wall)) / ((Ri + wall) * (Ri + wall) - Ri * Ri), free_mpa: hoop(free) });
+    let out = load(20), calls = 0;
+    check(out.phase === "fracturing", "a pressure above its strength breaks it");
+    while (out.phase === "fracturing" && calls++ < 60) out = body.advance(ctx, { dt_s: { fracturing: 5e-6, debris: 1e-6 }, loads: [{ surface: "inside", pressure_mpa: 20 }] });
+    ctx.emit("burst", { phase: out.phase, pieces: out.pieces, fracture: out.fracture });
+  }
+};
+globalThis.TRECH_CONFIG = {
+  environment: { worldSizeMm: 200.0 },
+  beam: { particle: "geantino", energyMeV: 0.0, direction: [0, 0, 1] },
+  run: { nEvents: 1, seed: 5, threads: 1 }, determinism: { mode: "strict" },
+  materials: [body.geant4Material()], geometry: { volumes: body.volumes() }
+};
+"""
 
-def run(trech: str, work: Path, name: str, mode: str = "predictive"):
+
+def run(trech: str, work: Path, name: str, mode: str = "predictive", text: str = SCENARIO):
     folder = work / name
     folder.mkdir()
     script = folder / "plate.js"
-    script.write_text(SCENARIO % dict(glass=json.dumps(str(ROOT / "js/trech_glass.js")), cad=json.dumps(str(ROOT / "js/trech_cad.js")),
-                                      thickness=THICKNESS_MM, mode=mode))
+    script.write_text(text % dict(glass=json.dumps(str(ROOT / "js/trech_glass.js")), cad=json.dumps(str(ROOT / "js/trech_cad.js")),
+                                  thickness=THICKNESS_MM, mode=mode))
     done = subprocess.run([trech, "run", str(script), "--output", str(folder / "out")], cwd=ROOT, text=True, capture_output=True, timeout=300)
     emits = folder / "out" / "trech_hook_emits.jsonl"
     return done, emits.read_text().splitlines() if emits.exists() else []
@@ -126,10 +184,11 @@ def plate_tension(plate: dict) -> float:
 
 def main() -> None:
     trech = str(Path(sys.argv[1]).resolve())
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(4) as pool:
         work = Path(tmp)
-        first, second, strict = (job.result() for job in [
-            pool.submit(run, trech, work, "a"), pool.submit(run, trech, work, "b"), pool.submit(run, trech, work, "strict", "strict")])
+        first, second, strict, capsule = (job.result() for job in [
+            pool.submit(run, trech, work, "a"), pool.submit(run, trech, work, "b"), pool.submit(run, trech, work, "strict", "strict"),
+            pool.submit(run, trech, work, "capsule", "strict", CAPSULE)])
     done, lines = first
     assert done.returncode == 0, done.stderr[-2000:]
     payloads = lambda rows: [json.dumps([r["tag"], r["payload"]]) for r in map(json.loads, rows)]
@@ -145,6 +204,17 @@ def main() -> None:
     assert all(p["phase"] == "intact" and p["out_of_domain"] == 0 for p in plates.values())
     done, lines = strict
     assert done.returncode == 1 and "predictive" in done.stderr and not lines, done.stderr[-2000:]
+    done, lines = capsule
+    assert done.returncode == 0, done.stderr[-2000:]
+    pressed, burst = (json.loads(line)["payload"] for line in lines)
+    f = burst["fracture"]
+    given = f["stored_j"] + f["pressure_work_j"]
+    spent = sum(f[k] for k in ("elastic_j", "kinetic_j", "cohesion_j", "contact_j", "damping_j"))
+    print(f"capsule under 3 MPa: hoop {pressed['hoop_mpa']:.2f} MPa ({pressed['lame_mpa']:.2f} for the exact tube), {pressed['free_mpa']:.1e} once released; "
+          f"at 20 MPa {burst['pieces']} pieces, pressure work {f['pressure_work_j']:.3f} J over {f['swept_cm3']['inside']:.3f} cm3")
+    assert abs(pressed["hoop_mpa"] / pressed["lame_mpa"] - 1) < 0.05 and abs(pressed["free_mpa"]) < 1e-6, pressed
+    assert burst["phase"] == "debris" and burst["pieces"] > 1, burst
+    assert abs(spent / given - 1) < 3e-3 and abs(f["pressure_work_j"] / (20 * f["swept_cm3"]["inside"]) - 1) < 1e-6, f
     print("glass and CAD modules: all checks passed")
 
 

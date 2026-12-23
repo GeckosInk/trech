@@ -1,6 +1,6 @@
 {
   "schema": "trech_media_refresh_v1",
-  "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+  "source_identity": "135e15b693518dabc6c2d0f87819dd76a4c6126609b50ae60701ceb916d95dc4",
   "classic": {
     "molecular_ethane": {
       "status": "ok",
@@ -1043,6 +1043,30 @@
       "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame_annealed.render.log",
       "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
       "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
+    },
+    "glass_vessel_burst": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_vessel_burst.gif",
+          "sha256": "986e30216381a017767eebacf75028d62ae1ab739a42f114ec557e342840aa4b",
+          "bytes": 4342787
+        },
+        {
+          "path": "tools/viz/demos/glass_vessel_burst.png",
+          "sha256": "3455d20307e2d4819308352223e32d8a38d086ed025f9a9432da5058737b0fa5",
+          "bytes": 595618
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_vessel_burst",
+          "glass_vessel_burst.js"
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_130756_3ena0_cn/runs/glass_vessel_burst.render.log",
+      "source_identity": "135e15b693518dabc6c2d0f87819dd76a4c6126609b50ae60701ceb916d95dc4",
+      "refresh_session": "build/media_refresh/20261223_130756_3ena0_cn"
     }
   }
 }
