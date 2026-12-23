@@ -546,6 +546,8 @@ def _grid_actors(plotter, grid, up: str) -> list:
 
 
 def _frame_extent(frame: MaterialFrame) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    if frame.view_bounds is not None:  # the scenario's own region of interest
+        return tuple(to_view(corner, frame.up_axis)[0] for corner in frame.view_bounds)
     mins, maxs = [], []
     if frame.positions_mm.shape[0] > 0:
         points = frame.points_view()

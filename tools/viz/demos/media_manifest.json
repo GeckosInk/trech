@@ -1,6 +1,6 @@
 {
   "schema": "trech_media_refresh_v1",
-  "source_identity": "807a4ea5d78bf8abe6613704da6cced956041558f7576287d4db4b6b9e18a60d",
+  "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
   "classic": {
     "molecular_ethane": {
       "status": "ok",
@@ -993,6 +993,56 @@
       "render_log": "build/media_refresh/20261112_002354_uwkqn_a_/runs/aerodynamics.render.log",
       "source_identity": "807a4ea5d78bf8abe6613704da6cced956041558f7576287d4db4b6b9e18a60d",
       "refresh_session": "build/media_refresh/20261112_002354_uwkqn_a_"
+    },
+    "glass_tumbler_flame": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame.gif",
+          "sha256": "1cf1ae631dfb184c75498d7c556b7e6ffe8aa7ca37ccc2bbf29f6c1be164e114",
+          "bytes": 4272260
+        },
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame.png",
+          "sha256": "118045e8c2826634f5a15555114e6174dc035b5e77b8af49f281ce50e77d2293",
+          "bytes": 254065
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_tumbler_flame",
+          "glass_tumbler_flame.js"
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame.render.log",
+      "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+      "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
+    },
+    "glass_tumbler_flame_annealed": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame_annealed.gif",
+          "sha256": "6937c24650754d8c18724f56a56c68ef227dbbca7316c112648604835a71e73c",
+          "bytes": 3070055
+        },
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame_annealed.png",
+          "sha256": "912e3616a54eb3920e2cdbd202a77720b2d459a5efab39c9e04d828be04a232f",
+          "bytes": 243562
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_tumbler_flame_annealed",
+          "glass_tumbler_flame.js",
+          "--param",
+          "cooling=\"annealed\""
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame_annealed.render.log",
+      "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+      "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
     }
   }
 }

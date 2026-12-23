@@ -18,6 +18,7 @@ from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
+from .apparatus import LINE_HALF_WIDTH, frame_diagonal, pack
 from .density import DensityDisplay, mass_level
 from .materials import colored_material_mesh, material_meshes
 from .metaballs import DensityGrid, density_surface_mesh, gaussian_surface_mesh
@@ -161,6 +162,26 @@ def material_data(frame: ParticleFrame, settings: DerivationSettings):
     return vertices, indices, descriptions, keep
 
 
+def apparatus_key(frame: ParticleFrame, settings: DerivationSettings) -> Tuple:
+    surface = render_surface(frame, settings)
+    return ("apparatus",) + (astuple(surface) if surface is not None else ())
+
+
+def apparatus_data(frame: ParticleFrame, settings: DerivationSettings):
+    """((vertices, indices) of the opaque parts, the same of the translucent ones, merged).
+
+    ``merged`` says that the frame's fused surface is among the translucent triangles, so that one
+    sort by depth covers a vessel and what it holds.
+    """
+    half = LINE_HALF_WIDTH * frame_diagonal(frame.apparatus, frame.positions)
+    layers = []
+    surface = render_surface(frame, settings)
+    if surface is not None and len(frame.positions) and any(not part.opaque for part in frame.apparatus):
+        rgb = np.mean(frame.colors[:, :3], axis=0) if frame.colors is not None else frame.color[:3]
+        layers.append((surface_mesh(frame, surface), np.array([*rgb, surface.opacity], dtype=np.float32)))
+    return pack(frame.apparatus, True, half), pack(frame.apparatus, False, half, layers), bool(layers)
+
+
 def derive_frame(frame: ParticleFrame, settings: DerivationSettings) -> None:
     """Store every piece of CPU data the renderer will need to show ``frame`` with
     ``settings`` in ``frame.derived`` (the prefetch worker's side)."""
@@ -168,8 +189,13 @@ def derive_frame(frame: ParticleFrame, settings: DerivationSettings) -> None:
     store_derived(frame, ("vectors",), lambda: vector_segments(frame))
     if frame.material_grid is not None or frame.material_groups:
         store_derived(frame, material_key(settings), lambda: material_data(frame, settings))
+    merged = False
+    if frame.apparatus:
+        key = apparatus_key(frame, settings)
+        store_derived(frame, key, lambda: apparatus_data(frame, settings))
+        merged = frame.derived[key][2]
     surface = render_surface(frame, settings)
-    if surface is not None:
+    if surface is not None and not merged:
         store_derived(frame, surface_key(surface), lambda: surface_mesh(frame, surface))
     density = frame.density
     if density is None:

@@ -16,8 +16,20 @@ dated record below, and queue its residuals in the same change.
 
 - **P2** · R6 · Viewport: order-independent transparency for intersecting objects, in-viewport MSAA and picking (from Milestone 0). ([detail](../ROADMAP.md#milestone-0--the-basis-this-scaffold-landed-2026-07-11))
 - **P2** · R6 · Audit remaining observer-scale bulk emitters for point-only representations; never reconstruct missing morphology from inventory counts. ([detail](#grouped-bulk-material-rendering-2026-10-31))
+- **P3** · R6 · Refresh the committed Studio previews of scenarios that record `apparatus` (shaken glass, osmosis, Pascal, water electrolysis): they were captured before Studio drew it (2026-12-23). ([detail](#recorded-apparatus-2026-12-23))
 - **P3** · R6 · Shaken-water full-horizon convergence/performance; physical liquid refraction and gas volume optics; measured GPU memory bounds; native-unit bulk groups. ([detail](#grouped-bulk-material-rendering-2026-10-31))
-- **P3** · R6 · Chart/3D-label support, authored-mesh `vertex_rgba`, native-unit scale bars, a dedicated precision-rung selector. ([detail](#known-scaffolds-to-finish-the-gap-stated-honestly))
+- **P3** · R6 · Chart/3D-label support, native-unit scale bars, a dedicated precision-rung selector. ([detail](#known-scaffolds-to-finish-the-gap-stated-honestly))
+
+## Recorded apparatus (2026-12-23)
+
+- [x] `render/apparatus.py` parses a frame's `apparatus` (box, cylinder, sphere, segment, mesh with
+  `vertex_rgba`; `wire` and `open` styles) into y-up parts; `frame_derivation.py` packs opaque and
+  translucent parts per held frame and `renderer.py` draws them with the scene's lighting. `view_bounds`
+  fits the camera to the declared region. Malformed parts are dropped, never repaired.
+- [x] Focused checks in `studio/tests/test_apparatus.py`; first recorded use
+  `studio/previews/glass_tumbler_flame.gif`.
+- Residuals: the committed previews of scenarios that already recorded apparatus (shaken glass, osmosis,
+  Pascal, water electrolysis) predate it and are queued for a refresh above.
 
 ## Headless Qt viewport fallback (2026-11-16)
 
@@ -213,12 +225,9 @@ dated record below, and queue its residuals in the same change.
   caches keep eight frames and capture reports vector counts and the cyan tint / 15%-length,
   6%-half-width arrowheads as representation choices. Pure tests and five GPU capture tests pass,
   including changing directions and pixel-identical reverse scrubbing; a real MR capture was
-  inspected. Still to draw: moving
-  `apparatus` (boxes/cylinders/spheres/segments/triangle
-  meshes — the osmotic membrane, Pascal walls, the shaken glass), in-viewport frame
+  inspected. **Apparatus parity landed 2026-12-23** (see the dated record above). Still to draw: in-viewport frame
   `legend`/`hud_lines`/`clock_text` and a `length_unit`-aware scale bar. Held text readouts in
   Processes/capture and a single-stream selector are landed; simultaneous streams remain open.
-  Moving apparatus is still absent from these replays; Studio must not invent it.
 
 - **[partial] Chart/label/grid contract (2026-09-29).** The classic viewer draws frame `samples` +
   `charts` + `curves` as a side chart panel, `labels` as 3D text, a phase `grid` as per-class

@@ -306,6 +306,9 @@ per-pair-material conduction maps) +
 [`data/glass_furnace_operators_trained/`](../../../data/glass_furnace_operators_trained) (the five
 **distilled** per-material operators + manifests — measured meso hull, occupancy, band and
 independent held-out metrics; the promoted `physics_source=operator` default),
+[`data/glass_material/`](../../../data/glass_material) (2026-12-23: seven glass-property and water-film models for
+`trech_glass.js` and `glass_tumbler_flame`, distilled by `distill_glass_operators.py` from published
+formulas, `measured:false`; inputs are Geant4's element number densities),
 [`data/optics_surrogate_ridge.json`](../../../data/optics_surrogate_ridge.json),
 [`data/optics_handbook_anchors.json`](../../../data/optics_handbook_anchors.json) (logged deltas only —
 never feeds the extractor), and the read-only legacy `data/pubchem/` fallback.

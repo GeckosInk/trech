@@ -237,6 +237,14 @@
       "authored_laws": ["gas_compression_heat.translational_piston_work", "gas_compression_heat.hard_sphere_collision_rate", "gas_compression_heat.face_heat_flux"],
       "note": "Level relaxation is a learned ctx.react attempt operator with engine-enforced detailed balance (log_balance); face conductivity is a learned ctx.evolve assignment. The exact partition-function thermodynamics (TRECH_MOLECULAR_LEVELS.reference) runs only inside the validation companion (role validation)."
     },
+    "examples/scenarios/glass_tumbler_flame/glass_tumbler_flame.js": {
+      "status": "operator_partial",
+      "operators": ["ctx.cascade", "ctx.evolve", "ctx.evolveSolid"],
+      "residual": "The water is one well-mixed parcel with a first-law balance (dT = Q / (m c), capped at 373.15 K with the excess boiled off at the latent heat).",
+      "authored_laws": ["glass_tumbler_flame.water_first_law"],
+      "ledger_events": 16,
+      "note": "The glass properties are lifted by ctx.cascade and ctx.evolve inside js/trech_glass.js; ctx.evolveSolid (engine method) conducts heat, relaxes and solves stress, cracks the glass and moves pieces and water; the water-wall film is a learned ctx.evolve assignment. The flame is a declared boundary condition. ledger_events: the tumbler is formed and cooled during the first events, before the water takes any heat."
+    },
     "examples/scenarios/testscenario_pascal/testscenario_pascal.js": {
       "status": "reference_only",
       "operators": [],

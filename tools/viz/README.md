@@ -129,7 +129,8 @@ point or invents a track:
   lattice …) — representation, not to scale, and the legend says so.
 - `--split`: the `--compare-trajectories` run in its own pane on the shared clock.
 - `--display-events N`: draw only the first N recorded events (charts still use all of them);
-  `--frame scene` frames the apparatus instead of the recorded extent.
+  `--frame scene` frames the apparatus instead of the recorded extent. A run whose first frame
+  records `view_bounds` is framed on that region.
 - `--charts attenuation,bragg,optical,sampling,nuclear,deposit,refraction,tissues`: a side panel of
   statistics of the recorded tracks ([`trech_viz/track_charts.py`](trech_viz/track_charts.py)) —
   Kaplan–Meier uncollided survival vs `exp(−μx)`, first-interaction split vs `σᵢ/σ`, Bragg curve

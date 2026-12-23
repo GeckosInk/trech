@@ -202,6 +202,8 @@ class ParticleFrame:
     interface: Any = None  # recorded triangle interface, no generated morphology
     material_grid: Any = None  # explicit solver class grid, never inferred from colours
     material_groups: tuple = ()  # disjoint declared parcel groups
+    apparatus: tuple = ()  # recorded, possibly moving parts (render.apparatus.ApparatusPart)
+    view_bounds: Any = None  # (low, high) region the scenario asks to be framed; display only
     # Renderer-side CPU data (segments, surface meshes) a background prefetch built for this
     # frame, keyed by what it depends on; the renderer takes each entry once. Never physics.
     derived: Dict[Any, Any] = field(default_factory=dict, compare=False, repr=False)
@@ -274,14 +276,23 @@ class Playback:
         idx = int(np.searchsorted(self.frame_times, t, side="right")) - 1
         return max(0, min(idx, self.frame_times.shape[0] - 1))
 
+    def recorded_view(self) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        """The region the recording asks to be framed (its first frame's ``view_bounds``). Splinters
+        or splashes that fly out of it then leave the picture instead of shrinking it."""
+        return self.frames[0].view_bounds if self.frames else None
+
     def particle_bounds(self) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-        """(lo, hi) in viewport units over sampled particle frames, for camera framing.
+        """(lo, hi) in viewport units for camera framing: the recorded view when there is one, else
+        the extent of sampled particle frames.
 
         Samples first / middle / last cloud frames plus every frame with vectors, so rotating
         arrows cannot be cropped at intervening extrema. ``None`` without particle frames.
         """
         if not self.frames:
             return None
+        recorded = self.recorded_view()
+        if recorded is not None:
+            return recorded
         n = len(self.frames)
         # Rotating fields can reach extrema between the sampled cloud frames. Metadata decides
         # which frames to read, so a streamed playback loads only those.
@@ -306,6 +317,7 @@ class Playback:
                     lo = np.maximum(active.min(axis=0) - 1, 0)
                     hi = np.minimum(active.max(axis=0) + 1, np.asarray(d.values.shape) - 1)
                     bounds.append((d.origin + lo * d.spacing, d.origin + hi * d.spacing))
+            bounds += [(part.vertices.min(axis=0), part.vertices.max(axis=0)) for part in frame.apparatus]
             if frame.positions.shape[0] == 0:
                 continue
             pad = frame.radii[:, None] if frame.radii is not None else 0.0
@@ -1020,6 +1032,9 @@ def build_material_frame_playback(emits: Sequence[Any], tag: str = "material_fra
         if 'interface_mesh' in payload:
             from .interfaces import interface_mesh
             frame.interface = interface_mesh(payload['interface_mesh'], frame_up)
+        from .apparatus import parse_apparatus, parse_view_bounds
+        frame.apparatus = parse_apparatus(payload.get('apparatus'), frame_up)
+        frame.view_bounds = parse_view_bounds(payload.get('view_bounds'), frame_up)
         from .materials import phase_grid, MaterialGroup
         frame.material_grid = phase_grid(payload.get('grid'), frame_up)
         groups, used = [], set()

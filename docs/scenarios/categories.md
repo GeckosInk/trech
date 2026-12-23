@@ -2,7 +2,7 @@
 
 [Documentation index](../README.md) · [Scenario index](README.md) · [Scenario catalog](catalog.md) · [Purity report](../validation/TRECH_current_scenarios_purity.md)
 
-This page groups the 72 scenario bundles in [`examples/scenarios/`](../../examples/scenarios)
+This page groups the 73 scenario bundles in [`examples/scenarios/`](../../examples/scenarios)
 by what they exercise. Within each group it ranks them by how much they help TRECH
 development and validation. Use it to decide which bundles can be removed to make room for
 new validation scenarios. It is a recommendation for a human decision, not a removal plan:
@@ -53,7 +53,7 @@ The purity report defines the grades in full. In short:
 | **V** | Analytic cross-check fed from Geant4's own data. |
 | **R** | Independent comparison reference, kept off the learned path. |
 
-Grades C, D and E name authored laws that remain. Since 2026-12-01 each of those bundles (21 today: 21 until the osmotic membrane was promoted on 2026-12-05, 20 after it, and 21 again with `gas_compression_heat` on 2026-12-10)
+Grades C, D and E name authored laws that remain. Since 2026-12-01 each of those bundles (22 today: 21 until the osmotic membrane was promoted on 2026-12-05, 20 after it, 21 again with `gas_compression_heat` on 2026-12-10 and 22 with `glass_tumbler_flame` on 2026-12-23)
 reports its laws at runtime (`ctx.authored` / `TRECH_TRACE.authored`). A traced run's summary
 therefore lists the laws that actually ran, and CTest `trech_authored_ledger` checks them against
 the `authored_laws` of [`js_law_audit.json`](../../tools/validation/js_law_audit.json). See
@@ -76,7 +76,7 @@ the `authored_laws` of [`js_law_audit.json`](../../tools/validation/js_law_audit
 | [Optical transport](#2-optical-transport) | 8 | 3 | 2 | 1 | 2 |
 | [Learning and cascade mechanics](#3-learning-and-cascade-mechanics) | 4 | 2 | 2 | 0 | 0 |
 | [Molecular and atomic response](#4-molecular-and-atomic-response) | 11 | 3 | 1 | 7 | 0 |
-| [Reactions and material processes](#5-reactions-and-material-processes) | 3 | 2 | 1 | 0 | 0 |
+| [Reactions and material processes](#5-reactions-and-material-processes) | 4 | 3 | 1 | 0 | 0 |
 | [Authored-law chemistry demos](#6-authored-law-chemistry-demos) | 5 | 1 | 3 | 0 | 1 |
 | [Water and fluids](#7-water-and-fluids) | 9 | 4 | 3 | 1 | 1 |
 | [Biology and mechanics](#8-biology-and-mechanics) | 3 | 2 | 1 | 0 | 0 |
@@ -84,7 +84,7 @@ the `authored_laws` of [`js_law_audit.json`](../../tools/validation/js_law_audit
 | [Carbon nanotube electronics](#10-carbon-nanotube-electronics) | 5 | 2 | 0 | 2 | 1 |
 | [Independent process references](#11-independent-process-references) | 2 | 1 | 1 | 0 | 0 |
 | [Runtime contracts and authoring fixtures](#12-runtime-contracts-and-authoring-fixtures) | 12 | 4 | 3 | 2 | 3 |
-| **Total** | **72** | **31** | **19** | **13** | **9** |
+| **Total** | **73** | **32** | **19** | **13** | **9** |
 
 Folding and removing together would free 22 bundle slots: 9 removals and 13 folds, of which
 the folds keep their behaviour as parameters. See the [shortlist](#removal-shortlist).
@@ -157,8 +157,9 @@ the six previews and the media script; the validators already loop over presets.
 | Rank | Scenario | Grade | Evidence | What only it covers | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | 1 | [`glass_from_sand`](../../examples/scenarios/glass_from_sand/glass_from_sand.js) | B | 12 suite cases; cascade-ladder and parity tests, frozen field replay at 1820 K (14.29 K vs 14.84 K best full-coverage teacher RMSE, losses in all three windows) | Domain routing, learn–freeze–deploy at held-out temperatures, online learning of the chemistry step odds (2026-12-09, from `ctx.react` `report_hazards`) and their trust-gated deploy through `ctx.react` `odds` at a held-out 1820 K (2026-12-10, 16/16; the affine teacher makes it a pathway check), with negative controls since 2026-12-14 (learners whose odds are scaled by 0.9 and 1.1 are driven like the committed one and rejected by the shadow odds and the per-tick glass band, now 1%; since 2026-12-16 a learner taught by the reference maps instead of the deployed operator family, a fit error rather than a scale, is rejected by the per-tick glass band only; since 2026-12-21 the odds gates are the committed learner's own training error, 8–11× tighter, catching scaled errors from 0.5–1%, 17/17), set conduction (per-cell, and conservative through `ctx.interact` since 2026-12-08: net heat 5e-17 of the heat moved), and the field-evolution validation companion (teacher-graded, labelled `reference_kind: "teacher"` since 2026-12-03; `engine_field_evolution=false` works from the CLI since 2026-12-03, and `trech_field_evolution_invariant` requires byte-identical own emits either way). The richest engine exercise in the corpus. | Core |
-| 2 | [`testscenario_h2o_electrolysis_combustion`](../../examples/scenarios/testscenario_h2o_electrolysis_combustion/testscenario_h2o_electrolysis_combustion.js) | B | 2 suite cases | The only teacher-graded `ctx.react` user: discrete inventories with atom-count protection. | Core |
-| 3 | [`water_salt_recipe`](../../examples/scenarios/water_salt_recipe/water_salt_recipe.js) | G | No case | The only bundle that drives the [solution-process library](solution_processes.md) (bucket slot 12), whose operators audit their declared unit labels at compile since 2026-12-03. | Keep, and give it a case |
+| 2 | [`glass_tumbler_flame`](../../examples/scenarios/glass_tumbler_flame/glass_tumbler_flame.js) (added 2026-12-23) | C | 2 suite cases (`glass_tumbler_on_flame`, `glass_tumbler_across_glasses`: two glasses, each quenched and slowly cooled); CTests `trech_glass_solid`, `trech_brittle_solid_*`, `trech_debris_dynamics` | The only solid object: a tumbler declared by shape, batch and cooling, whose residual stress, break and fall follow from `ctx.evolveSolid` ([guide](glass_tumbler_flame.md)). Quench tension within 2 % of an exact plate mode, break energy balance closed to 10⁻⁶; no measured break is compared. Property models distilled from published formulas. Authored: the water's first law. | Core |
+| 3 | [`testscenario_h2o_electrolysis_combustion`](../../examples/scenarios/testscenario_h2o_electrolysis_combustion/testscenario_h2o_electrolysis_combustion.js) | B | 2 suite cases | The only teacher-graded `ctx.react` user: discrete inventories with atom-count protection. | Core |
+| 4 | [`water_salt_recipe`](../../examples/scenarios/water_salt_recipe/water_salt_recipe.js) | G | No case | The only bundle that drives the [solution-process library](solution_processes.md) (bucket slot 12), whose operators audit their declared unit labels at compile since 2026-12-03. | Keep, and give it a case |
 
 ## 6. Authored-law chemistry demos
 
@@ -319,7 +320,7 @@ Removing or folding a bundle is a code change, not only a deletion. In the same 
 6. If a migration-ledger row or bucket slot names it, edit that row in the
    [migration roadmap](../../AGENTS/scenarios/migrations/ROADMAP.md) and run
    `python3 scripts/draw_roadmap_bucket.py --check`.
-7. Update the bundle count (72 today) in the
+7. Update the bundle count (73 today) in the
    [bundles handbook](../../AGENTS/scenarios/bundles/AGENTS.md) and on this page.
 
 ## Where new validation scenarios would help most

@@ -23,7 +23,7 @@ Read the root principles and the parent handbook first; then open only the subca
 
 - **Engine trace attribution (2026-11-22).** With the [engine trace](../core/AGENTS.md) active,
   `dispatchHook` installs each inference entry point (`predict`, `cascade`, `evolve`, `react`,
-  `interact`, `lift`, `detectDomains`, `learnDomains`, `evolveField`) through
+  `interact`, `lift`, `detectDomains`, `learnDomains`, `evolveField`, `evolveSolid`) through
   `setInferenceFunction<fn, name>`, which wraps it in `jsTracedCall`. The wrapper calls the
   original first and only then reads the result: it never alters it. `traceOutcome` classifies
   the call from the result's own metadata (`engine`, `engine_extrapolated` from

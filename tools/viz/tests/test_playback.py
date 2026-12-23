@@ -280,3 +280,17 @@ def test_offscreen_gifs_render_material_and_trajectory_paths():
         render_trajectory_animation(None, [traj], gif=str(gif), window_size=(96, 96),
                                     fps=4, seconds=1.0)
         assert gif.stat().st_size > 0
+
+
+def test_recorded_view_bounds_replace_the_frames_own_extent(tmp_path):
+    from trech_viz.animate import _frame_extent
+    payload = dict(positions_mm=[[0, 0, 0], [5000, 0, 0]], colors_rgba=[[1, 1, 1, 1]] * 2, up_axis='z')
+    path = tmp_path / 'trech_hook_emits.jsonl'
+    def extent(**extra):
+        path.write_text(json.dumps(dict(tag='material_frame', payload=dict(payload, **extra))) + '\n')
+        return _frame_extent(load_material_frames(path)[0])
+    assert extent()[1][0] >= 5000
+    low, high = extent(view_bounds=dict(min=[-1, -2, -3], max=[1, 2, 3]))
+    assert np.abs(low).max() <= 3 and np.abs(high).max() <= 3 and np.all(np.asarray(high) > low)
+    for bad in (dict(min=[0, 0, 0]), dict(min=[0, 0, 0], max=[0, 1, 1]), 'all'):
+        assert extent(view_bounds=bad)[1][0] >= 5000

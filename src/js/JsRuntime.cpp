@@ -6,6 +6,7 @@
 #include "trech/core/Config.hpp"
 #include "trech/core/Provenance.hpp"
 #include "trech/core/ScalarField.hpp"
+#include "trech/core/SolidProcess.hpp"
 #include "trech/core/TriangleMesh.hpp"
 #include "trech/core/FormalLaws.hpp"
 #include "trech/core/Trace.hpp"
@@ -165,6 +166,8 @@ struct JsRuntimeState {
   std::map<std::string, std::unique_ptr<trech::ml::DomainLearner>> domainLearners;
   // Engine field-evolution arbiters (ctx.evolveField), keyed by the declared field name.
   std::map<std::string, std::unique_ptr<trech::ml::FieldEvolution>> fieldEvolutions;
+  // Declared solid bodies (ctx.evolveSolid), keyed by the declared body name.
+  std::map<std::string, std::unique_ptr<trech::solid::SolidProcess>> solids;
   // Evidence-driven choice among overlapping ctx.evolve rivals, keyed by rival set.
   trech::ml::RivalArbitration rivalArbitration;
   // The same for overlapping ctx.react hazard rivals (separate evidence).
@@ -2520,6 +2523,31 @@ static JSValue jsHookEvolveField(JSContext* ctx, JSValueConst, int argc, JSValue
     return JS_ParseJSON(ctx, text.c_str(), text.size(), "<evolveField>");
   } catch (const std::exception& e) {
     return JS_ThrowTypeError(ctx, "ctx.evolveField: %s", e.what());
+  }
+}
+
+// ctx.evolveSolid(spec): the scenario declares a solid body (mesh, properties, flaws, surroundings,
+// the liquid it holds); the engine advances it and decides from its state when it breaks
+// (trech/core/SolidProcess.hpp). Numerical mechanics without inference or randomness, so it also
+// runs in strict mode. Persistent per run under `name`; everything but dt_s, exchanges and report
+// is read on the creating call only.
+static JSValue jsHookEvolveSolid(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* state = static_cast<JsRuntimeState*>(JS_GetContextOpaque(ctx));
+  if (!state) return JS_EXCEPTION;
+  if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "ctx.evolveSolid requires a spec object");
+  try {
+    const auto spec = nlohmann::json::parse(jsonStringifyValue(ctx, argv[0]));
+    const std::string name = spec.value("name", std::string());
+    if (name.empty()) throw std::invalid_argument("needs a non-empty name");
+    auto found = state->solids.find(name);
+    if (found == state->solids.end())
+      found = state->solids.emplace(name, std::make_unique<trech::solid::SolidProcess>(spec)).first;
+    auto out = found->second->advance(spec);
+    out["name"] = name;
+    const std::string text = out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    return JS_ParseJSON(ctx, text.c_str(), text.size(), "<evolveSolid>");
+  } catch (const std::exception& e) {
+    return JS_ThrowTypeError(ctx, "ctx.evolveSolid: %s", e.what());
   }
 }
 
@@ -6855,6 +6883,7 @@ static constexpr char kTraceEvolve[] = "evolve";
 static constexpr char kTraceDetectDomains[] = "detectDomains";
 static constexpr char kTraceLearnDomains[] = "learnDomains";
 static constexpr char kTraceEvolveField[] = "evolveField";
+static constexpr char kTraceEvolveSolid[] = "evolveSolid";
 static constexpr char kTraceReact[] = "react";
 static constexpr char kTraceInteract[] = "interact";
 static constexpr char kTraceLift[] = "lift";
@@ -7720,6 +7749,7 @@ HookDispatchReport JsRuntime::dispatchHook(const std::string& hookName,
   setInferenceFunction<jsHookDetectDomains, kTraceDetectDomains>(ctx, contextObj, 1, traced);
   setInferenceFunction<jsHookLearnDomains, kTraceLearnDomains>(ctx, contextObj, 1, traced);
   setInferenceFunction<jsHookEvolveField, kTraceEvolveField>(ctx, contextObj, 1, traced);
+  setInferenceFunction<jsHookEvolveSolid, kTraceEvolveSolid>(ctx, contextObj, 1, traced);
   setInferenceFunction<jsHookReact, kTraceReact>(ctx, contextObj, 1, traced);
   JS_SetPropertyStr(ctx, contextObj, "arbitrationState",
                     JS_NewCFunction(ctx, jsHookArbitrationState, "arbitrationState", 1));

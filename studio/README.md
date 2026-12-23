@@ -24,8 +24,9 @@ particle/nano base, and lets you edit the scene that produced them.
 Material-frame replay also draws emitted radii as true-size spheres and declared bonds between
 held centres. Non-mm molecular streams retain native units and hide the unrelated Geant4 mm scene.
 Emitted vectors draw arrows in the same units, preserving their recorded direction and magnitude.
-Arrowheads and cyan tint are display choices disclosed in capture metadata. Moving apparatus and
-chart overlays remain tracked in the roadmap.
+Arrowheads and cyan tint are display choices disclosed in capture metadata. Apparatus recorded in the
+frames (a glass that breaks, a piston, a membrane) is drawn where the scenario's solver put it, with its
+recorded colours. Chart overlays remain tracked in the roadmap.
 
 Bulk materials use continuous boundaries from recorded class grids or explicitly grouped parcels.
 The furnace's sand, melt and glass are translucent for inspection; water/pentane retains separate

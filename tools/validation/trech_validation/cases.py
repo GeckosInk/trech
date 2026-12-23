@@ -37,6 +37,10 @@ RUN_GAS_COMPRESSION = "out_gas_compression_heat"                     # carbon di
 RUN_GAS_COMPRESSION_N2 = "out_gas_compression_heat_nitrogen"
 RUN_GAS_COMPRESSION_AR = "out_gas_compression_heat_argon"
 RUN_GAS_COMPRESSION_H2 = "out_gas_compression_heat_hydrogen_77k"
+RUN_GLASS_TUMBLER = "out_glass_tumbler_flame"                        # tempered soda-lime (default)
+RUN_GLASS_TUMBLER_ANNEALED = "out_glass_tumbler_flame_annealed"
+RUN_GLASS_TUMBLER_BORO = "out_glass_tumbler_flame_borosilicate"
+RUN_GLASS_TUMBLER_BORO_ANNEALED = "out_glass_tumbler_flame_borosilicate_annealed"
 RUN_OSMOTIC = "out_osmotic"
 RUN_OSMOTIC_REFERENCE = "out_osmotic_reference"
 RUN_OSMOTIC_MEMBRANE_OPERATOR = "out_osmotic_membrane_operator"
@@ -2059,6 +2063,98 @@ class PascalPrincipleHolds(ValidationCase):
                       "deformable_wall_displacement": deform,
                       "deformable_elastic_wall_displacement": elastic,
                       "deformable_plastic_wall_displacement": plastic})
+
+
+def _tumbler_outcome(v: Dict[str, Any]) -> str:
+    """One line on what a glass_tumbler_summary says happened."""
+    tension = (v.get("residual") or {}).get("base_middle_tension_mpa", float("nan"))
+    if not v.get("broke"):
+        heating = v.get("heating") or {}
+        return (f"residual {tension:.1f} MPa, held {heating.get('time_s', float('nan')):.0f} s "
+                f"(water {heating.get('water_temperature_k', float('nan')):.1f} K)")
+    failure = v.get("failure") or {}
+    return (f"residual {tension:.1f} MPa, broke after {failure.get('time_s', float('nan')):.1f} s at "
+            f"{failure.get('stress_mpa', float('nan')):.1f} MPa into {v.get('pieces')} pieces, largest "
+            f"{(v.get('largest_piece') or float('nan')) * 100:.1f} %")
+
+
+class GlassTumblerOnFlame(ValidationCase):
+    name = "glass_tumbler_on_flame"
+    description = (
+        "A tempered soda-lime tumbler, described by its batch and its quench, full of water on a "
+        "flame. ctx.cascade and ctx.evolve lift the glass properties from Geant4's element "
+        "densities; ctx.evolveSolid cools, heats and breaks the declared shape. Gates the "
+        "scenario's own verdict: properties near measured glass, quench stress within 15 % of a "
+        "plate cooled the same way, closed heat and fracture energy balances, the break on the "
+        "water side of the base and in-domain operators."
+    )
+    category = "materials"
+
+    def required_runs(self) -> List[str]:
+        return [RUN_GLASS_TUMBLER]
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        run = _need_run(ctx, RUN_GLASS_TUMBLER)
+        if run is None:
+            return _skip(self.name, self.description, self.category, RUN_GLASS_TUMBLER)
+        v = _last_emit_payload(run, "glass_tumbler_summary")
+        if not v or "validation" not in v:
+            return CaseResult(
+                name=self.name, description=self.description, category=self.category,
+                status="fail", summary="no glass_tumbler_summary emit (run incomplete?)")
+        val = v["validation"]
+        ok, declared = _declared_family_verdict(self.name, "glass_tumbler_flame", run)
+        return CaseResult(
+            name=self.name, description=self.description, category=self.category,
+            status="pass" if ok else "fail",
+            notes=[declared],
+            summary=f"{_tumbler_outcome(v)}; cooled plate {val.get('plate_quench_tension_mpa') or float('nan'):.1f} MPa",
+            measured={"quench_stress_relative_error": val.get("quench_stress_relative_error"),
+                      "fracture_energy_balance_error": val.get("fracture_energy_balance_error"),
+                      "cohesion_over_toughness_area": val.get("cohesion_over_toughness_area"),
+                      "properties": val.get("properties")},
+            references=["Measured soda-lime properties (glass property tables); mid-plane tension of a "
+                        "plate frozen in its slowest cooling mode, E alpha dT (1 - sin l / l) / (1 - nu)"])
+
+
+class GlassTumblerAcrossGlasses(ValidationCase):
+    name = "glass_tumbler_across_glasses"
+    description = (
+        "The same tumbler, water and flame for soda-lime and borosilicate glass, tempered and "
+        "annealed. Each run passes its own verdict; the soda-lime tumblers break (annealed first "
+        "and into large pieces, tempered into small ones) and the borosilicate ones hold."
+    )
+    category = "materials"
+    RUNS = {"soda_lime_tempered": RUN_GLASS_TUMBLER, "soda_lime_annealed": RUN_GLASS_TUMBLER_ANNEALED,
+            "borosilicate_tempered": RUN_GLASS_TUMBLER_BORO,
+            "borosilicate_annealed": RUN_GLASS_TUMBLER_BORO_ANNEALED}
+
+    def required_runs(self) -> List[str]:
+        return list(self.RUNS.values())
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        if all(ctx.get(name) is None for name in self.RUNS.values()):
+            return _skip(self.name, self.description, self.category, RUN_GLASS_TUMBLER)
+        rows, measured = [], []
+        for glass, name in self.RUNS.items():
+            run = ctx.get(name)
+            v = _last_emit_payload(run, "glass_tumbler_summary") if run is not None else None
+            if not v or "validation" not in v:
+                rows.append(f"{glass}: no glass_tumbler_summary emit")
+                continue
+            rows.append(f"{glass}: {_tumbler_outcome(v)}, validated={v['validation'].get('tumbler_validated')}")
+            measured.append({"glass": glass, "broke": v.get("broke"), "pieces": v.get("pieces"),
+                             "largest_piece": v.get("largest_piece"),
+                             "break_time_s": (v.get("failure") or {}).get("time_s"),
+                             "validated": v["validation"].get("tumbler_validated")})
+        ok, declared = _declared_sweep_verdict(self.name, "glass_tumbler_flame", ctx, self.RUNS)
+        rows.insert(0, declared)
+        return CaseResult(
+            name=self.name, description=self.description, category=self.category,
+            status="pass" if ok else "fail",
+            summary=f"{sum(1 for m in measured if m['validated'])}/{len(self.RUNS)} glasses validated, "
+                    f"{sum(1 for m in measured if m['broke'])} broke",
+            measured=measured, notes=rows)
 
 
 class GasCompressionQuantumHeat(ValidationCase):
@@ -6879,6 +6975,8 @@ ALL_CASES: List[ValidationCase] = [
     PascalPrincipleHolds(),
     GasCompressionQuantumHeat(),
     GasCompressionQuantumHeatAcrossGases(),
+    GlassTumblerOnFlame(),
+    GlassTumblerAcrossGlasses(),
     OsmoticShiftObserved(),
     OperatorReferencePairCase(OSMOTIC_OPERATOR_PAIR),
     OsmoticMembraneOperatorTracksTeacher(),

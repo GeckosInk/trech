@@ -4,6 +4,15 @@
 
 Related owners: [Learned state and pair operators](../../engine/operators/AGENTS.md) · [Independent process references](../references/AGENTS.md) · [Recorded process and scalar views](../../studio/processes/AGENTS.md).
 
+**Declared objects.** `glass_tumbler_flame` ([guide](../../../docs/scenarios/glass_tumbler_flame.md)) declares
+a tumbler by shape, batch and cooling. Two shared modules own the reusable part:
+[`trech_glass.js`](../../../js/trech_glass.js) (chemistry, melt, cascade properties, cooling) and
+[`trech_cad.js`](../../../js/trech_cad.js) (shapes, Geant4 volumes, `solid`). Keep flame, water and tripod in the
+scenario, and keep any new material behind the interface at the top of `trech_cad.js`. The mechanics are
+[engine-owned](../../engine/solids/AGENTS.md). The one authored law is the water's first law, reported as
+`glass_tumbler_flame.water_first_law`; its wall exchange is linearised around the wall temperature because
+the boiling film is steep.
+
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
 disabled. Both require `engine_field_evolution=true` and leave the furnace's own state

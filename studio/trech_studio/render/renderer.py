@@ -147,6 +147,7 @@ class SceneRenderer:
         self._density_pipeline = self._build_surface_pipeline(depth_write=False, cull_mode="back")
         self._transparent_pipeline = self._build_surface_pipeline(depth_write=False)
         self._material_pipeline = self._build_surface_pipeline(depth_write=False, vertex_colors=True)
+        self._apparatus_pipeline = self._build_surface_pipeline(vertex_colors=True)  # opaque parts
         self._line_pipeline = self._build_line_pipeline()
         # Playback overlays draw with the depth test off so they stay legible in front of the
         # (translucent) volumes. Both particle clouds and trajectory beams need the camera eye
@@ -192,6 +193,8 @@ class SceneRenderer:
         self._particle_surface_cache: OrderedDict = OrderedDict()
         self._grouped_material = None
         self._material_descriptions = []
+        self._apparatus_objects = []
+        self._surface_in_apparatus = False
 
         self._depth_view = None
         self._depth_size: Tuple[int, int] = (0, 0)
@@ -551,7 +554,7 @@ class SceneRenderer:
         # Grid + camera: a ground plane sunk to the bottom of the subject and sized to its
         # footprint, not the whole world (which left the geometry tiny in a sea of lines).
 
-    def fit_view(self, lo, hi) -> None:
+    def fit_view(self, lo, hi, margin: float = 1.4) -> None:
         """Frame the camera on ``lo..hi`` and rebuild the ground grid to sit under it.
 
         Public so the headless capture path can re-fit to a particle cloud's own extent (the
@@ -564,7 +567,7 @@ class SceneRenderer:
         half = max(footprint * 0.75, 10.0)
         spacing = max(half / 12.0, 1.0)
         self._grid = self._build_grid(half, spacing, y=float(lo[1]))
-        self.camera.fit_bounds(lo, hi)
+        self.camera.fit_bounds(lo, hi, margin)
 
     def set_playback(self, playback: Optional[Playback]) -> None:
         """(Re)upload playback GPU resources. Cursor defaults to the end (full result shown)."""
@@ -598,6 +601,8 @@ class SceneRenderer:
         self._particle_surface = None
         self._grouped_material = None
         self._material_descriptions = []
+        self._apparatus_objects = []
+        self._surface_in_apparatus = False
         self._particle_surface_cache = OrderedDict()
         self._interface_object = None
         if playback is None or playback.is_empty:
@@ -627,12 +632,14 @@ class SceneRenderer:
                 # Keep the emitted cloud and its real scene apparatus in frame together. Earlier
                 # particle playback replaced the scene bounds entirely, which could crop a lamp
                 # cap/base or beaker rim even though those volumes came from the same run.
-                if playback.length_unit == "mm" and playback.show_geant4_scene and self._scene_bounds is not None:
+                if (playback.length_unit == "mm" and playback.show_geant4_scene and self._scene_bounds is not None
+                        and playback.recorded_view() is None):
                     bounds = (
                         np.minimum(np.asarray(bounds[0]), np.asarray(self._scene_bounds[0])),
                         np.maximum(np.asarray(bounds[1]), np.asarray(self._scene_bounds[1])),
                     )
-                self.fit_view(*bounds)
+                # A recorded view is already the picture its scenario wants: no extra room around it.
+                self.fit_view(*bounds, margin=1.0 if playback.recorded_view() is not None else 1.4)
             self._set_particle_frame(len(playback.frames) - 1)
             camera = playback.frames[0].camera
             if camera is not None:
@@ -713,6 +720,7 @@ class SceneRenderer:
         idx = max(0, min(idx, len(pb.frames) - 1))
         if idx == self._particle_frame_idx and (
             self._particle_vbo is not None or self._particle_surface is not None or self._grouped_material is not None
+            or self._apparatus_objects
         ):
             return
         previous_idx = self._particle_frame_idx
@@ -720,6 +728,8 @@ class SceneRenderer:
         self._particle_surface = None
         self._grouped_material = None
         self._material_descriptions = []
+        self._apparatus_objects = []
+        self._surface_in_apparatus = False
         self._density_objects = []
         frame = pb.frames[idx]
         ahead = getattr(self, "_derive_ahead", None)
@@ -806,6 +816,30 @@ class SceneRenderer:
                 self._particle_surface_cache[cache_key]=objects
                 while len(self._particle_surface_cache)>self._cache_frames: self._particle_surface_cache.popitem(last=False)
                 self._density_objects = self._density_objects + objects
+        if frame.apparatus:
+            key = ('apparatus', idx)
+            cached_parts = self._particle_surface_cache.pop(key, None)
+            if cached_parts is None:
+                opaque, translucent, merged = self._take(
+                    frame, derivation.apparatus_key(frame, settings),
+                    lambda: derivation.apparatus_data(frame, settings))
+                # Fresnel edge and highlight as for the fused surface they may share a draw with.
+                look = ((frame.surface.fresnel_r0, frame.surface.gloss, 0, 0) if frame.surface is not None
+                        else (.04, .7, 0, 0))
+                cached_parts = ([self._apparatus_object(*opaque, 1.0, look),
+                                 self._apparatus_object(*translucent, .5, look)], merged)
+                if self._render_budget is not None:
+                    self._cache_frames = min(self._cache_frames, self._render_budget.cache_frames(
+                        sum(array.nbytes for array in (*opaque, *translucent))))
+            self._particle_surface_cache[key] = cached_parts
+            while len(self._particle_surface_cache) > self._cache_frames:
+                self._particle_surface_cache.popitem(last=False)
+            self._apparatus_objects = [obj for obj in cached_parts[0] if obj is not None]
+            self._surface_in_apparatus = cached_parts[1]
+            if self._surface_in_apparatus:
+                self._surface_spacing = derivation.render_surface(frame, settings).grid_spacing_mm
+                self._particle_vbo, self._particle_count = None, 0
+                return
         keep = np.ones(len(frame.positions), dtype=bool)
         if frame.material_grid is not None or frame.material_groups:
             key = ('materials', idx)
@@ -905,6 +939,18 @@ class SceneRenderer:
         stats["prefetched" if prefetched else "built"] += 1
         return value
 
+    def _apparatus_object(self, vertices, indices, alpha, look) -> Optional["_GpuVolume"]:
+        """GPU buffers of one frame's opaque (``alpha`` 1) or translucent apparatus triangles."""
+        if not len(indices):
+            return None
+        uniform, group = self._make_object_uniform(np.eye(4, dtype=np.float32), (1, 1, 1, 1), look)
+        obj = _GpuVolume(self._upload(vertices, wgpu.BufferUsage.VERTEX),
+                         self._upload(indices, wgpu.BufferUsage.INDEX | wgpu.BufferUsage.COPY_DST),
+                         len(indices), uniform, group)
+        self._enable_alpha_sort(obj, vertices, indices, alpha)
+        obj.vertex_colors = True
+        return obj
+
     def _mesh_object(self, mesh, color) -> "_GpuVolume":
         uniform, group = self._make_object_uniform(np.eye(4, dtype=np.float32), color, (0, 0, 0, 1))
         return _GpuVolume(self._upload(mesh.vertices, wgpu.BufferUsage.VERTEX),
@@ -927,7 +973,8 @@ class SceneRenderer:
                                          self.camera.eye(), self.camera.target)
                 self.device.queue.write_buffer(obj.ibo, 0, order)
                 obj.sort_camera = camera
-        render_pass.set_pipeline(self._material_pipeline if obj.vertex_colors else
+        render_pass.set_pipeline((self._material_pipeline if obj.alpha < 1 else self._apparatus_pipeline)
+                                 if obj.vertex_colors else
                                  self._transparent_pipeline if obj.alpha < 1 else self._surface_pipeline)
         render_pass.set_bind_group(0, self._camera_bind_group)
         render_pass.set_bind_group(1, obj.bind_group)
@@ -972,7 +1019,8 @@ class SceneRenderer:
                     material_triangles=self._grouped_material.index_count // 3 if self._grouped_material else 0,
                     material_positions_unmodified=True, material_transparency='display RGBA; sorted triangles; depth writes off',
                     material_points_drawn=self._particle_count)
-            elif frame is not None and frame.surface is not None and self._particle_surface is not None:
+            elif frame is not None and frame.surface is not None and (self._particle_surface is not None
+                                                                      or self._surface_in_apparatus):
                 info.update({
                     "particle_representation": "gaussian_density_surface",
                     "surface_grid_spacing_mm": self._surface_spacing or frame.surface.grid_spacing_mm,
@@ -997,6 +1045,13 @@ class SceneRenderer:
                     radius_key = ("particle_sprite_radius_mm" if self._playback.length_unit == "mm"
                                   else "particle_sprite_radius_native")
                     info[radius_key] = self._particle_radius_mm
+            if frame is not None and frame.apparatus:
+                info.update(apparatus_parts=len(frame.apparatus),
+                    apparatus_triangles=sum(obj.index_count for obj in self._apparatus_objects) // 3,
+                    apparatus_sorted_with_surface=self._surface_in_apparatus,
+                    apparatus_note='recorded parts at their recorded place; tube width of lines is a display choice')
+            if frame is not None and self._playback.recorded_view() is not None:
+                info['camera_framing'] = 'recorded view_bounds'
             info["particle_length_unit"] = self._playback.length_unit
             info['gaussian_merge_available'] = bool(frame is not None and (frame.surface is not None or frame.material_groups))
             info['recorded_particle_count'] = len(frame.positions) if frame is not None else 0
@@ -1113,6 +1168,7 @@ class SceneRenderer:
             surfaces.append(self._particle_surface)
         if self._grouped_material is not None:
             surfaces.append(self._grouped_material)
+        surfaces.extend(self._apparatus_objects)
         for obj in surfaces:
             if obj.alpha >= 1:
                 self._draw_surface(render_pass, obj)

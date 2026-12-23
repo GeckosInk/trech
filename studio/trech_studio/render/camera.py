@@ -91,13 +91,13 @@ class Camera:
         right, up, _ = self._basis()
         self.target = self.target + right * dx + up * dy
 
-    def fit_bounds(self, lo: Vec3, hi: Vec3) -> None:
+    def fit_bounds(self, lo: Vec3, hi: Vec3, margin: float = 1.4) -> None:
         lo_a = np.asarray(lo, dtype=np.float32)
         hi_a = np.asarray(hi, dtype=np.float32)
         self.target = (lo_a + hi_a) * 0.5
         radius = float(np.linalg.norm(hi_a - lo_a) * 0.5) or 1.0
         # Distance so the bounding sphere fits the vertical FOV, with margin.
-        self.distance = radius / math.tan(self.fov_y * 0.5) * 1.4
+        self.distance = radius / math.tan(self.fov_y * 0.5) * margin
 
     # --- matrices -----------------------------------------------------------------------
 

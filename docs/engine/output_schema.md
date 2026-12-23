@@ -1065,6 +1065,12 @@ Every hook-layer README scenario uses them so its classic 3D replay is its own s
   `cnt_cmos_gates`); viewers replay one stream at a time (default: the first emitted).
 - `render_surface.clip_cylinder.center_mm` (optional): the radial clip centre (z-up frame) for a
   container that moves.
+- `view_bounds` (`{min: [x,y,z], max: [x,y,z]}`, optional, frame units and axes): the region the camera
+  should fit. Without it viewers fit everything recorded, so far-flying debris shrinks the subject.
+  Display only: nothing outside it is dropped. Authored through `observer.frame`'s `viewBounds`.
+- `show_geant4_scene` (boolean, default true): `false` hides the Geant4 volumes and tracks when the
+  frame draws the object itself. `render_camera` (below) sets the first orbit; `observer.frame` writes
+  both from `showGeant4Scene` and `camera: {yawDeg, pitchDeg}`.
 - `apparatus[].vertex_rgba` (mesh only, array[[r,g,b,a]] one per vertex): a surface coloured by the
   scenario's own per-vertex quantity (Pascal's sensor-wall displacement).
 - `samples` (object `{name: number}`): scalar observables of this frame. The side chart panel plots
@@ -1116,8 +1122,17 @@ retains its native coordinates and excludes the Geant4 mm scene from rendering a
 Studio also draws `vectors` as arrows from the same held centres, with unchanged magnitude and
 the same axis remapping as positions. Zero vectors draw nothing; malformed/non-finite arrays
 are ignored. Camera bounds include every vector frame. Capture metadata records the length unit,
-sphere/sprite representation, bond/vector counts and arrowhead/tint display choices. Moving
-apparatus, labels, charts and grid surfaces remain classic-viewer-only.
+sphere/sprite representation, bond/vector counts and arrowhead/tint display choices. Since
+2026-12-23 Studio also draws `apparatus`, including moving meshes, `vertex_rgba` and the `wire` and
+`open` styles, in the held frame's own coordinates. `labels` and `charts` remain classic-viewer-only.
+
+The `glass_tumbler_flame` scenario ends with a `glass_tumbler_summary` hook emit: `glass`, `cooling`,
+`shape` (declared sizes and mesh volume), `material` (batch, melt, composition, inferred properties,
+the viscosity model the engine picked), `forming` (the cooling it went through), `residual` (stress
+that cooling left, MPa), `heating` (time, heat balance, water), `broke`, and after a break `failure`,
+`fracture`, `pieces` and `largest_piece` as [`ctx.evolveSolid`](scenario_hooks.md#ctxevolvesolid)
+reports them, plus `operators` (inference counts) and the companion's `validation` block
+([guide](../scenarios/glass_tumbler_flame.md)).
 
 Scenario emitters: `h2o_molecule_stability` / `h2o_cluster_fluid` / `h2o_bulk_water` /
 `h2o_diffusion_temperature` (Å atoms + bonds; contacts, restraint sphere, periodic cell, 480 fs O

@@ -16,7 +16,7 @@ dated record below, and queue its residuals in the same change.
 
 - **P2** · R6 · Export parity: orbited cameras and display selections, current-cursor stills, timeline excerpts, progress and partial-file cleanup on cancel. ([detail](#shareable-native-previews-and-export-2026-10-30))
 - **P2** · R6 · Scenario gallery thumbnails from a cached scene (reference-capture PNGs are not indexed per scenario). ([detail](#milestone-4--authoring--polish))
-- **P2** · R6 · Colour bars, chart/3D-text/apparatus overlays and multi-stream compositing in exports. (owned by the [studio/authoring queue](../authoring/ROADMAP.md#priority-queue))
+- **P2** · R6 · Colour bars, chart/3D-text overlays and multi-stream compositing in exports. (owned by the [studio/authoring queue](../authoring/ROADMAP.md#priority-queue))
 - **P3** · R6 · Material editor tied to the composition surface (element/SMILES) and PubChem; undo/redo and project/session persistence. ([detail](#milestone-4--authoring--polish))
 
 ## Studio preview export and comparison media (2026-10-30)
@@ -39,7 +39,7 @@ dated record below, and queue its residuals in the same change.
 - [ ] Export parity: copy manually orbited cameras and every quantum/density display selection,
   select arbitrary timeline excerpts/current still cursor from UI, report progress, and remove
   cancelled partial files. Current exports use a standard camera and final/full recorded span.
-- [ ] Generic scalar colour bars, chart/3D-text/apparatus overlays and simultaneous streams
+- [ ] Generic scalar colour bars, chart/3D-text overlays and simultaneous streams
   remain open; text HUD/legend readout does not complete all-scenario rendering parity.
 - [ ] Physical accuracy remains unchanged: independent NaCl/Euler comparisons still need the
   quantitative anchors/convergence and learned lifts in the phase-change/airflow workstream.
@@ -65,7 +65,7 @@ through the native UI. Native and capture images remain distinct, labelled artif
 - [ ] Current-cursor stills, UI timeline excerpts, camera/display-state parity for exports,
   progress and partial-file cleanup on cancel remain. Current image is the final held frame;
   animation spans the full recorded timeline with no interpolation and a standard camera.
-- [ ] Text legend/HUD readout and class-grid surfaces are landed; quantitative colour bars, charts, apparatus and
+- [ ] Text legend/HUD readout and class-grid surfaces are landed; quantitative colour bars, charts and
   3D text overlays and multi-stream compositing remain open for complete scenario fidelity.
 
 Validation: Studio pytest 104/104 with Metal, seven real engine reference cases, native image

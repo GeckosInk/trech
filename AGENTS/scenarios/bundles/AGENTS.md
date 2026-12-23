@@ -6,7 +6,7 @@ Related owners: [JavaScript host and live lab](../../engine/runtime/AGENTS.md) Â
 
 Read the root principles and the parent handbook first; then open only the subcategory relevant to the task. Source paths and shell commands in code spans/blocks are repository-relative unless stated otherwise; Markdown links resolve from this file.
 
-**Scenario bundles:** all 72 scenario entry points live in `examples/scenarios/<name>/` with
+**Scenario bundles:** all 73 scenario entry points live in `examples/scenarios/<name>/` with
 `<name>.js` (physics), `.view.js` (presentation), `.validation.js` (expectations and
 validation-only declarations), and `.ui.js` (typed controls/Studio descriptions, data
 categorization and rendering indications). A companion may record classic law-check verdicts in the run's `law_checks` with `TRECH_FORMAL_LAWS.record`, under the `validation` role (`analytic_compton_transfer` does; [formal laws](../../engine/formal/AGENTS.md)). Shared TRECH JS lives in `js/`; failure fixtures live in
@@ -53,6 +53,10 @@ remains callable and supplies `.uniform` for the same Gaussian sampler as `ctx.r
 methods retain their receiver and no spare Gaussian is cached. `observer.linearClock` retains
 physical and playback clocks; piecewise clocks stay scenario-owned. Helper contracts are tested
 through QuickJS in `tests/test_scenario_helpers.cpp`. No shared utility is a new material law.
+[`trech_cad.js`](../../../js/trech_cad.js) (`TRECH_CAD`: ideal `vessel`/`plate` shapes with Geant4
+volumes and a mesh, and `solid`, which gives a shape a material and drives `ctx.evolveSolid`),
+[`trech_glass.js`](../../../js/trech_glass.js) (`TRECH_GLASS`: a glass from its batch, melt reaction and
+cooling; its properties come from the cascade; see [solid bodies](../../engine/solids/AGENTS.md)),
 [`trech_water_md.js`](../../../js/trech_water_md.js)
 (`TRECH_WATER_MD.create(cfg)` â€” the shared rigid-SPC/E MD core: force loop, SHAKE/RATTLE,
 velocity-Verlet; both bulk water and the D(T) sweep build on it),
@@ -78,6 +82,7 @@ is cascade-inferred). Families (see
 | Molecular series | `molecular_01_ethane` through `molecular_06_acetamide` (incl. butane/dimethyl ether; shared `molecular_series.js`) | `test_molecular_series.py`, `test_particle_molecule.py`, `scripts/run_molecular_series.py` (12 runs), `scripts/validate_particle_molecule.py` (15 runs incl. 90,000 MC photons) |
 | Biology / membranes | `testscenario_efflux`, `testscenario_osmotic`, `testscenario_pascal` | `efflux_first_order_kinetics` + `efflux_operators_match_reference`, `osmotic_shift_observed`, `pascal_principle_holds` |
 | Quantum thermodynamics (experimental) | `gas_compression_heat` (`gas`: carbon_dioxide, nitrogen, argon, hydrogen) | `gas_compression_quantum_heat` + `gas_compression_quantum_heat_across_gases` (`fluid`); quantized rotational/vibrational levels relaxed through `ctx.react` detailed balance, graded against the exact quantum isentrope ([guide](../../../docs/scenarios/gas_compression_heat.md)) |
+| Solid objects (experimental) | `glass_tumbler_flame` (`glass`: soda_lime, borosilicate; `cooling`: tempered, annealed) | `glass_tumbler_on_flame` + `glass_tumbler_across_glasses` (`materials`), CTest `trech_glass_solid`; a declared tumbler lifted from its batch chemistry, cooled, heated and broken by `ctx.evolveSolid` ([guide](../../../docs/scenarios/glass_tumbler_flame.md)) |
 | CNT electronics | `cnt_band_structure`, `cnt_logic_gates` (+ `config_cnt_*_stub`) | `cnt_band_structure`, `cnt_logic_gates` (`cnt`) |
 | Magnetic resonance | `testscenario_magnetic_resonance`(`_tissues`/`_imaging`/`_brain`) | `magnetic_resonance_*` (`resonance`) |
 | Analytic cross-checks | `analytic_beer_lambert`, `analytic_csda_range`, `analytic_photo_fraction` (`energy_mev` param), `analytic_compton_transfer`, `analytic_pair_production` (`energy_mev` param) | `analytic_*_cross_check`, `analytic_photo_fraction_energy_sweep`, `analytic_pair_fraction_energy_sweep`, `analytic_photonuclear_fraction_giant_dipole`, `analytic_photonuclear_final_state` (`analytic`) |

@@ -48,7 +48,7 @@
 #   SKIP_SCENARIOS  (default: 0)              set to 1 to skip running scenarios
 #   SKIP_GOW        (default: 0)              set to 1 to skip the glass-of-water validator
 #   SKIP_H2O        (default: 0)              set to 1 to skip the h2o_fluid regression run
-#   SKIP_FLUID      (default: 0)              set to 1 to skip the pascal/osmotic/gas-compression fluid runs
+#   SKIP_FLUID      (default: 0)              set to 1 to skip the pascal/osmotic/gas-compression/glass-tumbler runs
 #   SKIP_BULK       (default: 0)              set to 1 to skip the slow bulk-water MD (~4.3 min)
 #   SKIP_DIFFUSION_T(default: 0)              set to 1 to skip the slow D(T) sweep (~20 min)
 #   SKIP_MR         (default: 0)              set to 1 to skip the magnetic-resonance run
@@ -414,6 +414,21 @@ if [[ "${SKIP_SCENARIOS}" != "1" ]]; then
     trech_run examples/scenarios/gas_compression_heat/gas_compression_heat.js \
       --param 'gas="hydrogen"' --param initial_temperature_k=77 --param fill_amount_mol=0.0622 \
       --output "${RUNS_DIR}/out_gas_compression_heat_hydrogen_77k" >/dev/null 2>&1
+
+    echo "  - glass_tumbler_flame (glass of water on a flame; tempered and annealed soda-lime and borosilicate; side by side, ~90 s)"
+    TUMBLER_PIDS=()
+    for tumbler in "" annealed borosilicate borosilicate_annealed; do
+      tumbler_args=()
+      [[ "${tumbler}" == *borosilicate* ]] && tumbler_args+=(--param 'glass="borosilicate"')
+      [[ "${tumbler}" == *annealed* ]] && tumbler_args+=(--param 'cooling="annealed"')
+      tumbler_out="${RUNS_DIR}/out_glass_tumbler_flame${tumbler:+_${tumbler}}"
+      rm -rf "${tumbler_out}"
+      (TRECH_RUN_LOG="${TRECH_RUN_LOG}.tumbler${tumbler:+_${tumbler}}"
+       trech_run examples/scenarios/glass_tumbler_flame/glass_tumbler_flame.js \
+         ${tumbler_args[@]+"${tumbler_args[@]}"} --output "${tumbler_out}" >/dev/null 2>&1) &
+      TUMBLER_PIDS+=($!)
+    done
+    for tumbler_pid in "${TUMBLER_PIDS[@]}"; do wait "${tumbler_pid}"; done
 
     echo "  - testscenario_osmotic (osmosis across a semipermeable membrane)"
     rm -rf "${RUNS_DIR}/out_osmotic"

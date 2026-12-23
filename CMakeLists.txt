@@ -16,6 +16,9 @@ add_library(trech_core
   src/core/LatticeKinetic.cpp
   src/core/LatticeContinuum.cpp
   src/core/ShallowWater.cpp
+  src/core/BrittleSolid.cpp
+  src/core/DebrisDynamics.cpp
+  src/core/SolidProcess.cpp
   src/core/FormalLaws.cpp
   src/core/LabSession.cpp
   src/core/SimulationBudget.cpp
@@ -55,6 +58,8 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU|IntelLLVM")
   # TriangleMesh matches the hook-layer JavaScript loop it replaces bit for bit, so it is pinned too.
   set_source_files_properties(src/core/LatticeKinetic.cpp src/core/LatticeContinuum.cpp
     src/core/ShallowWater.cpp src/core/TriangleMesh.cpp
+    src/core/BrittleSolid.cpp src/core/DebrisDynamics.cpp
+    src/core/SolidProcess.cpp
     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 

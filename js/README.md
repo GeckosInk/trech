@@ -15,6 +15,12 @@ fractions). For nitrogen it gives B = 1.990 cm⁻¹, against 1.998 cm⁻¹ measu
 namespace (partition-function heat capacity and entropy, the exact isentrope, classical
 equipartition) is validation-only and records `ctx.authored` use
 ([gas compression guide](../docs/scenarios/gas_compression_heat.md)).
+`trech_glass.js` (`TRECH_GLASS`) describes a glass from its batch of raw materials, the melt reaction
+and how it is cooled; `TRECH_GLASS.define("soda_lime", { cooling: "tempered" })` returns a material.
+Its properties come from cascade models that read the composition Geant4 reports.
+`trech_cad.js` (`TRECH_CAD`) holds ideal shapes (`vessel`, `plate`) and `solid`, which gives a shape a
+material and lets the engine evolve the object through `ctx.evolveSolid`
+([guide with an example](../docs/scenarios/glass_tumbler_flame.md#use-the-glass-and-the-shapes-in-your-own-scenario)).
 `trech_geometry.js` (`TRECH_GEOMETRY`) generates procedural assemblies (grids, rings, layer
 stacks, concentric shells) as plain engine volumes and audits them for overlaps/containment
 before the config reaches Geant4; it decides no physics.

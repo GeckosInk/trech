@@ -151,6 +151,8 @@ class MaterialFrame:
     # scale-independent frame, so the mm apparatus scene is not drawn around it.
     length_unit: str = "mm"
     show_geant4_scene: bool = True
+    # Region (low, high) the scenario asks to be framed, in the frame's own axes; None: everything.
+    view_bounds: Optional[Tuple[np.ndarray, np.ndarray]] = None
     up_axis: str = "z"
     # Scenario-declared clock text (e.g. "tick 1200 / 6000") for solvers whose clock is not SI
     # seconds; shown instead of the formatted physical time.
@@ -246,6 +248,16 @@ def _apparatus(raw) -> List[ApparatusPart]:
         except (TypeError, ValueError):
             continue
     return parts
+
+
+def _view_bounds(raw) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    try:
+        low, high = (np.asarray(raw[key], dtype=np.float32) for key in ("min", "max"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if low.shape != (3,) or high.shape != (3,) or not np.all(np.isfinite([low, high])) or not np.all(high > low):
+        return None
+    return low, high
 
 
 def _samples(raw) -> Dict[str, float]:
@@ -429,6 +441,7 @@ def load_material_frames(path: str | Path, stream: Optional[str] = None) -> List
                 hud_lines=[str(line) for line in payload.get("hud_lines") or []][:6],
                 length_unit=str(payload.get("length_unit") or "mm").lower(),
                 show_geant4_scene=payload.get("show_geant4_scene") is not False,
+                view_bounds=_view_bounds(payload.get("view_bounds")),
                 up_axis="y" if str(payload.get("up_axis") or "z").lower() == "y" else "z",
                 clock_text=str(payload.get("clock_text") or ""),
                 samples=_samples(payload.get("samples")),

@@ -1,0 +1,212 @@
+{
+  "schema": "trech_generic_surrogate_manifest_v1",
+  "model": "generic_surrogate_v1",
+  "model_json": "data/glass_material/glass_elastic.json",
+  "model_torchscript": null,
+  "model_torchscript_io": null,
+  "inputs": [
+    "packing_fraction",
+    "bond_energy_density_kj_cm3"
+  ],
+  "outputs": [
+    "young_modulus_gpa",
+    "poisson_ratio"
+  ],
+  "source": "hook_emits",
+  "tag": "glass_elastic",
+  "expand": "samples",
+  "n_rows": 16000,
+  "model_size": {
+    "parameter_count": 722,
+    "model_file_bytes": 28085,
+    "kind": "mlp(hidden=24)"
+  },
+  "structure": {
+    "family": "mlp",
+    "widths": [
+      24,
+      24
+    ],
+    "activations": [
+      "silu",
+      "silu"
+    ]
+  },
+  "training": {
+    "seed": 2026122301,
+    "split": "independent_runs",
+    "holdout": null,
+    "training_runs": [
+      "build/dev/glass_teachers/glass_elastic/train"
+    ],
+    "validation_runs": [
+      "build/dev/glass_teachers/glass_elastic/holdout"
+    ],
+    "epochs": 4000,
+    "lr": 0.004,
+    "l2": 0.0,
+    "lr_final_factor": 0.02
+  },
+  "metrics_holdout": {
+    "young_modulus_gpa": {
+      "mae": 0.017645976105744827,
+      "rmse": 0.022659251378471683,
+      "r2": 0.9999921894302389
+    },
+    "poisson_ratio": {
+      "mae": 4.6247674237443545e-05,
+      "rmse": 6.0972987747058135e-05,
+      "r2": 0.9999921117709651
+    }
+  },
+  "prediction_interval": null,
+  "input_domain": {
+    "standardized_radius": [
+      1.7356456174695496,
+      1.733511171586099
+    ],
+    "input_min": [
+      0.4400077142101475,
+      50.00192731092622
+    ],
+    "input_max": [
+      0.5799957905173634,
+      71.99936178735967
+    ],
+    "n_train_rows": 16000,
+    "occupancy": {
+      "bins": 8,
+      "counts": [
+        [
+          1990,
+          1986,
+          2014,
+          1979,
+          1949,
+          2105,
+          1960,
+          2017
+        ],
+        [
+          2028,
+          1961,
+          2000,
+          2012,
+          2033,
+          1994,
+          2013,
+          1959
+        ]
+      ]
+    },
+    "joint": {
+      "metric": "euclidean_standardized",
+      "centers": [
+        [
+          0.0001964530969983923,
+          0.011058539444068373
+        ],
+        [
+          1.7161415782085245,
+          -1.7278258602494292
+        ],
+        [
+          -1.7333657527425692,
+          -1.6912856829885703
+        ],
+        [
+          -1.7170743575802843,
+          1.7050660501188009
+        ],
+        [
+          1.6864893762144784,
+          1.7145108010417176
+        ],
+        [
+          0.010158929868612748,
+          -1.7292206922507514
+        ],
+        [
+          -0.01064663863391299,
+          1.7079965944706197
+        ],
+        [
+          1.6983871874209098,
+          0.018577457746300752
+        ],
+        [
+          -1.7108393192418527,
+          0.01622492598939862
+        ],
+        [
+          -0.8701209078060822,
+          -0.8457130458221951
+        ],
+        [
+          0.8772536831815639,
+          -0.867246740577078
+        ],
+        [
+          -0.855605336735351,
+          0.863565237598318
+        ],
+        [
+          0.840715365685114,
+          0.8581508155955399
+        ],
+        [
+          0.00984282913149893,
+          -0.8518321875272504
+        ],
+        [
+          -0.8542316009088691,
+          -1.7058306607534948
+        ],
+        [
+          -1.724363944631271,
+          -0.8399457249641075
+        ],
+        [
+          0.8571151842973852,
+          -1.7249134814988718
+        ],
+        [
+          1.7216824922851726,
+          -0.8293628756447707
+        ],
+        [
+          -0.006023987534132983,
+          0.8560736858267289
+        ],
+        [
+          0.8364558328694909,
+          1.702914460321282
+        ],
+        [
+          -0.8447394129899889,
+          -0.005275056741383655
+        ],
+        [
+          1.7032505035346062,
+          0.8588125885081275
+        ],
+        [
+          -1.7054253358123515,
+          0.8663809515556173
+        ],
+        [
+          -0.8481631535599861,
+          1.7138168277897077
+        ]
+      ],
+      "radius": 0.6854032212950353,
+      "quantile": 0.99,
+      "max_train_distance": 0.8334960163320416
+    }
+  },
+  "note": {
+    "description": "Micro-band Young's modulus and Poisson's ratio from the glass network's packing and bond energy.",
+    "teacher": "validation-only Makishima-Mackenzie elastic moduli",
+    "measured": false
+  }
+}

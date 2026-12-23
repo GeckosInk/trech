@@ -1,0 +1,210 @@
+{
+  "schema": "trech_generic_surrogate_manifest_v1",
+  "model": "generic_surrogate_v2",
+  "model_json": "data/glass_material/water_wall_film_operator.json",
+  "model_torchscript": null,
+  "model_torchscript_io": null,
+  "inputs": [
+    "wall_temperature_k",
+    "water_temperature_k"
+  ],
+  "outputs": [
+    "set_film_w_m2k"
+  ],
+  "source": "hook_emits",
+  "tag": "water_wall_film_operator",
+  "expand": "samples",
+  "n_rows": 16000,
+  "model_size": {
+    "parameter_count": 2545,
+    "model_file_bytes": 91639,
+    "kind": "mlp(hidden=48)"
+  },
+  "structure": {
+    "family": "mlp",
+    "widths": [
+      48,
+      48
+    ],
+    "activations": [
+      "silu",
+      "silu"
+    ]
+  },
+  "training": {
+    "seed": 2026122306,
+    "split": "independent_runs",
+    "holdout": null,
+    "training_runs": [
+      "build/dev/glass_teachers/water_wall_film_operator/train"
+    ],
+    "validation_runs": [
+      "build/dev/glass_teachers/water_wall_film_operator/holdout"
+    ],
+    "epochs": 4000,
+    "lr": 0.004,
+    "l2": 0.0,
+    "lr_final_factor": 0.02
+  },
+  "metrics_holdout": {
+    "set_film_w_m2k": {
+      "mae": 93.17353624311721,
+      "rmse": 256.59822224825155,
+      "r2": 0.9987576471161468
+    }
+  },
+  "prediction_interval": null,
+  "input_domain": {
+    "standardized_radius": [
+      1.9763884575608448,
+      1.7361682413122514
+    ],
+    "input_min": [
+      265.14469996615793,
+      274.0011225485325
+    ],
+    "input_max": [
+      429.9999226678714,
+      374.9981231780176
+    ],
+    "n_train_rows": 16000,
+    "occupancy": {
+      "bins": 8,
+      "counts": [
+        [
+          1135,
+          2312,
+          2469,
+          2399,
+          2430,
+          2178,
+          1615,
+          1462
+        ],
+        [
+          2028,
+          2023,
+          2003,
+          1980,
+          1963,
+          2027,
+          1998,
+          1978
+        ]
+      ]
+    },
+    "joint": {
+      "metric": "euclidean_standardized",
+      "centers": [
+        [
+          -0.017211633581737752,
+          -0.004830811079763886
+        ],
+        [
+          1.9763000945995643,
+          1.7191352899918193
+        ],
+        [
+          1.976331182317523,
+          -1.6966403448586873
+        ],
+        [
+          -1.9224255590308257,
+          -1.701769687677658
+        ],
+        [
+          -1.6930264306999143,
+          1.6838739117594
+        ],
+        [
+          0.18640952688541595,
+          1.7294466665750938
+        ],
+        [
+          0.2611966981637771,
+          -1.715332999251933
+        ],
+        [
+          1.779338059882775,
+          0.015796087803890434
+        ],
+        [
+          -1.7003400815322487,
+          -0.011627297409489857
+        ],
+        [
+          -0.8383539354727157,
+          -1.0051854261895496
+        ],
+        [
+          -0.7771510549236119,
+          0.9165113164142407
+        ],
+        [
+          0.8718489766562052,
+          0.7703108718323284
+        ],
+        [
+          0.9076157259957459,
+          -0.7541530278898338
+        ],
+        [
+          1.080106577151206,
+          1.7355859154813
+        ],
+        [
+          0.04287800189850158,
+          -0.8665913387339376
+        ],
+        [
+          1.9720248426015234,
+          0.8581126431483795
+        ],
+        [
+          1.835266820286106,
+          -0.8412784911613927
+        ],
+        [
+          1.121239262736734,
+          -1.5854220464192785
+        ],
+        [
+          -0.8551266161057186,
+          -0.1420726180804977
+        ],
+        [
+          -1.6786041377842094,
+          0.8358554798679578
+        ],
+        [
+          -1.676713850141843,
+          -0.8874561427165707
+        ],
+        [
+          0.04626311068256438,
+          0.8518216190940994
+        ],
+        [
+          -0.6617699679234809,
+          1.7267182916191635
+        ],
+        [
+          -1.1424407150849452,
+          -1.709367982625504
+        ]
+      ],
+      "radius": 0.6513015755207431,
+      "quantile": 0.99,
+      "max_train_distance": 0.7641935511286333
+    }
+  },
+  "note": {
+    "description": "Meso-band film coefficient between a wall and still water at 1 bar.",
+    "teacher": "validation-only natural convection plus Rohsenow nucleate boiling with a critical flux",
+    "measured": false
+  },
+  "output_transforms": [
+    "exp"
+  ],
+  "metrics_units": "decoded physical output units"
+}

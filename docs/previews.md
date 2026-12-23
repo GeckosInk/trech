@@ -191,6 +191,12 @@ heated in a crucible until the carbonates decompose and soda-lime glass forms.
 
 <img src="../studio/previews/glass_from_sand.gif" width="360" alt="A crucible batch melting into soda-lime glass">
 
+**`glass_tumbler_flame`.** A tempered soda-lime tumbler of water stands on a tripod over a flame until
+a scratch gives way. Its stress, its cracks and its fall follow from the glass's batch and cooling
+([guide](scenarios/glass_tumbler_flame.md)).
+
+<img src="../studio/previews/glass_tumbler_flame.gif" width="360" alt="A tumbler of water shattering over a flame">
+
 **`testscenario_h2o_electrolysis_combustion`.** Electrolysis (2 H₂O → 2 H₂ + O₂) followed by the
 reverse combustion. The scenario declares conserved atom inventories, and `ctx.react` carries
 the integer molecule counts.

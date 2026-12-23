@@ -472,6 +472,16 @@ CAPTURES: List[Capture] = [
                     "produce; nothing schedules",
                     "the changes. Amber = free iodine, blue-black = triiodide-starch. The stir "
                     "bar's spin is representation."), scene=True)),
+    *[Capture(key, key + ".gif", "Glass of water on a flame: " + title,
+              runs=[[key, "glass_tumbler_flame.js", *params]],
+              render=frame_args(key, "--seconds", "8", "--fps", "10", "--orbit", "20", "--elevation", "0.12",
+                                "--colors", "64", *caption(story, "Glass colour shows temperature. Playback slows a millionfold "
+                                                                  "while the cracks run.")))
+      for key, title, params, story in (
+          ("glass_tumbler_flame", "tempered soda-lime glass", (),
+           "The glass is described by its batch and its quench; the engine decides when and how it breaks."),
+          ("glass_tumbler_flame_annealed", "the same glass, cooled slowly", ("--param", 'cooling="annealed"'),
+           "Same batch, shape and flame. Without the quench's stored stress only the base breaks away."))],
     Capture("glass_from_sand", "glass_from_sand.gif",
             "Glass from sand: soda-lime glass forming in a heated crucible",
             runs=[["glass_from_sand", "glass_from_sand.js", "--viz"]],

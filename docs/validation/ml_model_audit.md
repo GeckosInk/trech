@@ -10,20 +10,20 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 
 | Measure | Count |
 | --- | ---: |
-| Models scanned | 59 |
-| Load under engine rules (`structure`) | 59 |
-| Finite on their trained domain | 59 |
+| Models scanned | 66 |
+| Load under engine rules (`structure`) | 66 |
+| Finite on their trained domain | 66 |
 | Failing a static gate | 0 |
-| Trust profile complete / partial / none | 23 / 8 / 28 |
-| Measured hull | 31 |
-| Occupancy histogram | 31 |
-| Joint reference | 23 |
-| Held-out R² | 31 |
-| Per-output measured σ (RMSE) | 31 |
-| Trained scale bands | 31 |
+| Trust profile complete / partial / none | 30 / 8 / 28 |
+| Measured hull | 38 |
+| Occupancy histogram | 38 |
+| Joint reference | 30 |
+| Held-out R² | 38 |
+| Per-output measured σ (RMSE) | 38 |
+| Trained scale bands | 38 |
 | Calibrated prediction interval | 6 |
 | Own holdout R²min below 0 (worse than the mean on some output) | 2 |
-| Labelled `measured:false` (distilled) | 29 |
+| Labelled `measured:false` (distilled) | 36 |
 
 ## Models
 
@@ -70,6 +70,13 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 | `data/glass_furnace_operators_trained/thermal_batch_solid.json` | linear 3→2 | 8 | yes | yes | — | 1.0000 (2211) | yes | yes | false | partial | warn |
 | `data/glass_furnace_operators_trained/thermal_glass.json` | linear 3→1 | 4 | yes | yes | — | 1.0000 (932) | yes | yes | false | partial | warn |
 | `data/glass_furnace_operators_trained/thermal_melt.json` | linear 3→2 | 8 | yes | yes | — | 1.0000 (757) | yes | yes | false | partial | warn |
+| `data/glass_material/glass_elastic.json` | mlp(24x2,silu) 2→2 | 722 | yes | yes | yes | 1.0000 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/glass_expansion.json` | mlp(48x2,silu) 8→1 | 2833 | yes | yes | yes | 1.0000 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/glass_heat_operator.json` | mlp(48x2,silu) 9→2 | 2930 | yes | yes | yes | 0.9998 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/glass_network.json` | mlp(32x2,silu) 8→2 | 1410 | yes | yes | yes | 0.9987 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/glass_viscosity_borosilicate.json` | mlp(32x2,silu) 9→1 | 1409 | yes | yes | yes | 1.0000 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/glass_viscosity_soda_lime.json` | mlp(64x2,silu) 9→1 | 4865 | yes | yes | yes | 1.0000 (4000) | yes | yes | false | complete | pass |
+| `data/glass_material/water_wall_film_operator.json` | mlp(48x2,silu) 2→1 | 2545 | yes | yes | yes | 0.9988 (4000) | yes | yes | false | complete | pass |
 | `data/lava_lamp_cascade/macro_thermofluid_response.json` | linear 6→19 | 133 | — | — | — | — | — | — | — | none | warn |
 | `data/lava_lamp_cascade/nano_material_response.json` | linear 5→6 | 36 | — | — | — | — | — | — | — | none | warn |
 | `data/molecular_series/acetamide.json` | linear 13→10 | 140 | yes | yes | yes | 1.0000 (24) | yes | yes | false | complete | pass |

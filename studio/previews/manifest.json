@@ -1,7 +1,7 @@
 {
   "schema": "trech_media_refresh_v1",
-  "source_identity": "807a4ea5d78bf8abe6613704da6cced956041558f7576287d4db4b6b9e18a60d",
-  "engine_sha256": "475105f2d5999b59c836823b090540fe6e1b59a36ce81dfde89c3cdf95418e08",
+  "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+  "engine_sha256": "a73b81731b0eeeada360570707ae48a7d97b0307c5e6e17b79a995bc52e0538e",
   "classic": {
     "molecular_ethane": {
       "status": "ok",
@@ -994,6 +994,56 @@
       "render_log": "build/media_refresh/20261112_002354_uwkqn_a_/runs/aerodynamics.render.log",
       "source_identity": "807a4ea5d78bf8abe6613704da6cced956041558f7576287d4db4b6b9e18a60d",
       "refresh_session": "build/media_refresh/20261112_002354_uwkqn_a_"
+    },
+    "glass_tumbler_flame": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame.gif",
+          "sha256": "1cf1ae631dfb184c75498d7c556b7e6ffe8aa7ca37ccc2bbf29f6c1be164e114",
+          "bytes": 4272260
+        },
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame.png",
+          "sha256": "118045e8c2826634f5a15555114e6174dc035b5e77b8af49f281ce50e77d2293",
+          "bytes": 254065
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_tumbler_flame",
+          "glass_tumbler_flame.js"
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame.render.log",
+      "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+      "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
+    },
+    "glass_tumbler_flame_annealed": {
+      "status": "ok",
+      "assets": [
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame_annealed.gif",
+          "sha256": "6937c24650754d8c18724f56a56c68ef227dbbca7316c112648604835a71e73c",
+          "bytes": 3070055
+        },
+        {
+          "path": "tools/viz/demos/glass_tumbler_flame_annealed.png",
+          "sha256": "912e3616a54eb3920e2cdbd202a77720b2d459a5efab39c9e04d828be04a232f",
+          "bytes": 243562
+        }
+      ],
+      "source_runs": [
+        [
+          "glass_tumbler_flame_annealed",
+          "glass_tumbler_flame.js",
+          "--param",
+          "cooling=\"annealed\""
+        ]
+      ],
+      "render_log": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame_annealed.render.log",
+      "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+      "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
     }
   },
   "studio": {
@@ -2551,10 +2601,34 @@
       ],
       "source_identity": "807a4ea5d78bf8abe6613704da6cced956041558f7576287d4db4b6b9e18a60d",
       "refresh_session": "build/media_refresh/20261112_002354_uwkqn_a_"
+    },
+    "glass_tumbler_flame": {
+      "status": "ok",
+      "run": "build/media_refresh/20261223_102306_hzz5xd3a/runs/glass_tumbler_flame",
+      "assets": [
+        {
+          "path": "studio/previews/glass_tumbler_flame.png",
+          "sha256": "949cb115378f6cc1eb9a7473219db1f93f24ed54d608529a72de089bb40fc90b",
+          "bytes": 61405
+        },
+        {
+          "path": "studio/previews/glass_tumbler_flame.gif",
+          "sha256": "5cdc5e917de036a0c57508fd4e7196c0728ab934fbf67508b1833e67cb89f4bd",
+          "bytes": 490158
+        },
+        {
+          "path": "studio/previews/glass_tumbler_flame.json",
+          "sha256": "2a5dac464112191c9abdbbb245b6b24e853f37ab51f8836e19214ffb08655422",
+          "bytes": 6458
+        }
+      ],
+      "config_hash": "6b4d44aed23aa15c",
+      "source_identity": "9d76619933dbee7d0ab304196d48cf8bad89007df7788a5bb9a671c9acec4541",
+      "refresh_session": "build/media_refresh/20261223_102306_hzz5xd3a"
     }
   },
   "exclusions": "trech_*.js are libraries; include_error_*.js are intentional failure fixtures; native window screenshots are historical captures and are never synthesized",
-  "data_identity": "4ba731ed3c0769b559f3574c81cafbb6d038f1587d0179e3675fe1c344a10d41",
+  "data_identity": "2d4f3e777ac9ac4406bbd73462b6f18b35e8d3ddc566d86c755bd3becbdb3025",
   "inventory": {
     "classic_capture_keys": [
       "lava_lamp",
@@ -2586,12 +2660,15 @@
       "h2o_cluster",
       "h2o_bulk",
       "diffusion",
+      "freeze_boil",
       "glass_shaken",
       "pascal",
       "osmotic",
       "efflux",
       "electrolysis",
       "briggs_rauscher",
+      "glass_tumbler_flame",
+      "glass_tumbler_flame_annealed",
       "glass_from_sand",
       "beaker",
       "cnt_band",
@@ -2627,11 +2704,15 @@
       "config_stratify",
       "config_stratify_ml",
       "elephants_toothpaste",
+      "gas_compression_heat",
       "geometry_procedural_assembly",
+      "geometry_refusal_guard",
       "glass_from_sand",
       "glass_of_water_shaken",
       "glass_of_water_spectral",
       "glass_of_water_varied",
+      "glass_tumbler_flame",
+      "h2o_bulk_freeze_boil",
       "h2o_bulk_water",
       "h2o_cluster_fluid",
       "h2o_diffusion_temperature",
@@ -2640,6 +2721,7 @@
       "h2o_optics_beam",
       "h2o_single_molecule",
       "hello_world",
+      "hooks_track_ledger",
       "lava_lamp",
       "molecular_01_ethane",
       "molecular_02_ethanol",
@@ -2668,120 +2750,22 @@
       "water_box",
       "water_salt_recipe"
     ],
-    "selection": "all"
+    "selection": [
+      "glass_tumbler_flame"
+    ]
   },
   "renderer_source_sha256": {
-    "tools/viz/demos/render_readme_3d.py": "ef901572024633a4944cbe35b6a5e03832a1a8ac4c45f2750db60f94df849231",
-    "studio/trech_studio/capture.py": "47d865f9c8f9566f421ffd8e4250b67e4364ca6e92f7eb49087719bcbb94b0b8",
-    "scripts/update_experiment_media.py": "bce758cc10299acaa58a6ffa1c678b8fbbd5de5118b44154b2f285fd7ff4aec6"
+    "tools/viz/demos/render_readme_3d.py": "5aa27cb733c6fccdff0cb41452e628df90d10410fd7b5f3089cd207614969521",
+    "studio/trech_studio/capture.py": "67f6567b94c5206e4a745681455d251b3f80d918aab5080fb589d426c985e6c1",
+    "scripts/update_experiment_media.py": "95f5fc34773e9c230f6ae0c45e7ca42952226f1f2bc8fa1a9e2e7999ed17208e"
   },
-  "references": {
-    "viz_refraction": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/studio_viz_refraction_demo",
-      "assets": [
-        {
-          "path": "studio/tests/reference/viz_refraction.gif",
-          "sha256": "bfb3e437275064766045efa45f3aa4c47b75fdac52a03bfaafe34d56934beeb7",
-          "bytes": 448097
-        },
-        {
-          "path": "studio/tests/reference/viz_refraction.json",
-          "sha256": "596aee15d3241c4dbd863d3f39bb0541807f8c0651299386c4526ae673f52da8",
-          "bytes": 4584
-        }
-      ]
-    },
-    "validation_gow": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/studio_validation_glass_of_water",
-      "assets": [
-        {
-          "path": "studio/tests/reference/validation_gow.gif",
-          "sha256": "ed358e557060051ead6e4e782fba417808926d146261e6b787a2d076572cdaa9",
-          "bytes": 429627
-        },
-        {
-          "path": "studio/tests/reference/validation_gow.json",
-          "sha256": "74589fc41c7eef2df4df6cb4e9cc53c59dadf3327d11981fdc3fd0f4a53d6045",
-          "bytes": 4732
-        }
-      ]
-    },
-    "glass_shaken": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/glass_shaken",
-      "assets": [
-        {
-          "path": "studio/tests/reference/glass_shaken.gif",
-          "sha256": "7012b73cb8a724d9f51a980d1a6616b2f5b267d17c560e2686e3ef8ada4e5c6d",
-          "bytes": 352268
-        },
-        {
-          "path": "studio/tests/reference/glass_shaken.json",
-          "sha256": "01874b0f505b57b0ea3b3c78b39dcc9fd5dfaf506a76111835eb229af9641589",
-          "bytes": 5540
-        }
-      ]
-    },
-    "beaker_water_pentane": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/studio_beaker_water_n_pentane_studio",
-      "assets": [
-        {
-          "path": "studio/tests/reference/beaker_water_pentane.gif",
-          "sha256": "1d89594988c3a2e2f9f9c945f77d48c244a06b1428869dd7997d4ff61555e62b",
-          "bytes": 283138
-        },
-        {
-          "path": "studio/tests/reference/beaker_water_pentane.json",
-          "sha256": "9e8d89cb0f024d50e0059afd9570d545b0b65a522b405acb9b5eb796b3c07711",
-          "bytes": 6123
-        }
-      ]
-    },
-    "lava_lamp": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/lava_lamp",
-      "assets": [
-        {
-          "path": "studio/tests/reference/lava_lamp.gif",
-          "sha256": "030c3e8c24e398908be4cfda6488d24adbec5c6d080f29a15662c633e2280fe2",
-          "bytes": 398257
-        },
-        {
-          "path": "studio/tests/reference/lava_lamp.json",
-          "sha256": "b7aa9dae2229eee8175d8ecb3d61258c77fd29d50d5ef1565d85cf79396ef04f",
-          "bytes": 6445
-        }
-      ]
-    },
-    "aerodynamics": {
-      "status": "ok",
-      "run": "build/media_refresh/20261112_002354_uwkqn_a_/runs/aerodynamics",
-      "assets": [
-        {
-          "path": "studio/tests/reference/aerodynamics.gif",
-          "sha256": "2cce34506219dc7b36adb13f2c7450b4c9aeb4ac0fcfa8de6cd90c93719f1aca",
-          "bytes": 108703
-        },
-        {
-          "path": "studio/tests/reference/aerodynamics.json",
-          "sha256": "fde1fc92100408c674dbd4f3e9813ba36ee341cab36c4ac85d1344a1419e2ef1",
-          "bytes": 6301
-        }
-      ]
-    }
-  },
+  "references": {},
   "summary": {
     "classic": {
-      "ok": 40
+      "ok": 2
     },
     "studio": {
-      "blocked_missing_interface_data": 1,
-      "blocked_no_models": 1,
-      "ok": 47,
-      "static_geometry": 19
+      "ok": 1
     }
   }
 }

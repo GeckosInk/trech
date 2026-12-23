@@ -137,6 +137,21 @@ recorded batch, melt and glass cells.
 [Studio replay](studio/previews/glass_from_sand.gif) ·
 [Furnace model validation and held-out deployment](docs/inference/multiscale_domain_study.md#glass-furnace-campaign-learn-freeze-deploy-at-held-out-temperatures)
 
+### Declared objects · A glass of water on a flame
+
+Declare a tumbler by its shape, its batch of raw materials and how fast it was cooled.
+Learned models lift the glass's properties from the composition Geant4 reports, and the
+engine follows the object: the stress its cooling locked in, the flame, the crack and the
+falling pieces. Nothing in the scenario says when it breaks. The same tumbler shatters when
+quenched, loses its base when cooled slowly and survives when made of borosilicate. The
+property models are distilled from published formulas, and no measured break is compared yet.
+
+![A tempered tumbler of water shatters on a flame, with charts of stress, temperature and energy](tools/viz/demos/glass_tumbler_flame.gif)
+
+[`glass_tumbler_flame`](examples/scenarios/glass_tumbler_flame/glass_tumbler_flame.js) ·
+[Studio replay](studio/previews/glass_tumbler_flame.gif) ·
+[Guide, checks and limits](docs/scenarios/glass_tumbler_flame.md)
+
 ### Polyurethane foam · Expansion and curing
 
 A reduced foaming model follows a mixture as it expands and cures. Geant4 material

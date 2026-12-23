@@ -13,6 +13,7 @@ configuration comes from `TRECH_CONFIG`. For examples and the records written by
 | Read Geant4 facts or keep scenario state | [Context object](#context-object) |
 | Predict a named quantity or chain across bands | [`ctx.predict`](#ctxpredict) · [`ctx.cascade`](#ctxcascade) |
 | Advance state, inventories or interactions | [`ctx.evolve`](#ctxevolve) · [`ctx.react`](#ctxreact) · [`ctx.interact`](#ctxinteract) |
+| Make, heat and break a solid object | [`ctx.evolveSolid`](#ctxevolvesolid) |
 | Lift a population or discover response laws | [`ctx.lift`](#ctxlift) · [`ctx.detectDomains`](#ctxdetectdomains) · [`ctx.learnDomains`](#ctxlearndomains) |
 | Grade field methods or inspect operators | [`ctx.evolveField`](#engine-field-evolution) · [`ctx.operatorCatalog`](#read-only-operator-catalog) |
 | Interpret coverage or carry selection evidence across runs | [Trust profile](#per-stage-trust-profile-low-confidence-flags-carried-with-the-model) · [Arbitration state](#arbitration-state) |
@@ -1015,6 +1016,65 @@ load. Changing either after startup requires a restart.
   uses pair operators for conduction, with domain routing as the default.
   The [inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#furnace-pair-conduction-routed-by-domain-2026-11-20)
   records evidence for those pair laws.
+
+### `ctx.evolveSolid`
+
+`ctx.evolveSolid({name, dt_s, ...})` follows one declared solid body through heating, residual
+stress, cracking and falling apart. The scenario declares the body and what surrounds it. The engine
+decides from the body's own state which stage it is in and when that changes; a scenario cannot ask
+for a break. The method names no material or object, uses no inference and no random numbers, and so
+runs in strict mode too. The usual way in is
+[`js/trech_cad.js`](../../js/trech_cad.js) with a material such as
+[`js/trech_glass.js`](../../js/trech_glass.js), whose property models need predictive mode
+([worked example](../scenarios/glass_tumbler_flame.md)).
+
+| Phase | What the engine advances | It ends when |
+| --- | --- | --- |
+| `intact` | heat conduction, stress relaxation where the material is soft, static thermal stress | the pull at a surface flaw reaches that flaw's strength |
+| `fracturing` | the moving, cracking body in explicit time steps | no crack has grown for the time a shear wave needs to cross the body |
+| `debris` | rigid pieces and the liquid the body held, under gravity, on the declared supports | the scenario stops looking |
+
+The first call with a new `name` creates the body. These fields are read then and ignored later:
+
+| Field | Meaning |
+| --- | --- |
+| `body` | `{vertices_mm: [[x,y,z]], tetrahedra: [[a,b,c,d]], surfaces: {name: [[a,b,c]]}}`: elements of positive volume that share whole faces, and named parts of the boundary with outward triangles |
+| `properties` | `young_modulus_gpa`, `poisson_ratio`, `density_g_cm3`, `expansion_per_k`, `toughness_mpa_sqrt_m`; `conductivity_w_mk` and `heat_capacity_j_kgk` as a number or `{temperature_k: [], value: []}`; optional `log10_viscosity_pa_s` in the same form (left out: elastic at every temperature), `branching_ratio` (2: stress intensity over toughness from which a running crack may fork) and `crack_speed_fraction` (0.5 of the Rayleigh wave speed) |
+| `temperature_k` | the uniform, stress-free start |
+| `flaw_depth_um` | depth of the worst surface scratch per vertex, 0 for none; only flawed vertices can start a crack. May be passed again while the body is intact, for example once a finished object has been handled |
+| `gravity_m_s2`, `friction`, `supports` | supports are `{shape: "plane", point_mm, axis}` or `{shape: "ring", point_mm, axis, inner_mm, outer_mm, height_mm}` |
+| `liquid` | `{positions_mm, spacing_mm, density_g_cm3}`: parcels the body holds, at rest until it breaks |
+
+Every call takes:
+
+- `dt_s`: seconds to advance, or `{intact, fracturing, debris}` so that one call serves every phase.
+  `0` looks without advancing. A crack crosses a drinking glass in about 0.1 ms, so use microseconds
+  while it is fracturing.
+- `exchanges` (while intact): `[{surface, film_w_m2k, ambient_k}]`, each value one number or one per
+  body vertex. The heat into a vertex is film × area × (ambient − temperature), solved implicitly.
+- `report`: any of `"surface"` (`vertices_mm`, `faces`, `crack` flags, `temperature_k`,
+  `principal_stress_mpa`), `"liquid"` (`liquid_mm`) and `"vertices"` (per body vertex `temperature_k`,
+  `principal_stress_mpa`, `least_principal_stress_mpa`).
+
+It returns `phase`, `phase_changed`, `advanced_s` and `time_s`. While intact it adds `heat_in_j` (one
+value per exchange), `stored_j`, `temperature_min_k`, `temperature_max_k`, `principal_stress_mpa` and
+`weakest_mm` for the weakest flaw, `failure_index` (pull over strength; the body cracks at 1) and
+`relaxed_fraction`. After the break it adds:
+
+- `failure`: `position_mm`, `stress_mpa` and `strength_mpa` of the flaw that failed;
+- `fracture`: `time_s`, `cuts`, `cracks_started`, `pieces`, `crack_area_cm2`, `max_speed_m_s` and the
+  energy balance `stored_j = elastic_j + kinetic_j + cohesion_j + contact_j + damping_j`. `cohesion_j`
+  is the work the opening cracks took, `contact_j` what crack faces lost by closing on each other and
+  `damping_j` the ringing at mesh scale that the method damps. `surface_j` is what toughness times
+  crack area would ask for, for comparison;
+- `pieces`, `largest_piece` (share of the mass) and `debris` (`time_s`, `kinetic_j`), once it has come
+  apart.
+
+A wrong declaration or an impossible request throws with the name of the offending field. The state
+lives for the run, so use `run.threads: 1`. Choose steps with care: stress relaxation near the glass
+transition needs steps of about 2 K (`trech_cad.js` does this), and a film coefficient that depends
+steeply on the wall temperature, such as boiling, must be linearised by the caller (the tumbler shows
+how). [Method and limits](../../AGENTS/engine/solids/AGENTS.md)
 
 ### `ctx.detectDomains`
 

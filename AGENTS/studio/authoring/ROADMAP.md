@@ -12,7 +12,7 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 [implementation route](../../ROADMAP.md#implementation-route). When an item lands, delete it here, add a
 dated record below, and queue its residuals in the same change.
 
-- **P2** · R6 · All-scenario render parity: moving apparatus meshes, scalar colour bars, chart/text overlays, simultaneous streams and an all-family capture matrix. ([detail](#js-process-editing-and-comparison-scenarios-2026-10-30))
+- **P2** · R6 · All-scenario render parity (moving apparatus landed 2026-12-23): scalar colour bars, chart/text overlays, simultaneous streams and an all-family capture matrix. ([detail](#js-process-editing-and-comparison-scenarios-2026-10-30))
 - **P2** · R6 · Transform gizmos (translate/rotate/scale) on the selected volume. ([detail](#milestone-2--real-time-scenario-editing))
 - **P3** · R6 · Per-field diagnostics cover geometry substitutions and ignored keys only: a draft edit is not re-checked before it runs (a `trech inspect` pass on Apply could report unknown keys and materials live), and run-level records (hook failures, precision refusals) have no field to land on. ([detail](#milestone-2--real-time-scenario-editing))
 - **P2** · R6 · Callback-bearing scene round-trip: reconstruct typed declarations (`TRECH_VALUE`), companions and callback source so a run that registered hooks can be exported; `scene_to_config` still refuses `hooks.registered`. ([detail](#milestone-2--real-time-scenario-editing))
@@ -91,7 +91,7 @@ reinitialization stays a [runtime P1](../../engine/runtime/ROADMAP.md#priority-q
   `show_geant4_scene:false` to hide unrelated transport probes without changing their physics.
   Precision/capture metadata reports scene visibility. NaCl and Euler-airflow comparison
   scenarios use existing frame/sphere/vector playback and normal output inspection.
-- [ ] All-scenario render parity remains incomplete: moving apparatus meshes, legends/scalar colour bars, chart/text overlays and simultaneous streams need
+- [ ] All-scenario render parity remains incomplete (moving apparatus landed 2026-12-23): legends/scalar colour bars, chart/text overlays and simultaneous streams need
   generic implementations plus an all-family engine/capture matrix. The stream selector
   chooses one recorded stream; it does not composite them or implement those missing families.
 - [x] JS source draft guard: dirty markers cover visible and dormant root/include drafts;

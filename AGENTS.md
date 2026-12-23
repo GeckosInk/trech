@@ -11,7 +11,7 @@ Cross-component tasks follow each affected branch. [The full tree index](AGENTS/
 
 | Work area | Context and source ownership | Plan and gaps |
 | --- | --- | --- |
-| Engine: core, JS host, inference, operators, Geant4, precision, lattice methods, field-evolution arbitration and optional Lean formal laws | [Engine handbook](AGENTS/engine/AGENTS.md) | [Engine roadmap](AGENTS/engine/ROADMAP.md) |
+| Engine: core, JS host, inference, operators, Geant4, precision, lattice methods, field-evolution arbitration, solid bodies and optional Lean formal laws | [Engine handbook](AGENTS/engine/AGENTS.md) | [Engine roadmap](AGENTS/engine/ROADMAP.md) |
 | Scenarios: bundles, processes, chemistry, fluids, CNT, MRI | [Scenario handbook](AGENTS/scenarios/AGENTS.md) | [Scenario roadmap](AGENTS/scenarios/ROADMAP.md) |
 | Studio: layers, panels, engine bridge, rendering, editing, export | [Studio handbook](AGENTS/studio/AGENTS.md) | [Studio roadmap](AGENTS/studio/ROADMAP.md) |
 | Tools: builds/dependencies, training/data, media, validation | [Tooling handbook](AGENTS/tooling/AGENTS.md) | [Tooling roadmap](AGENTS/tooling/ROADMAP.md) |
@@ -115,7 +115,9 @@ physics engine**. A `predictive`-mode inferred result is never a strict Geant4 t
 > `ctx.learnDomains` (online emergence of response domains with per-domain learned laws), and
 > `FieldEvolution` + `ctx.evolveField` (engine-owned methods for a continuum field, declared today only by
 > validation companions, the
-> best one chosen per context domain by prequential error). This callout is deliberately
+> best one chosen per context domain by prequential error), and `SolidProcess` + `ctx.evolveSolid`
+> (the inverse direction: a declared object of a declared material that behaves as its small scale
+> says, up to its breaking). This callout is deliberately
 > redundant with those sections so
 > the thesis survives even if one place is trimmed — keep it.
 

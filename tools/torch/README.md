@@ -323,6 +323,33 @@ PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/distill_gas_comp
 
 `--only <name>` retrains one; the work tree is `build/dev/gas_compression_teachers`.
 
+## Glass property distillation
+
+`distill_glass_operators.py` trains the seven models in `data/glass_material/` that
+[`js/trech_glass.js`](../../js/trech_glass.js) and
+[`glass_tumbler_flame`](../../docs/scenarios/glass_tumbler_flame.md) load. Every glass model takes the
+element number densities (atoms/nm³) that Geant4 reports for the declared composition. The teachers are
+published formulas, so each model says `measured:false` and names its teacher. The errors below are against
+the teacher on 4,000 independent draws (16,000 train each model), not against measurements:
+
+| Model | Predicts | Teacher | Holdout MAE |
+| --- | --- | --- | --- |
+| `glass_network` (nano) | ion packing, bond energy density | Makishima–Mackenzie sums | 7·10⁻⁵, 0.024 kJ/cm³ |
+| `glass_elastic` (micro) | Young's modulus, Poisson's ratio | Makishima–Mackenzie | 0.018 GPa, 5·10⁻⁵ |
+| `glass_expansion` (micro) | linear expansion | Appen's additive factors | 0.013 ppm/K |
+| `glass_heat_operator` (micro) | conductivity, heat capacity at T | Cahill–Pohl minimum, Richet | 4·10⁻⁴ W/mK, 0.67 J/kgK |
+| `glass_viscosity_soda_lime` (micro) | log₁₀ viscosity at T | Lakatos 1972 | 0.016 |
+| `glass_viscosity_borosilicate` (micro) | log₁₀ viscosity at T | measured curve of borosilicate 3.3 | 0.018 |
+| `water_wall_film_operator` (meso) | wall-to-water film coefficient | turbulent convection, Rohsenow boiling | 93 W/m²K |
+
+The stiffness formula reads low on measured glasses (−14 % on container glass) and is not adjusted.
+
+```bash
+PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/distill_glass_operators.py
+```
+
+The work tree is `build/dev/glass_teachers`.
+
 ## Geant4 experiment planner
 
 `trech-plan-geant4-experiments` is the active-learning half of the loop: it

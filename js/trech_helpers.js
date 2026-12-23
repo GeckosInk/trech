@@ -443,7 +443,10 @@ globalThis.TRECH_HELPERS = (function() {
     // o: { physicalTimeS, playbackTimeS?, timeScale?, phase?, lengthUnit? ("mm"), upAxis? ("z"),
     //      positions: [[x,y,z]|{x,y,z}], colors: [[r,g,b,a]], radii?, bonds?, vectors?,
     //      apparatus?, legend?, hud?, counts?, motionScope, digits?,
-    //      samples?, charts?, curves?, labels?, grid? }
+    //      samples?, charts?, curves?, labels?, grid?, showGeant4Scene?, viewBounds?, camera? }
+    // viewBounds {min, max}: the region a viewer should frame, for scenes that throw things far out.
+    // camera {yawDeg, pitchDeg}: where a viewer starts looking from.
+    // showGeant4Scene false: the frame redraws the scene's volumes itself, moved or broken.
     // samples: {name: number} observables of this frame; charts: side-panel declarations
     // (usually on the first frame only); curves: per-frame curve snapshots for a chart; labels:
     // [{position, text, color_rgba}] 3D text; grid: a solver cell grid with class ids.
@@ -481,6 +484,9 @@ globalThis.TRECH_HELPERS = (function() {
                                                 color_rgba: l.color_rgba || [1, 1, 1, 1] }));
       }
       if (o.grid) payload.grid = o.grid;
+      if (o.showGeant4Scene === false) payload.show_geant4_scene = false;
+      if (o.viewBounds) payload.view_bounds = { min: point(o.viewBounds.min, digits), max: point(o.viewBounds.max, digits) };
+      if (o.camera) payload.render_camera = { yaw_deg: o.camera.yawDeg, pitch_deg: o.camera.pitchDeg };
       payload.representation_override = {
         colors: "display palette (representation only)",
         radii: o.radii ? "display radii (representation only)" : undefined,

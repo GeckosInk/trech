@@ -469,6 +469,14 @@
    "physics_status": "configuration_or_transport",
    "validation": "pass"
   },
+  "glass_tumbler_flame": {
+   "cases": [],
+   "entry": "examples/scenarios/glass_tumbler_flame/glass_tumbler_flame.js",
+   "families": [],
+   "grade": "C",
+   "physics_status": "operator_partial",
+   "validation": "unvalidated"
+  },
   "h2o_bulk_freeze_boil": {
    "cases": [],
    "entry": "examples/scenarios/h2o_bulk_freeze_boil/h2o_bulk_freeze_boil.js",

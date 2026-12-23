@@ -84,6 +84,17 @@ add_executable(test_shallow_water test_shallow_water.cpp)
 target_link_libraries(test_shallow_water PRIVATE trech_core)
 add_test(NAME trech_shallow_water COMMAND test_shallow_water)
 
+add_executable(test_brittle_solid test_brittle_solid.cpp)
+target_link_libraries(test_brittle_solid PRIVATE trech_core)
+# One entry per group, so they run in parallel.
+foreach(group IN ITEMS statics tempered annealed contract)
+  add_test(NAME trech_brittle_solid_${group} COMMAND test_brittle_solid ${group})
+endforeach()
+
+add_executable(test_debris_dynamics test_debris_dynamics.cpp)
+target_link_libraries(test_debris_dynamics PRIVATE trech_core)
+add_test(NAME trech_debris_dynamics COMMAND test_debris_dynamics)
+
 add_executable(test_field_evolution test_field_evolution.cpp)
 target_link_libraries(test_field_evolution PRIVATE trech_ml)
 # Split so the slow groups run in parallel: core cases 1-4, held walls (6), cross-run state (5),
@@ -469,6 +480,13 @@ if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_hook_failure_exit.py"
       "$<TARGET_FILE:trech>")
   set_tests_properties(trech_hook_failure_exit PROPERTIES TIMEOUT 400)
+endif()
+# A plate of glass described by its batch and cooling: chemistry, tempering, refusals, repeatability.
+if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
+  add_test(NAME trech_glass_solid
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_glass_solid.py"
+      "$<TARGET_FILE:trech>")
+  set_tests_properties(trech_glass_solid PROPERTIES TIMEOUT 400)
 endif()
 # An unknown beam particle exits 1 instead of silently running electrons (serial and MT).
 if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
