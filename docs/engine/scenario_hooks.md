@@ -162,9 +162,12 @@ choice is statistical); strict mode returns `null`. The arbiter persists across 
   engine's current field are not carried: they restart from the declared values. Where every
   candidate's restored error law is remote from the context (a regime the earlier run never
   reached), the cell is *unseen*. The restored arbiter then takes the method with the lowest
-  error at that cell over the last graded interval, or the median prior where none is known, and
-  the summary reports `unseen_context_share` (stated in Lean as `Trech.Methods.Unseen` and
-  `Trech.Methods.LastError`, see [formal laws](formal_laws.md)). `options.record_arbitration: true`
+  error at that cell over the last graded interval. Where none is known, it takes its leader if
+  that method beat the candidates' median over the whole learning run, and the median otherwise
+  ([why](field_evolution.md#where-no-error-is-known-the-leader-if-it-earned-it)). The summary
+  reports `unseen_context_share` and `unseen_leader_selection_share` (stated in Lean as
+  `Trech.Methods.Unseen`, `Trech.Methods.LastError` and `Trech.Methods.Transfer`, see
+  [formal laws](formal_laws.md)). `options.record_arbitration: true`
   (since 2026-12-23) adds `arbitration_record` to every result: the arbiter's exact input batch
   and choice, for offline replay. It changes no prediction or selection. `options.record_transitions: true` (since
   2026-12-05) makes every later call return its training rows for an offline field surrogate

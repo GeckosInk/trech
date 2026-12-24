@@ -10,9 +10,9 @@ Read the root principles and the parent handbook first; then open only the subca
 ([`formal/laws.json`](../../../formal/laws.json)) are Compton kinematics, the Compton relation
 from four-momentum conservation, the energy balance of a recorded step, Beer–Lambert attenuation, lattice mass conservation, the flow lattice's Guo body force, its moving walls, the convective coupling's mean-reference buoyancy and its step order, the lattice's stop on a nonphysical cell, the moment tables of its four velocity sets, its relaxation rates, the field methods' timestep choice and overlap projection, the neighbour-set operator's pair conservation, scalar-lattice conservation, the scalar lattice's Dirichlet walls, its relaxation source and its advection flux, `ctx.react` step
 probabilities, declared count conservation and the detailed balance of its `log_balance` channels (`Trech.Methods.DetailedBalance`), the running moments behind the statistical stop (`Trech.Methods.Welford`), antisymmetric `ctx.interact` exchange, its capacity-weighted form and its bound-keeping limiter, the bounded explicit step of `ctx.evolve` and `ctx.interact`, the order independence of set networks, the coverage of `ctx.lift`'s absent slots, learned models' `exp`/`sigmoid` output transforms, `ctx.lift` group assembly, its recursion to any depth and its lineage flags, the domain learner's split score, the
-method arbiter's proper squared score, its decayed prequential scores, its policy gate, its frozen deployment (`Trech.Methods.Frozen`), its unseen rule for restored laws (`Trech.Methods.Unseen`) its choice by last errors (`Trech.Methods.LastError`), its two readings of those errors (`Trech.Methods.ErrorReading`) and the start of its evidence (`Trech.Methods.EvidenceStart`), stage order inside a `ctx.evolve` band, `ctx.learnDomains` routing and its `withhold_extrapolated` gate, the registration order of `ctx.cascade`, the pruned joint-coverage scan of learned models, their per-feature domain verdict and occupancy bin, and the reaction-enthalpy accounting of process bindings (`Trech.Methods.ReactionEnergy`, classic side in `js/trech_process_operators.js`). Their classic C++/JS code is
+method arbiter's proper squared score, its decayed prequential scores, its policy gate, its frozen deployment (`Trech.Methods.Frozen`), its unseen rule for restored laws (`Trech.Methods.Unseen`) its choice by last errors (`Trech.Methods.LastError`), its trust in a leader on unseen elements (`Trech.Methods.Transfer`), its two readings of those errors (`Trech.Methods.ErrorReading`) and the start of its evidence (`Trech.Methods.EvidenceStart`), stage order inside a `ctx.evolve` band, `ctx.learnDomains` routing and its `withhold_extrapolated` gate, the registration order of `ctx.cascade`, the pruned joint-coverage scan of learned models, their per-feature domain verdict and occupancy bin, and the reaction-enthalpy accounting of process bindings (`Trech.Methods.ReactionEnergy`, classic side in `js/trech_process_operators.js`). Their classic C++/JS code is
 checked against each Lean statement by `trech_formal_laws`, and the pair links by
-`trech_formal_law_pairs` (both in the normal suite, no Lean needed). The 390 Lean theorems
+`trech_formal_law_pairs` (both in the normal suite, no Lean needed). The 405 Lean theorems
 compile with Lean `v4.37.0-rc2` and Mathlib `f32678fb` and depend only on the standard
 axioms (`propext`, `Classical.choice`, `Quot.sound`), checked by the opt-in
 `trech_formal_lean_build`. The count proof uses mathematical integers. The exchange proof uses
@@ -245,7 +245,7 @@ conservation, exponential attenuation from a constant interaction rate, energy c
   per-call state that influences selection (a cache, a counter, a time-dependent policy) breaks
   `frozen.call_alone`; keep it out of the frozen path or update the pair.
 - **A restored arbiter's unseen elements take the prior under every policy, unless last errors
-  are known there.** `unseen` in `MethodArbiter::step` sets both the leader choice and the learned
+  are known there or the leader earned trust (`Trech.Methods.Transfer`, below).** `unseen` in `MethodArbiter::step` sets both the leader choice and the learned
   choice to the lower median, so hysteresis and the policy gate cannot move it
   (`Trech.Methods.Unseen`, 2026-12-16; `unseenPriorPairs`). Since 2026-12-23 a caller that supplies
   the methods' errors of the last interval (`MethodArbiterBatch::lastError`) decides the element
@@ -254,9 +254,16 @@ conservation, exponential attenuation from a constant interaction rate, energy c
   `unseen.lower_median`, `unseen.fresh_choice` or `unseen.needs_restore`. The law covers the
   arbiter only: under `ctx.evolveField` the frozen methods still step the field, so their
   predictions depend on earlier calls.
+- **A leader is trusted on unseen elements by the whole learned run, never by its recent part.**
+  `Trech.Methods.Transfer` (2026-12-24, `transferPairs`): `arbiterTrustsLeaderUnseen` is the policy
+  gate with the median prior in the leader's place, on the undecayed `versus_prior` sums in the
+  exported state. Only ranking, non-frozen graded calls add to them. Adding forgetting breaks
+  `transfer.order_free`; updating them in a frozen run breaks the frozen law. `by_leader` marks the
+  decided elements. The drift bound is a hypothesis about the new contexts, not a result: do not
+  write that the rule is safe outside the learned support.
 - **Last errors decide where the leader abstains or the element is unseen.**
   `Trech.Methods.LastError` (2026-12-23): the predicting method with the lowest error at that
-  element over the last interval, whatever the policy; then the prior (unseen) or the lowest
+  element over the last interval, whatever the policy; then a trusted leader or the prior (unseen) or the lowest
   predicted error among near laws (restored, seen); then the leader order. `lastError` is an input
   of the call, like the context, so the frozen law still holds. Never fill it from the call's own
   reference. `last_error.leader_predicts` fails if the rule reaches an element the leader predicts.

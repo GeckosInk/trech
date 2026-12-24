@@ -3115,10 +3115,10 @@ int recordedArbitrationMode(const char* emitsPath, const char* statePath, const 
   if (records.empty()) throw std::runtime_error(std::string("no arbitration record in ") + emitsPath);
   const auto outcome = recorded_arbitration::check(records, state);
   std::printf("recorded arbitration: %zu calls, %zu elements, %zu unseen, %zu learned, %zu abstentions; policy %s, leader %s; "
-              "decided by own errors %zu (mean reading in use on %zu calls), by near laws %zu, by the prior %zu; a learning restore "
+              "decided by own errors %zu (mean reading in use on %zu calls), by near laws %zu, by a trusted leader %zu, by the prior %zu; a learning restore "
               "would choose differently on %zu elements\n",
               outcome.calls, outcome.elements, outcome.unseen, outcome.learned, outcome.abstentions, outcome.policy.c_str(),
-              outcome.leader.c_str(), outcome.byLastError, outcome.meanCalls, outcome.byNearLaw, outcome.prior, outcome.learningDiverges);
+              outcome.leader.c_str(), outcome.byLastError, outcome.meanCalls, outcome.byNearLaw, outcome.byLeader, outcome.prior, outcome.learningDiverges);
   nlohmann::json checks = nlohmann::json::array();
   for (const auto& c : outcome.checks) { expect(c); checks.push_back(c.toJson()); }
   if (reportPath) {
@@ -3126,7 +3126,7 @@ int recordedArbitrationMode(const char* emitsPath, const char* statePath, const 
     report << nlohmann::json{{"format", "trech_recorded_arbitration_v1"}, {"passed", failures == 0}, {"calls", outcome.calls},
                              {"elements", outcome.elements}, {"unseen", outcome.unseen}, {"learned", outcome.learned},
                              {"abstentions", outcome.abstentions}, {"by_last_error", outcome.byLastError},
-                             {"mean_reading_calls", outcome.meanCalls}, {"by_near_law", outcome.byNearLaw}, {"by_prior", outcome.prior}, {"policy", outcome.policy}, {"leader", outcome.leader},
+                             {"mean_reading_calls", outcome.meanCalls}, {"by_near_law", outcome.byNearLaw}, {"by_leader", outcome.byLeader}, {"by_prior", outcome.prior}, {"policy", outcome.policy}, {"leader", outcome.leader},
                              {"learning_restore_differs", outcome.learningDiverges}, {"checks", checks}}.dump(2) << "\n";
     if (!report) throw std::runtime_error(std::string("cannot write ") + reportPath);
   }
@@ -3189,12 +3189,12 @@ int recordedRivalsMode(const char* emitsPath, const char* statePath, const char*
         }
       if (!arbiter) throw std::runtime_error("the state does not hold the rival set " + key);
       const auto o = recorded_arbitration::check(records, *arbiter);
-      std::printf("recorded rivals %s: deployed frozen over %zu calls, %zu elements, %zu unseen, %zu learned; policy %s, leader %s; "
+      std::printf("recorded rivals %s: deployed frozen over %zu calls, %zu elements, %zu unseen (a trusted leader on %zu, the prior on %zu), %zu learned; policy %s, leader %s; "
                   "a learning restore would choose differently on %zu elements\n",
-                  key.c_str(), o.calls, o.elements, o.unseen, o.learned, o.policy.c_str(), o.leader.c_str(), o.learningDiverges);
+                  key.c_str(), o.calls, o.elements, o.unseen, o.byLeader, o.prior, o.learned, o.policy.c_str(), o.leader.c_str(), o.learningDiverges);
       keep(o.checks);
       entry = {{"calls", o.calls}, {"elements", o.elements}, {"unseen", o.unseen}, {"learned", o.learned},
-               {"abstentions", o.abstentions}, {"by_near_law", o.byNearLaw}, {"by_prior", o.prior},
+               {"abstentions", o.abstentions}, {"by_near_law", o.byNearLaw}, {"by_leader", o.byLeader}, {"by_prior", o.prior},
                {"policy", o.policy}, {"leader", o.leader}, {"learning_restore_differs", o.learningDiverges}};
     }
     entry["checks"] = checks;
@@ -4288,7 +4288,10 @@ void unseenPriorPairs() {
   // and the same as an arbiter with no evidence on that batch (choice_unseen_fresh), for the
   // frozen and the learning restore alike. The trained arbiter itself (not restored) flags
   // nothing unseen (unseen_needs_restore); on those elements it keeps choosing by its remote
-  // laws, so its choices differ from the prior (negative control, rule_changes_choice).
+  // laws, so its choices differ from the prior (negative control, rule_changes_choice). The state is
+  // stripped of its comparison with the prior, as one saved before 2026-12-24, so no leader is
+  // trusted (Trech.Methods.Transfer, transferPairs); elements the learning restore comes to trust
+  // its leader on are left out.
   trech::ml::MethodArbiterOptions o;
   o.methods = {"left", "mid", "right"};
   o.features = {"x"};
@@ -4317,7 +4320,8 @@ void unseenPriorPairs() {
   };
   trech::ml::MethodArbiter trainer(o);
   for (int call = 0; call < 50; ++call) trainer.step(batchOf(call, 1.0, false, false));
-  const auto restored = trainer.exportState();
+  auto restored = trainer.exportState();
+  restored.erase("versus_prior");
   auto frozen = trech::ml::MethodArbiter::fromState(restored, true);
   auto learning = trech::ml::MethodArbiter::fromState(restored, false);
   // The lower median of the distinct finite predictions, the first method among equal values.
@@ -4343,7 +4347,7 @@ void unseenPriorPairs() {
     for (std::size_t e = 0; e < n; ++e) {
       trainerUnseen.push_back(static_cast<double>(rt.unseen[e]));
       for (const auto* r : {&rf, &rl}) {
-        if (!r->unseen[e]) continue;
+        if (!r->unseen[e] || r->byLeader[e]) continue;
         (r == &rf ? unseenFrozen : unseenLearning) += 1;
         if (b.features[e] <= 1.0) ++unseenInSupport;
         medianGot.push_back(static_cast<double>(r->selection[e]));
@@ -4374,6 +4378,126 @@ void unseenPriorPairs() {
                                 std::vector<double>(trainerUnseen.size(), 0.0), 0.0, 0.0));
   expect(formal::checkAgreement("unseen.rule_negative_control", "Trech.Methods.Unseen.rule_changes_choice", trainerGot,
                                 trainerWant, 0.0, 0.0),
+         false);
+}
+
+void transferPairs() {
+  // Trech.Methods.Transfer on the classic MethodArbiter. Three methods on x in [0, 1]: "steady" keeps
+  // one small error, "swing" is right on one side of x = 0.5 and wrong on the other, "wide" is always
+  // rough; both err downwards, so where both are off their median is off too. Two histories are learned and deployed frozen on x reaching 1.6, where "steady" abstains on
+  // part of the calls:
+  //  - trusted: steady leads and beat the median over the run, so it decides the unseen elements;
+  //  - recent: "swing" is far off for 40 calls and the best for the last 10. It leads (recent calls
+  //    weigh most) but lost to the median over the run, so unseen elements keep the median.
+  // Checked: the gate against its definition on random inputs with NaNs; the choice on every unseen
+  // element, with trust and leader order recomputed here from the exported state; the sums behind
+  // that trust against the batches, in the order learned and shuffled (total_perm); on the learned
+  // evidence the pick's total never above the prior's; the drift bound on the deployment. Negative
+  // control: a state without the comparison keeps the median where the full one takes the leader.
+  std::uint64_t state = 0x9E3779B97F4A7C15ULL;
+  auto noise = [&]() {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return 2.0 * (static_cast<double>(state >> 11) / 9007199254740992.0) - 1.0;
+  };
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<double> gateGot, gateWant;
+  for (int i = 0; i < 4000; ++i) {
+    const double calls = std::floor(4.0 * std::abs(noise())), score = i % 17 == 0 ? nan : noise();
+    const double prior = i % 19 == 0 ? nan : std::abs(noise()), leader = i % 23 == 0 ? nan : i % 5 == 0 ? prior : std::abs(noise());
+    gateGot.push_back(trech::ml::arbiterTrustsLeaderUnseen(calls, 2, score, prior, leader) ? 1.0 : 0.0);
+    gateWant.push_back(!std::isnan(score) && !std::isnan(prior) && !std::isnan(leader) && calls >= 2.0 && score > 0.0 && leader <= prior ? 1.0 : 0.0);
+  }
+  expect(formal::checkAgreement("transfer.rule", "Trech.Methods.Transfer.Trusted", gateGot, gateWant, 0.0, 0.0));
+
+  const std::size_t n = 64, M = 3;
+  trech::ml::MethodArbiterOptions o;
+  o.methods = {"steady", "swing", "wide"};
+  o.features = {"x"};
+  std::vector<double> where, whereWant, choice, choiceWant, prior, priorWant, sums, sumsWant, shuffledSums, orderedSums;
+  std::vector<double> total, totalBound, excess, bound, oldGot, oldWant;
+  std::size_t trustedElements = 0, medianElements = 0;
+  for (const bool recent : {false, true}) {
+    auto batchOf = [&](int call, double hi, bool abstain) {
+      trech::ml::MethodArbiterBatch b;
+      b.time = call;
+      b.count = n;
+      for (std::size_t e = 0; e < n; ++e) {
+        const double x = hi * (static_cast<double>(e) + 0.5) / static_cast<double>(n), truth = std::sin(4.0 * x);
+        const double swing = recent ? (call < 40 ? 0.6 : 0.002) : (x < 0.5 ? 0.01 : 0.4);
+        b.features.push_back(x);
+        b.predictions.insert(b.predictions.end(), {abstain && e % 3 == 0 ? nan : truth + 0.03 * noise(), truth - swing * (1.0 + 0.1 * noise()),
+                                                   truth - 0.2 * (1.0 + 0.1 * noise())});
+        b.reference.push_back(truth);
+      }
+      return b;
+    };
+    std::vector<trech::ml::MethodArbiterBatch> learned;
+    trech::ml::MethodArbiter trainer(o);
+    for (int call = 0; call < 50; ++call) { learned.push_back(batchOf(call, 1.0, false)); trainer.step(learned.back()); }
+    const auto exported = trainer.exportState();
+    const auto kept = recorded_arbitration::versusPrior(exported, M), again = recorded_arbitration::versusPrior(learned, M, 1);
+    sums.insert(sums.end(), kept.begin(), kept.end());
+    sumsWant.insert(sumsWant.end(), again.begin(), again.end());
+    trech::ml::MethodArbiter shuffled(o);
+    for (std::size_t i = 0; i < learned.size(); ++i) shuffled.step(learned[(i * 17 + 5) % learned.size()]);
+    const auto other = recorded_arbitration::versusPrior(shuffled.exportState(), M);
+    shuffledSums.insert(shuffledSums.end(), other.begin(), other.end());
+    orderedSums.insert(orderedSums.end(), kept.begin(), kept.end());
+    auto trusts = [&](std::size_t m) { const double* v = &again[5 * m]; return v[0] >= 2.0 && v[2] > 0.0 && v[4] <= v[3]; };
+    for (std::size_t m = 0; m < M; ++m) { total.push_back(trusts(m) ? again[5 * m + 4] : again[5 * m + 3]); totalBound.push_back(again[5 * m + 3]); }
+    std::vector<std::size_t> order{0, 1, 2};
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return exported.at("ew_log")[a].get<double>() / exported.at("ew_calls")[a].get<double>() <
+             exported.at("ew_log")[b].get<double>() / exported.at("ew_calls")[b].get<double>();
+    });
+    if (order.front() != (recent ? 1u : 0u) || trusts(order.front()) == recent) {
+      std::fprintf(stderr, "transferPairs: the %s history must have the intended leader and trust\n", recent ? "recent" : "trusted");
+      ++failures;
+    }
+    auto withoutSums = exported;
+    withoutSums.erase("versus_prior");
+    auto frozen = trech::ml::MethodArbiter::fromState(exported, true), old = trech::ml::MethodArbiter::fromState(withoutSums, true);
+    std::vector<double> rows(M, 0.0), mine(M, 0.0), priors(M, 0.0);
+    for (int call = 0; call < 8; ++call) {
+      const auto b = batchOf(60 + call, 1.6, call % 2 == 1);
+      const auto r = frozen.step(b), before = old.step(b);
+      for (std::size_t e = 0; e < n; ++e) {
+        if (!r.unseen[e]) { where.push_back(r.byLeader[e]); whereWant.push_back(0.0); continue; }
+        std::size_t first = order[0];
+        for (std::size_t m : order) if (std::isfinite(b.predictions[e * M + m])) { first = m; break; }
+        const int median = recorded_arbitration::lowerMedian(b, e, M, 1);
+        where.push_back(r.byLeader[e]);
+        whereWant.push_back(trusts(first) ? 1.0 : 0.0);
+        oldGot.push_back(before.selection[e]);
+        oldWant.push_back(trusts(first) ? static_cast<double>(first) : median);
+        if (!trusts(first)) { ++medianElements; prior.push_back(r.selection[e]); priorWant.push_back(median); continue; }
+        ++trustedElements;
+        choice.push_back(r.selection[e]);
+        choiceWant.push_back(static_cast<double>(first));
+        rows[first] += 1.0;
+        mine[first] += std::pow(b.predictions[e * M + first] - b.reference[e], 2);
+        priors[first] += std::pow(b.predictions[e * M + static_cast<std::size_t>(median)] - b.reference[e], 2);
+      }
+    }
+    for (std::size_t m = 0; m < M; ++m) {
+      if (rows[m] == 0.0) continue;
+      const double l = mine[m] / rows[m], p = priors[m] / rows[m], L = again[5 * m + 4] / again[5 * m + 1], P = again[5 * m + 3] / again[5 * m + 1];
+      excess.push_back(l - p);
+      bound.push_back(2.0 * std::max(std::abs(l - L), std::abs(p - P)));
+    }
+  }
+  std::printf("transfer: a trusted leader decided %zu unseen elements, the median %zu\n", trustedElements, medianElements);
+  if (!trustedElements || !medianElements) { std::fprintf(stderr, "transferPairs: both outcomes must occur\n"); ++failures; }
+  expect(formal::checkAgreement("transfer.where", "Trech.Methods.Transfer.choice", where, whereWant, 0.0, 0.0));
+  expect(formal::checkAgreement("transfer.trusted_choice", "Trech.Methods.Transfer.choice_unseen_trusted", choice, choiceWant, 0.0, 0.0));
+  expect(formal::checkAgreement("transfer.untrusted_choice", "Trech.Methods.Transfer.choice_unseen_untrusted", prior, priorWant, 0.0, 0.0));
+  expect(formal::checkAgreement("transfer.sums", "Trech.Methods.Transfer.Trusted", sums, sumsWant, 1e-10, 1e-10));
+  expect(formal::checkAgreement("transfer.order_free", "Trech.Methods.Transfer.total_perm", shuffledSums, orderedSums, 1e-10, 1e-10));
+  expect(formal::checkWithinBounds("transfer.total_le_prior", "Trech.Methods.Transfer.chosen_total_le_prior", total,
+                                   std::vector<double>(total.size(), 0.0), totalBound, 0.0));
+  expect(formal::checkWithinBounds("transfer.drift_bound", "Trech.Methods.Transfer.trusted_le_prior_of_drift", excess,
+                                   std::vector<double>(excess.size(), -1e300), bound, 1e-12));
+  expect(formal::checkAgreement("transfer.rule_negative_control", "Trech.Methods.Transfer.rule_changes_choice", oldGot, oldWant, 0.0, 0.0),
          false);
 }
 
@@ -5272,6 +5396,7 @@ int main(int argc, char** argv) {
     policyGatePairs();
     frozenArbiterPairs();
     unseenPriorPairs();
+    transferPairs();
     lastErrorPairs();
     errorReadingPairs();
     evidenceStartPairs();

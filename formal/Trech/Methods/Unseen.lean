@@ -19,7 +19,9 @@ selection.
 
 The theorems here assume the caller supplied no last errors at the element. Where it did, the
 arbiter has evidence from the element itself and uses that first (`Trech.Methods.LastError`,
-`choice_own` and `choice_unseen_without_last`).
+`choice_own` and `choice_unseen_without_last`). Since 2026-12-24 an arbiter whose leader beat the
+prior over all it learned gives the element to that leader instead (`Trech.Methods.Transfer`, which
+puts it in the place of `prior` here); these theorems describe every other unseen element.
 
 The per-element choice is modelled as the engine computes it, with methods `ι`, `none` for "no
 method" (the engine's `-1`):

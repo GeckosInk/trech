@@ -3,7 +3,7 @@
 // Checks of a RECORDED arbitration (trech_arbitration_record_v1: options.record_arbitration of
 // ctx.evolveField, record_arbitration of ctx.evolve, ctx.react, ctx.cascade and ctx.interact)
 // against the Lean pairs Trech.Methods.Frozen, Trech.Methods.Unseen, Trech.Methods.LastError,
-// Trech.Methods.ErrorReading and Trech.Methods.EvidenceStart.
+// Trech.Methods.Transfer, Trech.Methods.ErrorReading and Trech.Methods.EvidenceStart.
 //
 // `records` are the calls of one deployment in order; `state` is the trech_method_arbiter_v1 state
 // that deployment was restored from, frozen. Shared by trech_field_evolution_cross_run (records of
@@ -24,7 +24,12 @@
 //    good as the best method (lowest_le_of_drift, now_inUse_le);
 //  - error_reading: both recorded readings and which one was in use follow from the predictions and
 //    references of the earlier records alone (meanReading, score_pos_iff), recomputed here;
-//  - unseen: every unseen element without a known own error took the lower median of the finite
+//  - transfer: whether an unseen element without a known own error took the leader follows from the
+//    restored state's comparison of that method with the prior, recomputed here (Transfer.choice);
+//    where it did, it is the first method of the leader order that predicts there, and its mean
+//    squared error over the deployment is within twice the largest drift of the prior's
+//    (trusted_le_prior_of_drift);
+//  - unseen: every other such element took the lower median of the finite
 //    predictions, computed here independently, never a learned choice, and what an arbiter with no
 //    evidence chooses on that batch (unseen_selects_lower_median, choice_unseen, choice_unseen_fresh).
 // The first call of a learning restore must choose as recorded (select_before_reference), and a
@@ -38,6 +43,8 @@
 //  - evidence_start: the median prior is in use exactly until `evidence_calls` calls have separated
 //    the methods, counted here from the predictions and references (started_iff), and until then
 //    every element takes the lower median (choice_before_start);
+//  - transfer.recorded_scores: the comparison of every method with the prior that the run's arbiter
+//    would export follows from the predictions and references alone, recomputed here call by call;
 //  - unseen_needs_restore: no element of a run that learned its own laws is ever unseen.
 
 #include "trech/core/FormalLaws.hpp"
@@ -59,6 +66,7 @@ struct Outcome {
   std::size_t calls = 0, elements = 0, unseen = 0, learned = 0, abstentions = 0, learningDiverges = 0;
   std::size_t meanCalls = 0;  // calls on which the mean reading was in use
   std::size_t byLastError = 0, byNearLaw = 0, prior = 0;  // how the elements the leader leaves were decided
+  std::size_t byLeader = 0;   // unseen elements a trusted leader decided
   std::string policy, leader;
 };
 
@@ -157,6 +165,45 @@ inline Readings recomputeReadings(const std::vector<trech::ml::ArbitrationRecord
   return out;
 }
 
+// Every method against the prior (the lower median) on the elements it predicted, over all ranking
+// calls (MethodArbiter's `versus_prior`): calls, rows, summed log ratio, both summed squared
+// errors, five values per method. Written apart from the engine on purpose.
+inline std::vector<double> versusPrior(const std::vector<trech::ml::MethodArbiterBatch>& batches, std::size_t M, std::size_t K) {
+  std::vector<double> out(5 * M, 0.0);
+  for (const auto& b : batches) {
+    if (b.reference.empty() || !b.ranks) continue;
+    const double floor = trech::ml::methodErrorFloor(b.scale, K);
+    for (std::size_t m = 0; m < M; ++m) {
+      double rows = 0.0, mine = 0.0, priors = 0.0;
+      for (std::size_t e = 0; e < b.count; ++e) {
+        const int median = lowerMedian(b, e, M, K);
+        if (median < 0) continue;
+        double a = 0.0, p = 0.0;
+        for (std::size_t k = 0; k < K; ++k) {
+          const double r = b.reference[e * K + k];
+          a += std::pow(b.predictions[(e * M + m) * K + k] - r, 2);
+          p += std::pow(b.predictions[(e * M + static_cast<std::size_t>(median)) * K + k] - r, 2);
+        }
+        if (!std::isfinite(a) || !std::isfinite(p)) continue;
+        rows += 1.0; mine += a / static_cast<double>(K); priors += p / static_cast<double>(K);
+      }
+      if (rows == 0.0) continue;
+      const double tiny = rows * floor * floor;
+      const double add[5] = {1.0, rows, std::log(priors + tiny) - std::log(mine + tiny), priors, mine};
+      for (std::size_t i = 0; i < 5; ++i) out[5 * m + i] += add[i];
+    }
+  }
+  return out;
+}
+inline std::vector<double> versusPrior(const nlohmann::json& state, std::size_t M) {
+  std::vector<double> out(5 * M, 0.0);
+  if (!state.contains("versus_prior")) return out;  // exported before 2026-12-24
+  const char* names[5] = {"calls", "rows", "log", "prior_sq", "method_sq"};
+  for (std::size_t m = 0; m < M; ++m)
+    for (std::size_t i = 0; i < 5; ++i) out[5 * m + i] = state.at("versus_prior").at(names[i]).at(m).get<double>();
+  return out;
+}
+
 inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, const nlohmann::json& state) {
   namespace formal = trech::formal;
   using trech::ml::MethodArbiter;
@@ -217,6 +264,19 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
 
   std::vector<double> want, aloneAll, blindAll, reversedAll, medianGot, medianWant, learnedGot, freshGot, freshWant;
   std::vector<double> ownGot, ownWant, flagGot, flagWant, driftExcess, driftBound;
+  // The leader order and the comparison with the prior, both read from the restored state.
+  const std::size_t methods = records.front().options.methods.size();
+  const auto versus = versusPrior(state, methods);
+  std::vector<std::size_t> order(methods);
+  std::vector<double> rank(methods, std::numeric_limits<double>::infinity());
+  for (std::size_t m = 0; m < methods; ++m) {
+    order[m] = m;
+    const auto& calls = state.at("ew_calls").at(m);
+    if (calls.is_number() && calls.get<double>() > 0) rank[m] = state.at("ew_log").at(m).get<double>() / calls.get<double>();
+  }
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank[a] < rank[b]; });
+  std::vector<double> byLeaderGot, byLeaderWant, transferGot, transferWant;
+  std::vector<double> nowRows(methods, 0.0), nowMine(methods, 0.0), nowPrior(methods, 0.0);
   for (std::size_t t = 0; t < T; ++t) {
     const auto& r = records[t];
     recorded[t] = flat(r.selection, r.learned, r.unseen);
@@ -262,7 +322,34 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
           driftBound.push_back(2.0 * drift);
         }
       }
-      if (!r.unseen[e] || applies) continue;
+      if (!r.unseen[e] || applies) { byLeaderGot.push_back(r.byLeader[e]); byLeaderWant.push_back(0.0); continue; }
+      int first = -1;
+      if (r.policy != "candidate_median")
+        for (std::size_t m : order) {
+          bool predicts = true;
+          for (std::size_t k = 0; k < K; ++k) predicts = predicts && std::isfinite(b.predictions[(e * M + m) * K + k]);
+          if (predicts) { first = static_cast<int>(m); break; }
+        }
+      const double* v = first >= 0 ? &versus[5 * static_cast<std::size_t>(first)] : nullptr;
+      const bool trusted = v && v[0] >= static_cast<double>(r.options.evidenceCalls) && v[2] > 0.0 && v[4] <= v[3];
+      byLeaderGot.push_back(r.byLeader[e]);
+      byLeaderWant.push_back(trusted ? 1.0 : 0.0);
+      if (trusted) {
+        ++out.byLeader;
+        transferGot.push_back(r.selection[e]);
+        transferWant.push_back(first);
+        const auto f = static_cast<std::size_t>(first);
+        const auto p = static_cast<std::size_t>(lowerMedian(b, e, M, K));
+        double mine = 0.0, priors = 0.0;
+        for (std::size_t k = 0; k < K && !b.reference.empty(); ++k) {
+          mine += std::pow(b.predictions[(e * M + f) * K + k] - b.reference[e * K + k], 2) / static_cast<double>(K);
+          priors += std::pow(b.predictions[(e * M + p) * K + k] - b.reference[e * K + k], 2) / static_cast<double>(K);
+        }
+        if (!b.reference.empty() && std::isfinite(mine) && std::isfinite(priors)) {
+          nowRows[f] += 1.0; nowMine[f] += mine; nowPrior[f] += priors;
+        }
+        continue;
+      }
       ++out.prior;
       medianGot.push_back(r.selection[e]);
       medianWant.push_back(lowerMedian(r.batch, e, M, K));
@@ -293,6 +380,21 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
     out.checks.push_back(formal::checkAgreement("error_reading.recorded_mean", "Trech.Methods.ErrorReading.meanReading",
                                                 readings.meanGot, readings.meanWant, 1e-9, 1e-9));
     agree("error_reading.recorded_in_use", "Trech.Methods.ErrorReading.score_pos_iff", readings.useGot, readings.useWant);
+  }
+  agree("transfer.recorded_where", "Trech.Methods.Transfer.choice", byLeaderGot, byLeaderWant);
+  if (out.byLeader) {
+    agree("transfer.recorded_choice", "Trech.Methods.Transfer.choice_unseen_trusted", transferGot, transferWant);
+    std::vector<double> excess, bound;
+    for (std::size_t m = 0; m < methods; ++m) {
+      if (nowRows[m] == 0.0) continue;
+      const double l = nowMine[m] / nowRows[m], p = nowPrior[m] / nowRows[m];
+      const double L = versus[5 * m + 4] / versus[5 * m + 1], P = versus[5 * m + 3] / versus[5 * m + 1];
+      excess.push_back(l - p);
+      bound.push_back(2.0 * std::max(std::abs(l - L), std::abs(p - P)));
+    }
+    if (!excess.empty())
+      out.checks.push_back(formal::checkWithinBounds("transfer.recorded_drift_bound", "Trech.Methods.Transfer.trusted_le_prior_of_drift",
+                                                     excess, std::vector<double>(excess.size(), -std::numeric_limits<double>::max()), bound, 1e-12));
   }
   if (out.prior) {
     agree("unseen.recorded_lower_median", "Trech.Methods.Unseen.unseen_selects_lower_median", medianGot, medianWant);
@@ -355,10 +457,12 @@ inline LearningOutcome checkLearning(const std::vector<trech::ml::ArbitrationRec
     if (probes.empty() || probes.back() != t) probes.push_back(t);
   }
   std::vector<std::vector<double>> replay(T), blind(probes.size());
+  nlohmann::json learnedState;
   std::vector<std::function<void()>> jobs;
   jobs.push_back([&] {
     MethodArbiter one(records.front().options);
     for (std::size_t t = 0; t < T; ++t) replay[t] = flat(one.step(records[t].batch));
+    learnedState = one.exportState();
   });
   for (std::size_t i = 0; i < probes.size(); ++i)
     jobs.push_back([&, i] {
@@ -413,6 +517,12 @@ inline LearningOutcome checkLearning(const std::vector<trech::ml::ArbitrationRec
   agree("learning.recorded_reference_free", "Trech.Methods.Frozen.select_before_reference", blindGot, blindWant);
   agree("evidence_start.recorded_started", "Trech.Methods.EvidenceStart.started_iff", startGot, startWant);
   agree("evidence_start.recorded_prior", "Trech.Methods.EvidenceStart.choice_before_start", priorGot, priorWant);
+  std::vector<trech::ml::MethodArbiterBatch> batches;
+  for (const auto& r : records) batches.push_back(r.batch);
+  const auto& options = records.front().options;
+  out.checks.push_back(formal::checkAgreement("transfer.recorded_scores", "Trech.Methods.Transfer.Trusted",
+                                              versusPrior(learnedState, options.methods.size()),
+                                              versusPrior(batches, options.methods.size(), options.outputs), 1e-9, 1e-9));
   agree("unseen.recorded_needs_restore", "Trech.Methods.Unseen.unseen_needs_restore", unseenGot, std::vector<double>(unseenGot.size(), 0.0));
   return out;
 }

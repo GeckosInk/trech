@@ -14,7 +14,7 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 [implementation route](../../ROADMAP.md#implementation-route). When an item lands, delete it here, add a
 dated record below, and queue its residuals in the same change.
 
-- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Since 2026-12-23 no window is lost: over 16 held-out temperatures of the lamp and the furnace, 46 of 48 windows win and two tie exactly (one method chosen everywhere). What keeps this open: (1) the furnace openings got up to 6 % worse than with the last error alone (1820 K: 14.24 vs 13.42 K), because the decayed mean can come into use one call before a jump, and the best possible per-cell choice there is 10.5 K; (2) on the learned operator's own cells the arbitration still trails that operator in eight of nine frozen furnace openings (1820 K: 19.3 vs 14.2 K; 1640 K wins) and at the lamp's 343 and 350 K (0.0049 vs 0.0027, 0.0078 vs 0.0041 K); (3) some wins are thin (1680 K last, 0.42060 vs 0.42066 K). Measured and rejected: letting last errors overrule a leader that predicts changes almost nothing on the furnace (own errors already decide about 95 % of its frozen cells) and hurts the lamp. Next: tell a coming jump from noise by the call's own context (the drives rise before the errors do), and grade it on temperatures not used to design it. ([detail](#2026-12-23-error-reading))
+- **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Since 2026-12-23 no window is lost: over 16 held-out temperatures of the lamp and the furnace, 46 of 48 windows win and two tie exactly (one method chosen everywhere). Since 2026-12-24 a trusted leader opens the frozen furnace, 7 to 11 % better overall. What keeps this open: (1) the decayed mean can still come into use one call before a jump, which cost the furnace openings up to 6 % against the last error alone, and the best possible per-cell choice at 1820 K is 10.5 K against 13.1 K now; (2) on the learned operator's own cells the arbitration still trails that operator in three of nine frozen furnace openings (1680, 1715 and 1785 K, by up to 4 %; it was eight) and at the lamp's 343 and 350 K (0.0049 vs 0.0027, 0.0078 vs 0.0041 K); (3) some wins are thin (1680 K last, 0.42060 vs 0.42066 K). Measured and rejected: letting last errors overrule a leader that predicts changes almost nothing on the furnace (own errors already decide about 95 % of its frozen cells) and hurts the lamp. Next: tell a coming jump from noise by the call's own context (the drives rise before the errors do), and grade it on temperatures not used to design it. ([detail](#2026-12-24-unseen-leader), [detail](#2026-12-23-error-reading))
 - **P2** · R3 · Open question: should continuum fields emerge from the engine? Scenarios no longer declare fields (2026-11-20); only validation companions do, to grade. If fields should emerge, the engine would derive them from the declared materials, composition and structure: the region and cells from geometry volumes (the canonical config carries their shapes, placements and materials), the transport properties from the cascade over the Geant4 base, and the exchanges from contacts and conditions. The validation declarations would then grade that emergent field. Decide with the owner first. ([detail](AGENTS.md#points-to-keep-stable))
 - **P2** · R4 · The `learned_operator` forgets (default `DomainLearner` forgetting), so an exported state covers only the late phase it saw last. Deployed frozen on its own regime, it predicted 14% of cells in the opening window, against 51% while it was learning; it abstained on the rest. Its law is time-invariant by design (`tendencyPredictor` off), so give it a stationary reservoir. That changes the pinned lamp and furnace records, which must be re-pinned in the same change. ([detail](AGENTS.md#cross-run-state-2026-11-20))
 - **P2** · R4 · Teacher-only grading. On the lamp and the furnace, the reference is the scenario's own authored column or operator output. The `learned_operator`'s wins (0.067 K lamp, 2.3 K furnace on its cells) therefore measure how well it distils that teacher, not physical accuracy. The summary labels them since 2026-12-03 (`reference_kind: "teacher"`, `independent_anchor: false`, [record](#2026-12-03--convective-walls-and-the-reference-kind)). Remaining: add a teacher-free score next to them: twin self-consistency for every method, or a Geant4/measured anchor where one exists. Gate 4 (independent anchor) still blocks adoption until then. The last-error rule (2026-12-23) also needs a graded call one interval back: a deployment without references falls back to the median prior and the near laws, which no recorded run measures yet. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
@@ -51,6 +51,42 @@ dated record below, and queue its residuals in the same change.
 - **P3** · R6 · Studio: show the per-cell selection, method fields, coverage, policies and per-method error domains from the `field_evolution` emits. ([detail](AGENTS.md#source-map))
 - **P3** · R5 · Measure the residual after overlap nudging on non-aligned grids in the lamp and furnace, including the convective twin, and compare it with their graded one-step error before changing the correction. ([detail](#overlap-projection-and-nudging))
 - **gated** · Adoption (owner): once the gates below pass, decide whether a scenario such as the lamp adopts the engine's arbitrated `field` instead of its authored column, retiring the column to a validation reference through the [migration ledger](../../scenarios/migrations/ROADMAP.md). ([detail](#promotion-gates))
+
+<a name="2026-12-24-unseen-leader"></a>
+
+## 2026-12-24 — A trusted leader opens the frozen runs
+
+- [x] In a frozen run's first graded interval no cell has an error of its own yet. Every cell that is
+  also unseen took the median prior there. Now it takes the leader if that method beat the median
+  over the whole learned run ([rule and measurements](../inference/ROADMAP.md#trusting-the-leader-on-unseen-contexts-2026-12-24)).
+- [x] Results under the pinned 300 GFLOPS budget, RMSE in K against the scenarios' own teachers. The
+  middle and last windows and the two learning runs are unchanged. So are all seven lamp runs, to the
+  last digit. Only one cell each of the 312, 343 and 350 K runs has neither an own error nor a
+  prediction by the leader. The totals refuse the next method there (closer than the median in the
+  log score, worse in the summed one), and the median was indeed closer in all three:
+
+| Frozen run | Overall before | Overall / best full-coverage | Opening before | Opening / best full-coverage |
+| --- | ---: | ---: | ---: | ---: |
+| Furnace 1550 K | 5.914 | 5.290 / 10.292 | 10.240 | 9.157 / 11.607 |
+| Furnace 1600 K | 6.373 | 5.749 / 10.800 | 11.038 | 9.957 / 12.495 |
+| Furnace 1640 K | 7.116 | 6.526 / 11.833 | 12.310 | 11.288 / 13.654 |
+| Furnace 1680 K | 7.781 | 7.212 / 12.553 | 13.463 | 12.477 / 15.137 |
+| Furnace 1715 K | 7.615 | 7.002 / 13.013 | 13.178 | 12.114 / 15.960 |
+| Furnace 1785 K | 8.201 | 7.575 / 14.180 | 14.201 | 13.116 / 17.999 |
+| Furnace 1820 K | 8.224 | 7.568 / 14.842 | 14.242 | 13.107 / 19.180 |
+| Furnace 1850 K | 7.934 | 7.224 / 15.296 | 13.741 | 12.511 / 19.919 |
+| Furnace 1880 K | 9.238 | 8.612 / 13.580 | 15.954 | 14.866 / 19.998 |
+
+- [x] 46 of 48 windows beat the best full-coverage method, 2 tie exactly and none loses
+  (`scripts/validate_field_transfer.py --require-gain --require-windows`).
+- [x] On the learned operator's own cells that operator alone was ahead in eight of nine furnace
+  openings. It is now ahead in three (1680, 1715, 1785 K, by up to 4 %) and at the lamp's 343 and 350 K.
+- [x] All 16 recorded runs pass the arbiter laws, including `transfer.recorded_*`
+  ([formal record](../formal/ROADMAP.md#transfer-2026-12-24)).
+- [ ] The evidence is weak for the operator itself: the leader is the learned operator, which imitates
+  the law that supplies the reference. The Geant4 case is the particle observer.
+- [ ] Residual (queued P1 above): the mean reading's late switch in the openings, and the operator's
+  own cells at 1680, 1715, 1785 K.
 
 <a name="2026-12-23-error-reading"></a>
 

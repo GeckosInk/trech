@@ -461,8 +461,11 @@ methods that must predict before a call's reference exists. Paths using it:
   through `MethodArbiter`.
 
 A restored `MethodArbiter` (any path) whose error laws are all remote at an element (remoteness
-> 1 from the support learned in the earlier run) uses the median prior there and counts it in
-`unseen_context_share`. Learning-run behaviour is unchanged; see the
+> 1 from the support learned in the earlier run) takes its leader there if that method beat the
+median prior over the whole learned run (`versus_prior` in the exported state, no forgetting;
+`arbiterTrustsLeaderUnseen`, 2026-12-24), and the median prior otherwise. It counts them in
+`unseen_context_share` and `unseen_leader_selection_share`. States without `versus_prior` keep the
+median. Learning-run behaviour is unchanged; see the
 [lattice handbook](../lattice/AGENTS.md#cross-run-state-2026-11-20) for the held-out record.
 Since 2026-12-23 a caller may pass each method's error at each element over the last interval
 (`MethodArbiterBatch::lastError`). It decides first where the leader abstains or the element is
@@ -496,8 +499,9 @@ arbiters and keeps its scales. Covered by `trech_state_evolution`:
 `particle_observer_cascade` is the only scenario with graded rivals: two trained observers in
 `ctx.cascade`, 72 Geant4 rows to learn from and 32 held out
 ([`validate_observer_rivals.py`](../../../scripts/validate_observer_rivals.py)). Deployed frozen, the
-engine's choice (RMSE 0.0089) loses to the better model alone (0.0072), because half the rows are
-unseen and take the median prior. Do not read a learning run's gain as evidence of transfer.
+engine now takes the better model on every row (RMSE 0.0072, 0.0089 until 2026-12-24, when the 16
+unseen rows took the median prior). That ties the best fixed choice and does not beat it. Do not
+read a learning run's gain as evidence of transfer.
 
 The remaining multi-method paths are queued in the [roadmap](ROADMAP.md#priority-queue).
 

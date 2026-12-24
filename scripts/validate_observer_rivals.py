@@ -10,9 +10,9 @@ Monte Carlo tallies of conditions neither was trained on:
      photon energies and path lengths.
 
 Both runs record what the arbiter saw, and --law-checker (test_formal_laws) replays the records
-against the arbiter's proved laws. Exit status is nonzero when a run or a law fails; --require-gain
-also fails unless the frozen choice beats every fixed choice (either model alone and their mean) on
-the held-out rows.
+against the arbiter's proved laws. Exit status is nonzero when a run or a law fails; --require-no-loss
+also fails if the frozen choice is worse than any fixed choice (either model alone and their mean) on
+the held-out rows. Choosing the best one everywhere is a tie and passes.
 
 --harvest runs Geant4 afresh (104 runs, about a minute with --jobs 6) and writes a new evidence table
 to OUT/evidence.json instead of using the committed one.
@@ -121,7 +121,7 @@ def grade(directory: Path, rows: list[dict]) -> dict:
     oracle = [min(squares[name][i] for name in single) for i in range(len(rows))]
     # The tallies' own statistical error: the RMSE a perfect prediction would score.
     noise = math.sqrt(sum(r["standard_error"][f] ** 2 for r in rows for f in OUTPUTS) / (len(OUTPUTS) * len(rows)))
-    return dict(rows=len(rows), rmse=rmse, best_single=best, beats_best_single=rmse["arbitrated"] < single[best],
+    return dict(rows=len(rows), rmse=rmse, best_single=best, loses_to_best_single=rmse["arbitrated"] > single[best] * (1 + 1e-12),
                 oracle_rmse=math.sqrt(sum(oracle) / len(oracle)), tally_standard_error=noise, selected=chosen)
 
 
@@ -134,7 +134,7 @@ def main() -> int:
     parser.add_argument("--harvest", action="store_true", help="run Geant4 afresh into OUT/evidence.json")
     parser.add_argument("--events", type=int, default=60000, help="photons per harvested run")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
-    parser.add_argument("--require-gain", action="store_true")
+    parser.add_argument("--require-no-loss", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -173,8 +173,8 @@ def main() -> int:
               f"tally noise {result['tally_standard_error']:.5f}; chosen {result['selected']}")
     report["passed"] = passed
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    if args.require_gain and not report["held_out"]["beats_best_single"]:
-        print("the frozen choice does not beat the best fixed choice on the held-out rows")
+    if args.require_no_loss and report["held_out"]["loses_to_best_single"]:
+        print("the frozen choice is worse than the best fixed choice on the held-out rows")
         return 1
     return 0 if passed else 1
 

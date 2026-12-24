@@ -118,21 +118,25 @@ between *rival* models on real evidence (`ctx.cascade` with a `reference`):
 | Final model alone | 0.0038 | 0.0072 |
 | First model alone | 0.0286 | 0.0252 |
 | Mean of the two | 0.0143 | 0.0111 |
-| **The engine's choice** | 0.0061 | **0.0089** |
+| **The engine's choice** | 0.0061 | **0.0072** |
 | Best choice per row, in hindsight | 0.0036 | 0.0051 |
 
-**On held-out rows the engine does worse than the better model alone.** While learning, it settles on
-the final model after two rows. When deployed, 16 of the 32 rows lie outside everything it learned
-from. There it does not extend what it learned: it falls back to its starting rule, the median of
-the candidates, which here is the mean of the two models. On the other 16 rows it takes the final
-model. The rule is cautious by design and helps where methods trade places between regimes, but it
-costs accuracy when one model was better everywhere. Changing it is queued in the
-[inference roadmap](../../AGENTS/engine/inference/ROADMAP.md#priority-queue).
+**On held-out rows the engine takes the better model everywhere, so it ties with it.** While
+learning, it settles on the final model after two rows. When deployed, 16 of the 32 rows lie outside
+everything it learned from. Until 2026-12-24 it took the mean of the two models there, as if it had
+learned nothing, and scored 0.0089. Now it first asks whether its preferred model beat that mean over
+the whole learning run. Here it did, so the engine keeps it
+([the rule](../engine/field_evolution.md#where-no-error-is-known-the-leader-if-it-earned-it)).
+
+**It does not beat the better model.** The last row shows what a perfect choice per row would add.
+While learning, that perfect choice would have gained little (0.0036 against 0.0038), so the engine
+had next to nothing to learn from about when to switch models.
 
 ```bash
 # Uses the stored evidence and also checks every recorded choice; about 5 s (CTest trech_observer_rivals).
+# --require-no-loss also fails if any fixed choice beats the engine's on the held-out rows.
 python3 scripts/validate_observer_rivals.py --binary build/rel/trech \
-  --law-checker build/rel/tests/test_formal_laws --out build/observer_rivals
+  --law-checker build/rel/tests/test_formal_laws --out build/observer_rivals --require-no-loss
 # --harvest remakes the 104 Geant4 runs into OUT/evidence.json (about a minute with --jobs 6).
 # With the same engine every row comes out identical to the stored one.
 ```

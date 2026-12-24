@@ -390,7 +390,7 @@
     {
       "id": "arbiter.unseen_prior",
       "role": "method_property",
-      "statement": "A restored arbiter treats an element as unseen when at least one method has an error law there and every one of those laws is remote (the context lies beyond the support it was learned on); the engine's count test (remote laws equal laws) is that subset test. Unless the caller supplied the methods' last errors there (arbiter.last_error), an unseen element's choice is the prior, the lower median of the candidates' distinct predictions, under either policy and whatever the leader order, the predicted errors and the hysteresis, so it equals the choice of an arbiter with no evidence and is never a learned selection. The restored hypothesis is needed: within the run that learned them remote laws are kept, and one law that is not remote, or no law at all, leaves the element seen. Without the rule a restored arbiter on its learned policy takes its best remote law instead of the prior.",
+      "statement": "A restored arbiter treats an element as unseen when at least one method has an error law there and every one of those laws is remote (the context lies beyond the support it was learned on); the engine's count test (remote laws equal laws) is that subset test. Unless the caller supplied the methods' last errors there (arbiter.last_error) or the leader beat the prior over the learned run (arbiter.transfer), an unseen element's choice is the prior, the lower median of the candidates' distinct predictions, under either policy and whatever the leader order, the predicted errors and the hysteresis, so it equals the choice of an arbiter with no evidence and is never a learned selection. The restored hypothesis is needed: within the run that learned them remote laws are kept, and one law that is not remote, or no law at all, leaves the element seen. Without the rule a restored arbiter on its learned policy takes its best remote law instead of the prior.",
       "lean": {
         "file": "formal/Trech/Methods/Unseen.lean",
         "declarations": [
@@ -416,6 +416,36 @@
         {"path": "src/ml/MethodArbiter.cpp", "cites": "Trech.Methods.Unseen"}
       ],
       "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["unseen.lower_median", "unseen.not_learned", "unseen.fresh_choice", "unseen.needs_restore", "unseen.rule_negative_control"]}
+    },
+    {
+      "id": "arbiter.transfer",
+      "role": "method_property",
+      "statement": "On an unseen element without the methods' own errors, a restored arbiter takes the first method of its leader order that predicts there exactly when that method beat the prior (the lower median of the candidates) over every call the arbiter learned from: compared on at least evidence_calls calls, a positive summed log ratio of squared errors and a summed squared error no larger. Otherwise it takes the prior. Nothing changes on other elements or before evidence starts. On the learned evidence the pick's summed squared error is therefore never above the prior's. If neither mean error moves by more than d on the new contexts, a trusted leader is within 2 d of the prior there, and strictly better when the learned gap exceeded 2 d; the factor is attained, and without a bound on the drift the leader can be worse by any amount. The sums do not depend on the order of the calls, which forgetting would not give.",
+      "lean": {
+        "file": "formal/Trech/Methods/Transfer.lean",
+        "declarations": [
+          "Trech.Methods.Transfer.Trusted",
+          "Trech.Methods.Transfer.choice",
+          "Trech.Methods.Transfer.choice_unseen_trusted",
+          "Trech.Methods.Transfer.choice_unseen_untrusted",
+          "Trech.Methods.Transfer.choice_seen",
+          "Trech.Methods.Transfer.choice_no_evidence",
+          "Trech.Methods.Transfer.chosenTotal",
+          "Trech.Methods.Transfer.chosen_total_le_prior",
+          "Trech.Methods.Transfer.trusted_le_prior_of_drift",
+          "Trech.Methods.Transfer.trusted_lt_prior_of_gap",
+          "Trech.Methods.Transfer.drift_bound_attained",
+          "Trech.Methods.Transfer.drift_needed",
+          "Trech.Methods.Transfer.total_perm",
+          "Trech.Methods.Transfer.forgetting_depends_on_order",
+          "Trech.Methods.Transfer.rule_changes_choice"
+        ]
+      },
+      "classic": [
+        {"path": "src/ml/MethodArbiter.cpp", "cites": "Trech.Methods.Transfer"},
+        {"path": "include/trech/ml/MethodArbiter.hpp", "cites": "Trech.Methods.Transfer"}
+      ],
+      "conformance": {"test": "tests/test_formal_laws.cpp", "checks": ["transfer.rule", "transfer.where", "transfer.trusted_choice", "transfer.untrusted_choice", "transfer.sums", "transfer.order_free", "transfer.total_le_prior", "transfer.drift_bound", "transfer.rule_negative_control"]}
     },
     {
       "id": "arbiter.last_error",

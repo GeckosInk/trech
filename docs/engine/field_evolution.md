@@ -183,7 +183,7 @@ decide alone.
 Two situations leave the arbiter without a good choice. The leader may **abstain** at a cell, or
 the cell may be **unseen**: the arbiter was restored from an earlier run and every method's error
 law is far outside the conditions it learned. Until 2026-12-23 the first case went to the next
-method in the global order and the second to the median prediction. Both ignore the best evidence
+method in the global order and the second always to the median prediction. Both ignore the best evidence
 available, which is how each method did *at this very cell* one call ago.
 
 Since 2026-12-23 the arbiter uses that evidence in exactly those two cases, once it has a ranking:
@@ -191,8 +191,9 @@ Since 2026-12-23 the arbiter uses that evidence in exactly those two cases, once
 1. choose the predicting method with the lowest error of its own at this cell, read as described
    in [the next section](#two-readings-of-a-methods-own-errors);
 2. if no own error is known there (the first call, or after an ungraded one): an unseen cell
-   takes the median, and any other cell of a restored arbiter takes the lowest predicted error
-   among the laws that are not remote;
+   takes the leader if it [earned that](#where-no-error-is-known-the-leader-if-it-earned-it), else
+   the median, and any other cell of a restored arbiter takes the lowest predicted error among
+   the laws that are not remote;
 3. otherwise, the leader order.
 
 For example, a furnace trained at 1750 K is replayed at 1600 K, where 90 % of cell selections are
@@ -204,6 +205,39 @@ the cell changes by at most δ between two calls, the chosen method's error is a
 best available ([last-error law](formal_laws.md)). It needs a graded call one interval back, so
 it helps a deployment that is observed as it runs, not one left without references. The summary
 reports `last_error_selection_share` and `near_law_selection_share` when they are used.
+
+### Where no error is known: the leader, if it earned it
+
+A restored arbiter has one more piece of evidence about an unseen cell: how its leader did over
+*everything* it learned from. Until 2026-12-24 it ignored that and always took the **median** of the
+candidates' predictions, as if it had learned nothing. That is safe when methods trade places
+between regimes. It is costly when one method was better throughout. In the first interval of a
+frozen furnace the median was off by 79 to 100 K, where the leader was off by about 0.00001 K.
+(That leader is the learned operator, which imitates the scenario law it is graded against, so the
+gap shows the cost of the median, not physical accuracy. The
+[particle observer](../inference/particle_observer.md#two-trained-observers-as-rivals) shows the
+same effect against independent Geant4 runs.)
+
+The arbiter now compares its leader with that median over the whole learning run and keeps three
+totals per method: how many calls compared them, the summed log ratio of their squared errors, and
+both summed squared errors. An unseen cell takes the leader when all three speak for it:
+
+- at least `evidence_calls` calls compared the two (default 2);
+- the log ratio favours the leader (it is usually closer);
+- its summed squared error is no larger (it does not win often and lose badly).
+
+Otherwise the cell takes the median, as before. For example, a method with errors of 0.01 K on most
+calls and 5 K on a few is usually closer than a median that is always off by 0.5 K, but its total is
+larger, so it is not trusted.
+
+Older calls count as much as recent ones. The arbiter's other scores forget, because the next call
+resembles the last one. An unseen context is a new place, not the next moment.
+
+The rule adds no parameter. **It cannot promise that the new conditions resemble the learned ones.**
+What is proved is this: if neither mean error moves by more than δ, the trusted leader is at most 2δ
+worse than the median ([transfer law](formal_laws.md)). The summary reports
+`unseen_leader_selection_share`. A state saved before 2026-12-24 lacks the totals and keeps
+the median.
 
 ### Two readings of a method's own errors
 
@@ -352,16 +386,19 @@ method over its whole run. The report is still written.
 | Lamp 333.15 → 325 K | 0.04163 K | 0.08731 K | 0.08844 K |
 | Lamp 333.15 → 343 K | 0.07085 K | 0.16777 K | 0.16496 K |
 | Lamp 333.15 → 350 K | 0.09926 K | not run | 0.19243 K |
-| Furnace 1750 → 1600 K | 6.373 K | 11.261 K | 10.800 K |
-| Furnace 1750 → 1680 K | 7.781 K | 12.653 K | 12.553 K |
-| Furnace 1750 → 1715 K | 7.615 K | not run | 13.013 K |
-| Furnace 1750 → 1785 K | 8.201 K | not run | 14.180 K |
-| Furnace 1750 → 1820 K | 8.224 K | 14.287 K | 14.842 K |
-| Furnace 1750 → 1850 K | 7.934 K | not run | 15.296 K |
-| Furnace 1750 → 1880 K | 9.238 K | 14.997 K | 13.580 K |
+| Furnace 1750 → 1600 K | 5.749 K | 11.261 K | 10.800 K |
+| Furnace 1750 → 1680 K | 7.212 K | 12.653 K | 12.553 K |
+| Furnace 1750 → 1715 K | 7.002 K | not run | 13.013 K |
+| Furnace 1750 → 1785 K | 7.575 K | not run | 14.180 K |
+| Furnace 1750 → 1820 K | 7.568 K | 14.287 K | 14.842 K |
+| Furnace 1750 → 1850 K | 7.224 K | not run | 15.296 K |
+| Furnace 1750 → 1880 K | 8.612 K | 14.997 K | 13.580 K |
 
-The [last-error rule](#the-last-error-at-the-element) and its
-[two readings](#two-readings-of-a-methods-own-errors) account for the difference. Five more
+The [last-error rule](#the-last-error-at-the-element), its
+[two readings](#two-readings-of-a-methods-own-errors) and, since 2026-12-24, the
+[trusted leader](#where-no-error-is-known-the-leader-if-it-earned-it) account for the difference.
+The last one only acts where a cell has no error of its own yet, which is a run's first interval: it
+lowers every furnace result by 7 to 11 % and leaves the lamp's unchanged. Five more
 temperatures (lamp 312, 329 and 338 K, furnace 1550 and 1640 K) were run as well.
 
 Read the windows too. Over all 16 held-out temperatures there are 48 windows. 46 beat the best
@@ -372,16 +409,18 @@ everywhere). None loses. With the last error alone, five furnace windows lost to
 Three cautions:
 
 - **Some wins are thin.** At 1680 K the last window is 0.42060 against 0.42066 K.
-- **The furnace pays for it at the start.** Its opening window is up to 6 % worse than with the
-  last error alone (1820 K: 14.24 against 13.42 K), because the mean can come into use one call
-  before a jump. It still beats the best full-coverage method there by 10 to 31 %.
+- **The mean reading costs something at the furnace's start.** Up to 2026-12-23 its opening window
+  was up to 6 % worse than with the last error alone (1820 K: 14.24 against 13.42 K), because the
+  mean can come into use one call before a jump. The trusted leader has since taken that window to
+  13.11 K, but the late switch remains. The engine beats the best full-coverage method in every furnace
+  opening, by 17 to 37 %.
 - **One method can still be better where it predicts.** On the cells the learned operator covers,
-  that operator alone is more accurate in eight of nine frozen furnace openings and at the lamp's
-  343 and 350 K.
+  that operator alone is more accurate in three of nine frozen furnace openings (1680, 1715 and
+  1785 K, by up to 4 %; it was eight before 2026-12-24) and at the lamp's 343 and 350 K.
 
 These are one-step comparisons against the scenarios' own temperature predictions. Both companions
 keep the selected field out of the simulation.
-[Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-23-error-reading)
+[Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-24-unseen-leader)
 
 ### Check the arbiter's laws on the recorded runs
 
@@ -395,7 +434,8 @@ checks the properties proved in Lean on the real deployment rather than on synth
 - both readings of the own errors equal the ones recomputed from the earlier calls' predictions and
   references, and the one in use is the one the score names;
 - a cell decided by own errors takes the lowest one, and its error stays within the 2δ bound;
-- an unseen cell without an own error takes the lower median.
+- an unseen cell without an own error takes the leader exactly when the saved totals trust it, and
+  the lower median otherwise.
 
 All 16 held-out runs pass (2,206 calls, 313,872 cell selections; the mean was in use on 1,031 of
 the calls). To replay one run by hand:

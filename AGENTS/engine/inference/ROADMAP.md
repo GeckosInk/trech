@@ -25,7 +25,7 @@ dated record below, and queue its residuals in the same change.
 
   ([detail](#emergent-grouping-default-2026-11-20))
 - **P2** · R3 · `ctx.cascade` rival arbitration sees one context per call, so its per-context choice converges slowly: after 80 calls the late misses lie within 0.175 of the laws' crossing, and more calls do not shrink them monotonically (320 calls: RMSE 0.032 vs 0.052 at 80). Let a population cascade (one call over many contexts) feed one arbiter step, or warm-start it from an exported state. Also, a same-band consumer of a rival's output reads the last writer before the band's choice. ([detail](../../../docs/engine/scenario_hooks.md))
-- **P2** · R3 · A restored arbiter distrusts a leader that was best everywhere. On an unseen context (every error law remote) it takes the median prior, even when one method led on every context it learned. On the particle observer's 32 held-out Geant4 rows, 16 are unseen, and the engine's choice has RMSE 0.0089 against 0.0072 for the better model alone (0.0111 for the mean). The median is the right caution where methods swap regimes (lamp, furnace). Measured and rejected: scoring, inside the learning run, whether the leader or the median did better on contexts new to that run; no call of 72 was remote once evidence had started, so the score never formed. Next: judge transfer from the learned evidence itself, by leaving one domain (or one material) out at a time and asking whether the leader still wins there. Re-grade fields too, with `scripts/validate_field_transfer.py --require-gain --require-windows --law-checker` on the lamp and the furnace, and this case with `scripts/validate_observer_rivals.py --require-gain`. ([detail](#rival-choices-on-real-evidence-2026-12-23))
+- **P2** · R3 · A restored arbiter's trust in its leader on unseen contexts is one decision for the whole learned run. That is right when one method was better throughout, but it cannot say *where* a leader stops being better. Measured on independent retrainings (24 other training temperatures, every subset of methods): on the lamp without the learned operator the rule can still end 1.7 in log RMSE behind the best fixed choice (0.18 on average), because some subsets keep the median where the leader was better, and others the reverse. Tests at the edges of the learned contexts looked perfect on the first runs and were no better on independent ones. Next: learn from runs at two or more conditions, so that part of the evidence really lies outside the rest, and score transfer on that. ([detail](#trusting-the-leader-on-unseen-contexts-2026-12-24))
 - **P2** · R3 · No scenario routes `ctx.interact` by domain or feeds it `reference_pairs`. `glass_from_sand` declares per-element kinds. Route a pair family from an undeclared same-role pool (the lava lamp parcels or the furnace conduction cells), and grade its rivals against pair evidence that is not one of them. Evidence for neighbour pairs must name them explicitly, because only links have a stable order. ([detail](AGENTS.md))
 - **P2** · R3 · No scenario feeds `reference_hazards` to `ctx.react`: hazard-rival arbitration is exercised only by `trech_discrete_transition` and `trech_js_runtime`. Give a chemistry family two candidate hazard laws for one channel and grade them against an evidence source that is not one of the rivals (held-out Geant4-derived or measured transition rates). ([detail](AGENTS.md))
 - **P2** · R3 · No scenario has overlapping `ctx.evolve` rivals today: the glass furnace's trained laws split its population cleanly, so rival arbitration is exercised only by `trech_state_evolution`. Exercise it on a family with two candidate operator families for one quantity and an evidence source that is not one of the rivals (a held-out Geant4-derived or measured rate). The scenario-chosen `physics_source` families of the furnace are the obvious place to retire into emergent selection. ([detail](AGENTS.md))
@@ -57,6 +57,45 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Observer physical validation: measured references and varied density/geometry/source context; other families and general chemistry/state dynamics. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 - **P2** · R2 · Turn distilled/illustrative maps into Geant4-trained response models (the 2026-10-18 change removed fabricated inputs only). ([detail](#2026-10-18--real-input-dependencies-and-continued-3d-replay-parity))
 
+<a name="trusting-the-leader-on-unseen-contexts-2026-12-24"></a>
+
+## Trusting the leader on unseen contexts (2026-12-24)
+
+- [x] `MethodArbiter`: where every error law is remote and no own error is known, a restored arbiter
+  takes the first method of its leader order that predicts there if that method beat the median
+  prior over the whole learned run, else the median. The test (`arbiterTrustsLeaderUnseen`) is the
+  policy gate with the prior in the leader's place: at least `evidence_calls` compared calls, a
+  positive summed log ratio and a summed squared error no larger. No forgetting, no new parameter.
+  The totals are exported as `versus_prior`; a state without them behaves as before. Records carry
+  `by_leader`, summaries `unseen_leader_selection_share`. Learning runs are unchanged.
+- [x] How it was chosen. Twelve rules were replayed on the recorded runs; the median was the worst.
+  To test them on data they were not chosen on, the arbiter was retrained at 24 other temperatures
+  and on splits of the observer's rows by material, energy and length, with every subset of methods.
+  Loss against the best fixed choice (any one method, or the median, on the same unseen elements),
+  mean / worst, in log RMSE:
+
+| Evidence (retrained) | Cases | Median (before) | Always the leader | This rule |
+| --- | ---: | ---: | ---: | ---: |
+| Furnace, without the learned operator | 84 | 0.72 / 1.5 | 0.38 / 1.1 | 0.19 / 1.0 |
+| Furnace, with it | 147 | 0.93 / 3.0 | 0.02 / 0.6 | 0.05 / 1.3 |
+| Lamp, without the learned operator | 616 | 0.74 / 4.1 | 0.22 / 1.7 | 0.18 / 1.7 |
+| Lamp, with it | 796 | 2.55 / 7.4 | 0.02 / 2.0 | 0.02 / 2.0 |
+| Particle observer | 17 | 0.72 / 1.6 | 0.00 / 0.0 | 0.00 / 0.0 |
+
+  A loss of 0.1 is about 10 % in RMSE. The learned operator imitates the law that supplies the
+  field reference, so the rows without it are the fairer field test. There the rule halves the
+  furnace loss of always taking the leader. With the operator, always taking the leader is slightly
+  better on the furnace.
+- [x] Particle observer, frozen on 32 held-out Geant4 rows: RMSE 0.0089 → 0.0072. The final model is
+  now taken on every row, which ties the best fixed choice. `scripts/validate_observer_rivals.py`
+  has `--require-no-loss` in place of `--require-gain`, and CTest `trech_observer_rivals` uses it.
+- [x] Fields: see the [lattice record](../lattice/ROADMAP.md#2026-12-24-unseen-leader). Law:
+  `arbiter.transfer` ([formal record](../formal/ROADMAP.md#transfer-2026-12-24)).
+- [x] Negative results: requiring the leader to win in every learned region rejects nearly every
+  leader; testing it at the edges of the learned contexts did not hold up on the retrained data.
+- [ ] Residual (queued P2 above): one decision per run, and no way to show in advance that the new
+  contexts resemble the learned ones.
+
 <a name="rival-choices-on-real-evidence-2026-12-23"></a>
 
 ## Rival choices on real evidence (2026-12-23)
@@ -72,10 +111,11 @@ dated record below, and queue its residuals in the same change.
   0.0111, engine's choice 0.0061 / 0.0089, best per row 0.0036 / 0.0051, tally noise 0.0013 / 0.0014.
   Learning: the mean on 2 rows, then the final model on 70. Held out: the final model on the 16 rows
   within the learned support, the median prior on the 16 beyond it. Every recorded law holds in both
-  runs. `--require-gain` fails today, by design of the check: the engine loses to the better model.
+  runs. The held-out loss to the better model was closed on 2026-12-24 (record above).
   `--harvest` on the same engine remakes all 104 rows identically (57 s with six processes).
 - [x] Prototyped and reverted: an in-run novelty score for the prior (item above).
-- [ ] Residual (queued above): the unseen rule; rivals of `ctx.evolve`, `ctx.react` and
+- [x] The unseen rule (2026-12-24, record above).
+- [ ] Residual (queued above): rivals of `ctx.evolve`, `ctx.react` and
   `ctx.interact` still have no scenario.
 
 ## Local error-law uncertainty (2026-12-20)

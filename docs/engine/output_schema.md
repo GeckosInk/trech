@@ -1365,7 +1365,9 @@ chose on that call:
   `mean_error` (the decayed geometric mean of its graded errors there, or null), as flat
   row-major arrays where `null` means none and `"inf"`/`"-inf"` are infinities;
 - the result: `selection` (-1 for none), `policy`, `leader`, and per cell the flags `learned`,
-  `unseen`, `by_last_error` (decided by the methods' own errors) and `by_near_law`;
+  `unseen`, `by_last_error` (decided by the methods' own errors), `by_near_law` and `by_leader`
+  (an unseen cell decided by a leader that beat the median while learning; since 2026-12-24, absent
+  in older records and then read as 0);
 - `error_reading`: `"last"` or `"mean"`, which of the two own errors the call decided by. A record
   from before the second reading has neither `mean_error` nor `error_reading` and is read as `last`.
 
@@ -1383,8 +1385,10 @@ The final record adds `summary`:
 - `best_single_method` (on common cells), `arbitrated_rmse`, `arbitrated_rmse_learned` and
   `oracle_rmse`;
 - `learned_selection_share` and `learned_policy_share`; where used, `unseen_context_share`,
-  `last_error_selection_share` (cells decided by the methods' own errors there) and
-  `near_law_selection_share` (by the lowest predicted error among laws that are not remote);
+  `last_error_selection_share` (cells decided by the methods' own errors there),
+  `near_law_selection_share` (by the lowest predicted error among laws that are not remote) and
+  `unseen_leader_selection_share` (unseen cells decided by a leader that beat the median while
+  learning);
 - `own_error_reading`: which [reading of the methods' own errors](field_evolution.md#two-readings-of-a-methods-own-errors)
   is `in_use` (`last` or `mean`), its decayed log-ratio `score` (positive: the mean has done better),
   `scored_calls` and `mean_calls` (calls the mean decided);

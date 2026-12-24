@@ -296,7 +296,7 @@ if (Python3_Interpreter_FOUND)
     NAME trech_observer_rivals
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/validate_observer_rivals.py
       --binary $<TARGET_FILE:trech> --law-checker $<TARGET_FILE:test_formal_laws>
-      --out ${CMAKE_CURRENT_BINARY_DIR}/observer_rivals
+      --out ${CMAKE_CURRENT_BINARY_DIR}/observer_rivals --require-no-loss
   )
   add_test(
     NAME trech_validation_pairs

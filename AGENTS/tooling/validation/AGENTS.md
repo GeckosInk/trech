@@ -376,4 +376,5 @@ its own `*.build_record.json` written by `tools/torch/publish_domain_learner.py`
   [`scripts/validate_observer_rivals.py`](../../../scripts/validate_observer_rivals.py) (CTest
   `trech_observer_rivals`) grades how the engine chooses between the two trained observers on stored
   Geant4 rows and checks the recorded choices with `test_formal_laws`. It fails on a broken run or
-  law; the lost accuracy on held-out rows fails only under `--require-gain`.
+  law, and under `--require-no-loss` (which CTest passes) when the frozen choice is worse on the
+  held-out rows than any fixed choice. A tie passes: always taking the best model is right there.

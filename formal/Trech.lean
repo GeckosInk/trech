@@ -42,6 +42,7 @@ public import Trech.Methods.ReactionEnergy
 public import Trech.Methods.PolicyGate
 public import Trech.Methods.Frozen
 public import Trech.Methods.Unseen
+public import Trech.Methods.Transfer
 public import Trech.Methods.LastError
 public import Trech.Methods.ErrorReading
 public import Trech.Methods.EvidenceStart
