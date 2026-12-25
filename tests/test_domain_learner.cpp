@@ -4,6 +4,7 @@
 #include "trech/ml/DomainDiscovery.hpp"
 #include "trech/ml/DomainLearner.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -589,6 +590,74 @@ void leverageFollowsActiveBasis() {
   }
 }
 
+// Two features that move together (b follows a). With `supportGaps` a law with few rows must
+// recognise a fresh row of the same population and still call far a row that breaks the relation
+// inside the box. With 32 rows or fewer every row is a support centre, so the covering radius alone
+// is zero: without the option every fresh row is far.
+void sparseSupport() {
+  auto o = baseOptions();
+  o.minElements = 4;
+  o.capacity.maxDomains = 1;
+  double worstFresh = 0.0, worstCaught = 1.0, strictFresh = 1.0;
+  bool everyRowACentre = true, restores = true;
+  // Rows, and how often each is repeated (a settled system reports the same context again).
+  const std::vector<std::pair<int, int>> cases{{12, 1}, {19, 1}, {32, 1}, {33, 1}, {40, 1}, {19, 8}};
+  for (const auto& [rows, repeats] : cases) {
+    double fresh = 0.0, caught = 0.0;
+    std::size_t freshCount = 0, brokenCount = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+      Rng rng{seed * 7919};
+      rng.uniform();
+      auto row = [&](std::vector<double>& out) {
+        const double a = rng.uniform();
+        out.insert(out.end(), {a, a + 0.02 * (rng.uniform() - 0.5)});
+      };
+      std::vector<double> contexts;
+      for (int i = 0; i < rows; ++i) row(contexts);
+      DomainLearnerBatch batch;
+      for (int r = 0; r < repeats; ++r) batch.features.insert(batch.features.end(), contexts.begin(), contexts.end());
+      batch.count = static_cast<std::size_t>(rows * repeats);
+      for (std::size_t i = 0; i < batch.count; ++i) batch.targets.push_back(1.0 + batch.features[2 * i]);
+      o.supportGaps = true;
+      DomainLearner learner(o);
+      learner.update(batch);
+      if (rows <= 32 && repeats == 1) {
+        const auto leaf = learner.exportState().at("leaves").at(0);
+        everyRowACentre = everyRowACentre && leaf.at("support_centers").size() == 2u * static_cast<std::size_t>(rows);
+      }
+      std::vector<double> probe, remote;
+      for (int i = 0; i < 100; ++i) row(probe);
+      learner.predict(probe, 100, 1.0, &remote);
+      for (double r : remote) { fresh += r > 1.0; ++freshCount; }
+      std::vector<double> restored;
+      DomainLearner::fromState(learner.exportState(), true).predict(probe, 100, 1.0, &restored);
+      restores = restores && restored == remote && learner.exportState().at("options").at("support_gaps").get<bool>();
+      if (rows <= 32) {
+        o.supportGaps = false;
+        DomainLearner strict(o);
+        strict.update(batch);
+        restores = restores && !strict.exportState().at("options").contains("support_gaps");
+        strict.predict(probe, 100, 1.0, &remote);
+        strictFresh = std::min(strictFresh, static_cast<double>(std::count_if(remote.begin(), remote.end(), [](double r) { return r > 1.0; })) / 100.0);
+      }
+      probe.clear();
+      while (probe.size() < 200) {
+        const double a = rng.uniform(), b = rng.uniform();
+        if (std::abs(a - b) > 0.5) probe.insert(probe.end(), {a, b});
+      }
+      learner.predict(probe, 100, 1.0, &remote);
+      for (double r : remote) { caught += r > 1.0; ++brokenCount; }
+    }
+    worstFresh = std::max(worstFresh, fresh / static_cast<double>(freshCount));
+    worstCaught = std::min(worstCaught, caught / static_cast<double>(brokenCount));
+  }
+  check(everyRowACentre, "up to 32 rows are all support centres (the case the covering radius cannot measure)");
+  check(strictFresh > 0.95, "by the covering radius alone nearly every fresh row is far (least " + std::to_string(strictFresh) + ")");
+  check(restores, "the option and its distances survive an export, and the default export does not name it");
+  check(worstFresh < 0.1, "a sparse law recognises fresh rows of its population (worst " + std::to_string(worstFresh) + " remote)");
+  check(worstCaught > 0.8, "a sparse law still calls rows off its joint support remote (worst " + std::to_string(worstCaught) + " caught)");
+}
+
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--export") return exportParity(argv[2]);
   regimesEmerge();
@@ -600,6 +669,7 @@ int main(int argc, char** argv) {
   meanStandardError();
   leverageFlagsHiddenExtrapolation();
   leverageFollowsActiveBasis();
+  sparseSupport();
   largeDensityPopulation();
   capacity();
   invalid();

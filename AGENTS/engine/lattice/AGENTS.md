@@ -101,7 +101,10 @@ statistics favour it.
    - **Last errors.** Where the leader abstains, or a restored arbiter meets an unseen cell, the
      predicting method with the lowest own error at that cell over the last interval is chosen under
      either policy (`Trech.Methods.LastError`, 2026-12-23,
-     [results](ROADMAP.md#2026-12-23-last-error)).
+     [results](ROADMAP.md#2026-12-23-last-error)). A cell is *unseen* when one compared law is remote
+     under the learned policy, or all are under the leader policy (2026-12-25). An unseen cell without
+     an own error takes a method that beat the median over the learned run, else the median
+     ([rule](../inference/ROADMAP.md#comparing-only-laws-that-hold-2026-12-25)).
 
    No textbook threshold decides anything.
 4. **Common reference, same horizon.** After grading, every method observes the reference:
@@ -414,6 +417,10 @@ Reading:
 
 ## Common mistakes
 
+- **Expecting a second learning run to broaden a state.** `continue_field_state` goes on learning, but
+  the operator and the error laws forget, so the state describes the last run's end
+  ([measurements](ROADMAP.md#2026-12-25-two-learning-temperatures)). Grade such a state at held-out
+  temperatures before using it.
 - **Reading the global order at a cell its leader skips.** A leader that abstains says nothing about
   the next method there. On the frozen furnace this and the median prior made up about 40 % of the run's
   error until 2026-12-23. Use evidence from the cell itself before any run-wide ranking.

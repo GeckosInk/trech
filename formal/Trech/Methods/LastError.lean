@@ -13,7 +13,7 @@ public import Trech.Methods.Unseen
 
 Role: `method_property`. `MethodArbiter::step` ranks the methods on whole calls (the leader) and
 by error laws over the context. Both can say nothing about one element: the leader may abstain
-there, and in a restored arbiter every error law may be remote (`Trech.Methods.Unseen`). On such
+there, and in a restored arbiter the error laws may be remote (`Trech.Methods.Unseen`). On such
 an element the engine reads each method's realized error at that element over the last interval
 (`MethodArbiterBatch::lastError`), which is known before the call, and takes the predicting
 method with the lowest one. Where none is known, an unseen element keeps the prior, and a
@@ -37,8 +37,8 @@ Theorems:
   (`Unseen.choice_unseen`).
 * `choice_leader_predicts`, `choice_no_evidence`: where the leader predicts a seen element, or
   before evidence, the rule changes nothing.
-* `near_nonempty_iff`, `near_not_remote`: a seen element of a restored arbiter that has a law
-  has one that is not remote, and only such a law is chosen.
+* `near_nonempty`, `near_not_remote`: a seen element of a restored arbiter that has a law has one
+  that is not remote, and only such a law is chosen.
 * `rule_changes_choice`: the rule is not vacuous (`decide`).
 
 Mathlib supplies the minimum over a finite set (`Finset.exists_min_image`), `Finset.sdiff_nonempty`
@@ -142,11 +142,16 @@ theorem choice_no_evidence (abstains unseen : Bool) (own near rest : Option ι) 
     choice false abstains unseen own near rest = rest := by
   simp [choice]
 
-/-- Among the laws of an element, one is not remote exactly when the element is not unseen. -/
-theorem near_nonempty_iff [DecidableEq ι] {laws remote : Finset ι} (hlaws : laws.Nonempty) :
-    (laws \ remote).Nonempty ↔ ¬ Unseen.IsUnseen true laws remote := by
+/-- Among the laws of a seen element, at least one is not remote. -/
+theorem near_nonempty [DecidableEq ι] {useLearned : Bool} {laws remote : Finset ι}
+    (hlaws : laws.Nonempty) (hseen : ¬ Unseen.IsUnseen true useLearned laws remote) :
+    (laws \ remote).Nonempty := by
   rw [Finset.sdiff_nonempty]
-  simp [Unseen.IsUnseen, hlaws]
+  intro hsub
+  refine hseen ⟨rfl, hlaws, ?_⟩
+  cases useLearned
+  · simpa using hsub
+  · simpa [Finset.inter_eq_left.mpr hsub] using hlaws
 
 theorem near_not_remote [DecidableEq ι] {laws remote : Finset ι} {predicted : ι → ℝ} {m : ι}
     (hm : IsLowest (laws \ remote) predicted m) : m ∈ laws ∧ m ∉ remote :=

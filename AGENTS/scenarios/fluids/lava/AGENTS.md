@@ -29,8 +29,9 @@ the validation reference. Nothing feeds back, and the normal-path emits are byte
 
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
-disabled. `record_field_arbitration=true` adds the arbiter's exact inputs and choice to every
-record. All three require `engine_field_evolution=true` and leave the lamp's own state
+disabled. `continue_field_state` loads one and goes on learning; it needs a state saved with
+`export_field_rows=true`. `record_field_arbitration=true` adds the arbiter's exact inputs and choice
+to every record. All of them require `engine_field_evolution=true` and leave the lamp's own state
 untouched. The [transfer check](../../../engine/lattice/ROADMAP.md#2026-12-23-last-error)
 grades against the lamp's teacher at 318, 325 and 343 K.
 

@@ -109,18 +109,24 @@ function lavaLampFieldEnabled() {
     field.enabled = !!TRECH_PARAMETER("engine_field_evolution");
     field.exportState = TRECH_PARAMETER("export_field_state");
     field.recordArbitration = TRECH_PARAMETER("record_field_arbitration");
-    const path = TRECH_PARAMETER("frozen_field_state");
+    field.exportRows = TRECH_PARAMETER("export_field_rows");
+    const frozen = TRECH_PARAMETER("frozen_field_state"), learned = TRECH_PARAMETER("continue_field_state");
+    const path = frozen || learned;
     if (!field.enabled && (field.exportState || field.recordArbitration || path))
       throw new Error("Field validation state and arbitration records require engine_field_evolution=true");
+    if (frozen && learned) throw new Error("Use either frozen_field_state or continue_field_state, not both");
+    if (field.exportRows && !field.exportState) throw new Error("export_field_rows needs export_field_state=true");
     if (path) {
-      field.frozen = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
-      if (!field.frozen) throw new Error("Missing field validation state in " + path);
+      field.restored = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
+      if (!field.restored) throw new Error("Missing field validation state in " + path);
+      field.frozen = !!frozen;
     }
   }
   return LAVA_LAMP_FIELD.enabled;
 }
 // Reserve room for the final validation state and the arbitration records only when requested.
 TRECH_CHECKS["lava_lamp"].observePayloadBytes = function() {
+  if (LAVA_LAMP_FIELD.exportRows) return 134217728;  // the learners' rows as well
   return LAVA_LAMP_FIELD.exportState || LAVA_LAMP_FIELD.recordArbitration ? 16777216 : 0;
 };
 // Emits per output frame the observer adds (the scenario reserves them in its hook budget).
@@ -151,10 +157,13 @@ TRECH_CHECKS["lava_lamp"].observeFrame = function(ctx, observed) {
         diffusivity_m2_s: 1e-6 * state.params.carrierThermalDiffusivityMm2S,
         expansion_per_unit: state.params.carrierThermalExpansionPerK,
         body_acceleration_m_s2: [0.0, 0.0, -9.81]}});
-    if (LAVA_LAMP_FIELD.frozen) spec.options = {warm_start: LAVA_LAMP_FIELD.frozen, frozen: true};
+    if (LAVA_LAMP_FIELD.restored) spec.options = {warm_start: LAVA_LAMP_FIELD.restored, frozen: LAVA_LAMP_FIELD.frozen};
     if (LAVA_LAMP_FIELD.recordArbitration) spec.options = Object.assign({record_arbitration: true}, spec.options);
   }
-  if (final && LAVA_LAMP_FIELD.exportState) spec.export_state = true;
+  if (final && LAVA_LAMP_FIELD.exportState) {
+    spec.export_state = true;
+    spec.export_rows = LAVA_LAMP_FIELD.exportRows;
+  }
   const record = ctx.evolveField(spec);
   LAVA_LAMP_FIELD.lastTimeS = timeS;
   if (record) {

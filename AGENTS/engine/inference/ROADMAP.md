@@ -25,7 +25,9 @@ dated record below, and queue its residuals in the same change.
 
   ([detail](#emergent-grouping-default-2026-11-20))
 - **P2** · R3 · `ctx.cascade` rival arbitration sees one context per call, so its per-context choice converges slowly: after 80 calls the late misses lie within 0.175 of the laws' crossing, and more calls do not shrink them monotonically (320 calls: RMSE 0.032 vs 0.052 at 80). Let a population cascade (one call over many contexts) feed one arbiter step, or warm-start it from an exported state. Also, a same-band consumer of a rival's output reads the last writer before the band's choice. ([detail](../../../docs/engine/scenario_hooks.md))
-- **P2** · R3 · A restored arbiter's trust in its leader on unseen contexts is one decision for the whole learned run. That is right when one method was better throughout, but it cannot say *where* a leader stops being better. Measured on independent retrainings (24 other training temperatures, every subset of methods): on the lamp without the learned operator the rule can still end 1.7 in log RMSE behind the best fixed choice (0.18 on average), because some subsets keep the median where the leader was better, and others the reverse. Tests at the edges of the learned contexts looked perfect on the first runs and were no better on independent ones. Next: learn from runs at two or more conditions, so that part of the evidence really lies outside the rest, and score transfer on that. ([detail](#trusting-the-leader-on-unseen-contexts-2026-12-24))
+- **P2** · R3 · A frozen arbiter opens a run on error laws that remember only the calm end of the runs they learned from (their learners forget: 0.97 per call, about 98 calls). On the lamp one cell next to the heater decides the first interval: persistence's law promises 0.002 K there, inside its support, and is off by 2.5 K, where conduction is off by 0.7 K. Which of the two wins flips with an unrelated candidate, and that alone doubles or halves the lamp's frozen error. Laws that never forget are no answer as they stand (furnace 14 to 31 K against 5 to 11 K). Next: a memory that keeps openings without slowing the laws down, for example a stratified buffer by recent change, graded on both scenarios at the 16 held-out temperatures. ([detail](#comparing-only-laws-that-hold-2026-12-25))
+- **P3** · R3 · A restored arbiter's trust in a method on unseen contexts is one decision for the whole learned run; it cannot say *where* the method stops being better. On independent retrainings without the learned operator it can still end 1.7 in log RMSE behind the best fixed choice on the lamp (0.18 on average). Scoring transfer on a second learning condition was measured on 2026-12-25 and is worse than the whole run: one new condition is one sample. It would take a campaign over many conditions, so that transfer is scored on many new ones. ([detail](#comparing-only-laws-that-hold-2026-12-25))
+- **P2** · R3 · The domain learner's joint support test measures distance on each domain's own spread, while its box test uses the larger of the domain's and the population's. A feature a domain met at one value then makes any other value infinitely far: in the field error laws 4 to 20 % of (domain, feature) pairs have under a thousandth of the population's spread, and remoteness reaches 10¹⁶. Measuring both alike changed frozen results by −9 to +5 % on the furnace and under 1 % on the lamp (one learning run each), but it moves every learner in the engine, so switching it on everywhere needs the furnace, lamp, efflux and chemistry learner records re-pinned and graded together. Try it first in the arbiter's error laws only, where `supportGaps` proved harmless. ([detail](#comparing-only-laws-that-hold-2026-12-25))
 - **P2** · R3 · No scenario routes `ctx.interact` by domain or feeds it `reference_pairs`. `glass_from_sand` declares per-element kinds. Route a pair family from an undeclared same-role pool (the lava lamp parcels or the furnace conduction cells), and grade its rivals against pair evidence that is not one of them. Evidence for neighbour pairs must name them explicitly, because only links have a stable order. ([detail](AGENTS.md))
 - **P2** · R3 · No scenario feeds `reference_hazards` to `ctx.react`: hazard-rival arbitration is exercised only by `trech_discrete_transition` and `trech_js_runtime`. Give a chemistry family two candidate hazard laws for one channel and grade them against an evidence source that is not one of the rivals (held-out Geant4-derived or measured transition rates). ([detail](AGENTS.md))
 - **P2** · R3 · No scenario has overlapping `ctx.evolve` rivals today: the glass furnace's trained laws split its population cleanly, so rival arbitration is exercised only by `trech_state_evolution`. Exercise it on a family with two candidate operator families for one quantity and an evidence source that is not one of the rivals (a held-out Geant4-derived or measured rate). The scenario-chosen `physics_source` families of the furnace are the obvious place to retire into emergent selection. ([detail](AGENTS.md))
@@ -57,13 +59,72 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Observer physical validation: measured references and varied density/geometry/source context; other families and general chemistry/state dynamics. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 - **P2** · R2 · Turn distilled/illustrative maps into Geant4-trained response models (the 2026-10-18 change removed fabricated inputs only). ([detail](#2026-10-18--real-input-dependencies-and-continued-3d-replay-parity))
 
+<a name="comparing-only-laws-that-hold-2026-12-25"></a>
+
+## Comparing only laws that hold (2026-12-25)
+
+The task was to learn at two conditions, so that transfer could be scored on evidence that really lies
+outside the rest. Doing it showed a different fault first.
+
+- [x] Fault. Under the learned policy a restored arbiter took the lowest predicted error over *all*
+  laws and called an element unseen only when *every* law was remote. One remote law with a wrong, tiny
+  promise therefore won. Now one remote law is enough under the learned policy; under the leader policy
+  all must be, as before. Where the leader is not trusted, the best trusted method that predicts the
+  element comes before the median. No parameter. Laws `arbiter.unseen_prior` and `arbiter.transfer`
+  ([formal record](../formal/ROADMAP.md#comparing-only-laws-that-hold-2026-12-25)).
+- [x] Which test, scored on recorded batches (the replay reproduces every engine choice; overall RMSE in
+  K). "Learned" states come from an experimental learned operator that forgets nothing, learned at one
+  condition or at two in turn; the states the engine saves today all follow the leader policy:
+
+| Frozen runs | Before | Winner's law remote | Any law remote | Only near laws compared |
+| --- | ---: | ---: | ---: | ---: |
+| Learned policy, furnace 1550 / 1680 / 1820 / 1880 K, one condition | 7.6 / 9.7 / 10.3 / 11.7 | 5.2 / 6.9 / 6.4 / 8.4 | **4.6 / 6.0 / 5.7 / 7.9** | 15.9 / 18.4 / 21.8 / 20.7 |
+| Same, two conditions | 20.1 / 22.6 / 25.3 / 26.3 | 4.6 / 6.6 / 7.9 / 8.2 | **3.7 / 5.6 / 7.2 / 7.6** | 28.3 / 31.6 / 35.1 / 36.3 |
+| Learned policy, lamp 312 / 325 / 343 K, two conditions | 0.044 / 0.089 / 0.161 | 0.042 / 0.083 / 0.155 | **0.041 / 0.082 / 0.153** | not scored |
+| Leader policy, lamp, seven temperatures | **0.023 to 0.099** | 0.040 to 0.195 | 0.040 to 0.195 | not scored |
+
+  The engine then gave 4.58 / 5.76 / 5.48 / 7.53 and 3.65 / 5.75 / 7.43 / 7.75 K on the first two rows.
+  All of this table was measured before the support measure below.
+- [x] The rule exposed a second fault: a law with 32 distinct rows or fewer had a zero support radius
+  (every row a centre), so it called every new context remote. In `trech_rival_records` one such law
+  (19 rows) marked all 12 deployed `ctx.cascade` calls unseen, 8 of them inside the learned range.
+  `DomainLearnerOptions::supportGaps` gives a domain with fewer other rows than centres at least the
+  mean distance between neighbouring centres. In `sparseSupport` (12 to 40
+  rows, 20 seeds each) fresh rows of the same population called remote go from all of them, at 32 rows
+  or fewer, to at most 8 %, and every row off the joint support stays caught.
+- [x] Only the arbiter's error laws use it. Frozen overall RMSE in K, one learning temperature:
+
+| Gap measure in | Furnace 1550 / 1680 / 1820 K | Lamp 312 / 325 / 343 K |
+| --- | ---: | ---: |
+| nobody (before) | 5.290 / 7.212 / 7.568 | 0.0233 / 0.0416 / 0.0709 |
+| **the arbiter's error laws** | 5.291 / 7.212 / 7.568 | 0.0233 / 0.0417 / 0.0710 |
+| the learned operator | 7.171 / 9.490 / 9.003 | 0.0408 / 0.0830 / 0.1558 |
+
+  A law that predicts does better silent on what it has not met, because other methods step in; a law
+  that judges loses its evidence that way. Do not turn the option on for a predictor without grading it.
+- [x] No change where nothing was wrong: the 16 held-out field runs of the engine's own states keep
+  their results to within 0.4 % (the unseen rule changes nothing there, the support measure below this
+  little), with 46 of 48 windows won, two tied and none lost, and every recorded law holds.
+- [x] Learning at several conditions in turn: `continue_field_state` and `export_field_rows` in both
+  validation companions, `--train-at` in `scripts/validate_field_transfer.py`
+  ([guide](../../../docs/engine/field_evolution.md#learning-at-more-than-one-temperature)). With today's
+  operators a second condition makes the frozen result **worse** at every held-out temperature, because
+  the learned operator and the error laws keep only the last one.
+- [x] Negative: scoring trust only on contexts of the second condition that the first had not reached.
+  Replayed on 20 pairs of field conditions and 30 orders of observer materials, loss against the best
+  fixed choice in log RMSE (mean): lamp with the learned operator 0.345 against 0.033 for the whole run,
+  furnace with it 0.091 against 0.038, observer 0.058 against 0.014. Votes, per-condition weights and
+  "any condition" were within noise of the whole run.
+- [ ] Residuals (queued above): the laws' memory of openings, trust by region, the joint support metric;
+  and the operator's own memory ([lattice queue](../lattice/ROADMAP.md#priority-queue)).
+
 <a name="trusting-the-leader-on-unseen-contexts-2026-12-24"></a>
 
 ## Trusting the leader on unseen contexts (2026-12-24)
 
 - [x] `MethodArbiter`: where every error law is remote and no own error is known, a restored arbiter
   takes the first method of its leader order that predicts there if that method beat the median
-  prior over the whole learned run, else the median. The test (`arbiterTrustsLeaderUnseen`) is the
+  prior over the whole learned run, else the median. The test (`arbiterTrustsLeaderUnseen`, `arbiterTrustsUnseen` since 2026-12-25) is the
   policy gate with the prior in the leader's place: at least `evidence_calls` compared calls, a
   positive summed log ratio and a summed squared error no larger. No forgetting, no new parameter.
   The totals are exported as `versus_prior`; a state without them behaves as before. Records carry
@@ -93,7 +154,7 @@ dated record below, and queue its residuals in the same change.
   `arbiter.transfer` ([formal record](../formal/ROADMAP.md#transfer-2026-12-24)).
 - [x] Negative results: requiring the leader to win in every learned region rejects nearly every
   leader; testing it at the edges of the learned contexts did not hold up on the retrained data.
-- [ ] Residual (queued P2 above): one decision per run, and no way to show in advance that the new
+- [ ] Residual (queued P3 above): one decision per run, and no way to show in advance that the new
   contexts resemble the learned ones.
 
 <a name="rival-choices-on-real-evidence-2026-12-23"></a>

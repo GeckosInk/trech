@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Grade frozen field selection at held-out temperatures against each scenario's teacher.
 
-Writes the training run, one frozen run per held-out temperature, the transferred state and
-comparison.json under a new directory. The held-out runs are independent and run side by side
+Writes the training runs, one frozen run per held-out temperature, the transferred state and
+comparison.json under a new directory. By default one run at the scenario's own temperature learns.
+--train-at learns at several temperatures in turn: each run continues from the state, training rows
+included, that the one before it saved. The held-out runs are independent and run side by side
 (--jobs). A completed measurement can show a loss. Use --require-gain to gate on every held-out
 run's overall comparison with every full-coverage method, including persistence, and
 --require-windows to also fail if any of its three windows is worse than the best of them (a tie,
@@ -56,7 +58,7 @@ def comparison(record: dict) -> dict:
                 best_full_rmse=full[best], beats_best_full=selected < full[best], methods=own)
 
 
-def grade(directory: Path, name: str, frozen: bool) -> tuple[dict, dict]:
+def grade(directory: Path, name: str, restored: str | None, state_path: Path | None) -> tuple[dict, dict]:
     _, _, _, intervals, cells = CASES[name]
     scores = json.loads((directory / "trech_scores.jsonl").read_text().splitlines()[-1])
     if scores["hook_emit_dropped_count"]:
@@ -75,19 +77,20 @@ def grade(directory: Path, name: str, frozen: bool) -> tuple[dict, dict]:
     if count != intervals + 1:
         raise ValueError(f"Expected {intervals + 1} records, got {count}")
     summary = field["summary"]
-    if frozen:
-        saved = (directory.parent / "state.json").read_bytes()
+    frozen = restored == "frozen"
+    if state_path:
+        saved = state_path.read_bytes()
         with (directory / "trech_provenance.jsonl").open() as stream:
             inputs = json.loads(next(stream))["scenario_sources"]["data"]
         digest = hashlib.sha256(saved).hexdigest()
         if not any(item["sha256"] == digest for item in inputs):
-            raise ValueError("Frozen field file missing from run provenance")
-        if field["state"] != json.loads(saved):
+            raise ValueError("Restored field file missing from run provenance")
+        if frozen and field["state"] != json.loads(saved):
             raise ValueError("Frozen grading changed the transferred state")
     if (summary["reference_kind"] != "teacher" or summary["independent_anchor"] is not False
             or summary["graded_cells"] != intervals * cells or len(summary["phases"]) != 3
             or any(summary["compute_budget"][k] != v for k, v in BUDGET.items())
-            or summary.get("restored") != ("frozen" if frozen else None)
+            or summary.get("restored") != restored
             or summary.get("frozen", False) is not frozen):
         raise ValueError("Unexpected grading population, evidence source, compute budget or restore mode")
     phases = [comparison(phase) for phase in summary["phases"]]
@@ -103,6 +106,8 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--held-out", type=float, nargs="+", metavar="K",
                         help="held-out temperatures (default: the scenario's list in CASES)")
+    parser.add_argument("--train-at", type=float, nargs="+", metavar="K",
+                        help="learn at these temperatures in turn (default: the scenario's own)")
     parser.add_argument("--jobs", type=int, default=3, help="held-out runs side by side (default 3)")
     parser.add_argument("--law-checker", type=Path, help="test_formal_laws binary: replay the arbiter's laws")
     parser.add_argument("--require-gain", action="store_true")
@@ -110,9 +115,10 @@ def main() -> int:
     args = parser.parse_args()
     name = args.scenario
     param, default, held, _, _ = CASES[name]
-    held = args.held_out or held
-    if default in held or len(set(held)) != len(held):
-        parser.error("held-out temperatures must be distinct and exclude the training temperature")
+    train_at = args.train_at or [default]
+    held = args.held_out or [t for t in held if t not in train_at]
+    if set(train_at) & set(held) or len(set(held)) != len(held):
+        parser.error("held-out temperatures must be distinct and exclude the training temperatures")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     state_path = out / "state.json"
@@ -121,20 +127,20 @@ def main() -> int:
     report = dict(scenario=name, reference_kind="teacher", independent_anchor=False,
                   compute_budget=BUDGET, parameter=param)
 
-    def run(label: str, temperature: float, frozen: bool) -> dict:
+    def run(label: str, temperature: float, source: Path | None, frozen: bool, rows: bool = False) -> tuple[dict, dict]:
         target = out / label
         cmd = [str(args.trech.resolve()), "run", f"examples/scenarios/{name}/{name}.js",
                "--strict-config", "--param", f"{param}={temperature:g}",
                "--param", "export_field_state=true", "--param", "record_field_arbitration=true",
                "--output", str(target)]
-        if frozen:
-            cmd.extend(["--param", f"frozen_field_state={json.dumps(str(state_path))}"])
+        if source:
+            cmd.extend(["--param", f"{'frozen' if frozen else 'continue'}_field_state={json.dumps(str(source))}"])
+        if rows:
+            cmd.extend(["--param", "export_field_rows=true"])
         with (out / f"{label}.log").open("w") as log:
             subprocess.run(cmd, check=True, cwd=ROOT, env=env, stdout=log)
-        state, result = grade(target, name, frozen)
-        if not frozen:
-            state_path.write_text(json.dumps(state, allow_nan=False))
-        elif args.law_checker:
+        state, result = grade(target, name, ("frozen" if frozen else "continued") if source else None, source)
+        if frozen and args.law_checker:
             laws = out / f"{label}.laws.json"
             check = subprocess.run([str(args.law_checker.resolve()), "--recorded-arbitration",
                                     str(target / "trech_hook_emits.jsonl"), str(state_path), str(laws)],
@@ -142,18 +148,26 @@ def main() -> int:
             if check.returncode:
                 raise ValueError(f"{label}: a proved arbiter law does not hold on this run:\n{check.stdout[-2000:]}")
             result["laws"] = json.loads(laws.read_text())
-        return dict(temperature_k=temperature, **result)
+        return dict(temperature_k=temperature, **result), state
 
     def show(label: str, row: dict) -> None:
         for window in [row["overall"], *row["phases"]]:
             print(name, label, window["calls"], f'{window["arbitrated_rmse"]:.7g} K vs',
                   window["best_full_method"], f'{window["best_full_rmse"]:.7g} K', flush=True)
 
-    report["train"] = run("train", default, False)
-    show("train", report["train"])
+    # Only a run that another one continues saves its training rows; the deployed state has none.
+    report["train"], source = [], None
+    for i, temperature in enumerate(train_at):
+        more = i + 1 < len(train_at)
+        label = f"train_{temperature:g}k" if len(train_at) > 1 else "train"
+        row, state = run(label, temperature, source, False, rows=more)
+        source = out / f"learned_{i + 1}.json" if more else state_path
+        source.write_text(json.dumps(state, allow_nan=False))
+        report["train"].append(row)
+        show(label, row)
     labels = [f"held_out_{temperature:g}k" for temperature in held]
     with ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        report["held_out"] = dict(zip(labels, pool.map(lambda pair: run(*pair, True), zip(labels, held))))
+        report["held_out"] = dict(zip(labels, pool.map(lambda pair: run(*pair, state_path, True)[0], zip(labels, held))))
     for label in labels:
         show(label, report["held_out"][label])
     (out / "comparison.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

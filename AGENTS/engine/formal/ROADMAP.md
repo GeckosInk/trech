@@ -35,6 +35,25 @@ implementation as the running path, with the Lean definition beside it for valid
 - **gated** · R8 · Owner decision: whether to add a physics-specific Lean library (for example PhysLean) as a further reference checkout, so physical laws are also checked against it before being declared.
 - **gated** · R8 · Owner decision: when (if ever) Lean stops being optional for a given path.
 
+<a name="comparing-only-laws-that-hold-2026-12-25"></a>
+
+## Comparing only laws that hold (2026-12-25)
+
+- [x] `Trech.Methods.Unseen`: `IsUnseen` now depends on the policy. Under the learned policy one remote
+  law is enough, under the leader policy all must be remote. `learned_seen_iff`: on a seen element the
+  learned policy compares only laws that hold. `pick_le_of_calibrated`: while every predicted error is
+  within δ of the real one, the lowest is within 2δ of the best. `one_remote_law_breaks` and
+  `near_only_misses`: keeping or dropping a law that does not hold gives no bound.
+- [x] `Trech.Methods.Transfer`: `IsPick`, the leader if trusted, else the trusted method with the
+  highest rate; `exists_isPick`, `pick_trusted`, `pick_none_iff`, `pick_leader`. `Trech.Methods.LastError`:
+  `near_nonempty` follows from "not unseen" under either policy.
+- [x] Mathlib searched first: `Finset.exists_max_image` and `Finset.eq_of_subset_of_card_le` are used; it
+  has nothing on extrapolated comparisons. `check_lean_laws.py` 414/414 from standard axioms, 54 pairs.
+- [x] Conformance: the unseen flag recomputed from the exported learners under both policies (768
+  elements); on 268 of them a remote law wins although others hold (RMSE 0.30 by the rule, 2.00 by the
+  remote promise). `transferPairs` has a third history: leader untrusted, another method trusted (144
+  elements).
+
 <a name="transfer-2026-12-24"></a>
 
 ## Trusting a leader on unseen elements (2026-12-24)

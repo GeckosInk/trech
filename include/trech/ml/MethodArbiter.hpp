@@ -36,11 +36,13 @@ double methodErrorFloor(const std::vector<double>& scale, std::size_t outputs);
 // one only while it has been better on both scores. Within the learned policy an element leaves the leader
 // only when the predicted log-error advantage exceeds the combined standard error of the two
 // predicted means (hysteresis set by evidence, not a constant; it shrinks as a domain's rows grow). In a RESTORED arbiter (fromState),
-// where every method's error law is remote (the context lies beyond the support each was
-// learned on in the earlier run: remoteness > 1, the learner's own boundary), that evidence says
-// nothing about the context. The element takes the leader if, over everything the arbiter learned,
-// the leader did better than the prior (arbiterTrustsLeaderUnseen), else the same prior as before
-// any evidence. Within the run that learns them, remote laws still extrapolate the system's own
+// an error law can be remote (the context lies beyond the support it was learned on in the earlier
+// run: remoteness > 1, the learner's own boundary). The learned policy compares the methods'
+// predicted errors, so one remote law is enough to make the comparison meaningless; the leader policy
+// does not, so there every law must be remote. Such an element is unseen. It takes the leader if, over
+// everything the arbiter learned, the leader did better than the prior (arbiterTrustsUnseen), else
+// the method that did so by the most per call among those that predict it, else the same prior as
+// before any evidence. Within the run that learns them, remote laws still extrapolate the system's own
 // evidence and are used as before.
 //
 // The leader is ranked on whole calls, so it says little about an element it abstains on, and
@@ -49,7 +51,7 @@ double methodErrorFloor(const std::vector<double>& scale, std::size_t outputs);
 // over the last interval (MethodArbiterBatch::lastError) or as a decayed mean of the past ones
 // (meanError), whichever the caller has in use (ErrorReading). The predicting method with the lowest
 // one is chosen under either policy (Trech.Methods.LastError). Where none is known (the first
-// interval, an ungraded deployment) an unseen element takes the leader or the prior as above
+// interval, an ungraded deployment) an unseen element takes a trusted method or the prior as above
 // (Trech.Methods.Transfer); on an element that is not unseen a restored arbiter chooses
 // the lowest predicted error among the laws that are NEAR (remoteness <= 1), because a remote law
 // extrapolates another run's evidence; and an arbiter in its own run follows the leader order.
@@ -98,12 +100,14 @@ struct MethodArbiterBatch {
 struct MethodArbiterResult {
   std::vector<int> selection;           // per element: method index, -1 when no method predicts it
   std::vector<std::uint8_t> learned;    // 1 when chosen from learned (predicted) errors
-  // Restored arbiters only: 1 when every method's error law is remote at the element
-  // (remoteness > 1, beyond the support learned in the earlier run): the element then takes its own
-  // past errors' choice, else the leader where byLeader, else the median prior, as before evidence.
+  // Restored arbiters only: 1 when error laws are remote at the element (remoteness > 1, beyond the
+  // support learned in the earlier run): any of them under the learned policy, all of them under the
+  // leader policy. The element then takes its own past errors' choice, else a trusted method where
+  // byTrusted, else the median prior, as before evidence.
   std::vector<std::uint8_t> unseen;
-  // 1 when an unseen element took the leader because it beat the prior over all the arbiter learned.
-  std::vector<std::uint8_t> byLeader;
+  // 1 when an unseen element took a method because it beat the prior over all the arbiter learned:
+  // the leader if it did, else the best of those that did.
+  std::vector<std::uint8_t> byTrusted;
   // 1 when the element was decided by the methods' own past errors (MethodArbiterBatch::ownError),
   // and 1 when a restored arbiter decided it among its near error laws because the leader abstains.
   std::vector<std::uint8_t> byLastError, byNearLaw;
@@ -138,13 +142,13 @@ bool arbiterLeavesLeader(double bestLog, double leaderLog, double bestVariance, 
 // suffices (score_alone_admits_worse_total, total_alone_admits_worse_score). False on any NaN.
 bool arbiterAppliesLearnedPolicy(bool informative, double policyScore, double leaderTotal, double learnedTotal);
 
-// May the leader decide an element no error law has seen (Trech.Methods.Transfer,
+// May a method decide an element the error laws cannot rank (Trech.Methods.Transfer,
 // formal/Trech/Methods/Transfer.lean)? The same gate as the learned policy's, with the median prior in
 // the leader's place and nothing forgotten: an unseen context is a new context, not the next moment,
-// so every call the arbiter learned from counts the same. True when the leader was compared with
+// so every call the arbiter learned from counts the same. True when the method was compared with
 // the prior on at least `evidenceCalls` calls, its summed log ratio over them is positive and its
 // summed squared error is no larger. False on any NaN.
-bool arbiterTrustsLeaderUnseen(double calls, std::size_t evidenceCalls, double logScore, double priorTotal, double leaderTotal);
+bool arbiterTrustsUnseen(double calls, std::size_t evidenceCalls, double logScore, double priorTotal, double methodTotal);
 
 class MethodArbiter {
  public:
@@ -198,7 +202,7 @@ struct ArbitrationRecord {
   MethodArbiterBatch batch;
   std::vector<int> selection;               // per element: method index, -1 when none predicts it
   std::vector<std::uint8_t> learned, unseen, byLastError, byNearLaw;
-  std::vector<std::uint8_t> byLeader;       // all 0 in records written before 2026-12-24
+  std::vector<std::uint8_t> byTrusted;      // `by_leader` in records of 2026-12-24, all 0 in older ones
   std::string policy, leader;
 };
 nlohmann::json arbitrationRecordToJson(const MethodArbiterOptions& options, const MethodArbiterBatch& batch,

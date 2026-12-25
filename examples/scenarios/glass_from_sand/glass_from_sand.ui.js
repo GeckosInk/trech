@@ -101,6 +101,16 @@ TRECH_PARAMETERS({
   type: "string", label: "Frozen field validation state", group: "Inference", default: "",
   description: "Grade using a saved trech_field_evolution_v1 JSON file. Repository-relative or absolute. Validation only."
 }; },
+"continue_field_state": function() { return {
+  type: "string", label: "Field validation state to go on learning from", group: "Inference", default: "",
+  description: "Start from a saved trech_field_evolution_v1 JSON file and keep learning, so one state can learn " +
+               "several conditions in turn. Save it with export_field_rows=true. Repository-relative or absolute. Validation only."
+}; },
+"export_field_rows": function() { return {
+  type: "boolean", label: "Export the field state's training rows", group: "Inference", default: false,
+  description: "Add the learners' stored rows to the exported state, so a later run can keep learning from them " +
+               "(continue_field_state). A frozen run does not need them. Validation only."
+}; },
 "record_field_arbitration": function() { return {
   type: "boolean", label: "Record field arbitration", group: "Inference", default: false,
   description: "Include each call's arbitration record (the exact batch the engine's arbiter saw and what it chose) " +

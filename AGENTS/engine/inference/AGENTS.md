@@ -460,11 +460,16 @@ methods that must predict before a call's reference exists. Paths using it:
 - `ctx.predict` names one model and has no rivals. Every multi-method engine path now selects
   through `MethodArbiter`.
 
-A restored `MethodArbiter` (any path) whose error laws are all remote at an element (remoteness
-> 1 from the support learned in the earlier run) takes its leader there if that method beat the
-median prior over the whole learned run (`versus_prior` in the exported state, no forgetting;
-`arbiterTrustsLeaderUnseen`, 2026-12-24), and the median prior otherwise. It counts them in
-`unseen_context_share` and `unseen_leader_selection_share`. States without `versus_prior` keep the
+In a restored `MethodArbiter` (any path) an element is *unseen* where the error laws its policy uses
+are remote (remoteness > 1 from the support learned in the earlier run): **any** of them under the
+learned policy, which compares all predicted errors, and **all** of them under the leader policy,
+which needs a law only where the leader abstains (2026-12-25). Do not unify the two tests: "any" under
+the leader policy doubles the frozen lamp's error, "all" under the learned policy lets one extrapolated
+promise win ([measurements](ROADMAP.md#comparing-only-laws-that-hold-2026-12-25)). An unseen element
+takes its leader if that method beat the median prior over the whole learned run (`versus_prior` in the
+exported state, no forgetting; `arbiterTrustsUnseen`, 2026-12-24), else the method that did with the
+best mean log ratio per call, and the median prior when none did. It counts them in
+`unseen_context_share` and `unseen_trusted_selection_share`. States without `versus_prior` keep the
 median. Learning-run behaviour is unchanged; see the
 [lattice handbook](../lattice/AGENTS.md#cross-run-state-2026-11-20) for the held-out record.
 Since 2026-12-23 a caller may pass each method's error at each element over the last interval
@@ -525,7 +530,8 @@ operator produced as the teacher. It is model-based recursive partitioning, fit 
   output layer, Adam), the pooled law and ridge + the forecast of the law's own residual-bias
   tendency. Extrapolating rows start on the pooled law; leaving it needs 10× the evidence and half
   its error. Extrapolation means leaving the per-feature box or the joint support (≤32
-  farthest-point centres + covering radius, exported); remote rows (half a span past the box or 3
+  farthest-point centres + covering radius, exported; `supportGaps`, on only for the arbiter's error laws, makes the radius of a sparse
+  domain at least the mean distance between neighbouring centres, 2026-12-25); remote rows (half a span past the box or 3
   radii from the support) return to the pooled law whenever it is less remote. A residual network
   may move its law by at most 3 residual standard deviations.
   Linear terms extrapolate at most two spans, curvature never, and outputs stay within one span of

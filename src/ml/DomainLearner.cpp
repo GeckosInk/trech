@@ -222,6 +222,9 @@ struct Mlp {
   }
 };
 
+// Rows closer than this (in standard deviations of their domain) count as the same support point.
+constexpr double kSupportFloor = 1e-6;
+
 struct Leaf {
   int id = -1;
   std::size_t depth = 0;
@@ -472,10 +475,35 @@ struct DomainLearner::Impl {
         if (nearest[i] > far) { far = nearest[i]; next = i; }
       }
       leaf.supportRadius = std::sqrt(std::max(far, 0.0));
+      if (o.supportGaps && leaf.supportRadius <= kSupportFloor) break;  // the others only repeat a centre
     }
-    // Rows that coincide with centres leave a zero radius: keep a floor so a
-    // degenerate support still admits its own rows.
-    leaf.supportRadius = std::max(leaf.supportRadius, 1e-6);
+    // The covering radius says how far a row the law has not met may lie from the centres, but only
+    // the rows that are not centres measure it. With fewer of them than centres (every row of a
+    // young domain is a centre: radius 0) it is the smallest gap in the data and calls any fresh row
+    // of the same population far. With `supportGaps` the centres then measure the gap themselves:
+    // the mean distance of one to its nearest other, as if each were the fresh row in turn.
+    const std::size_t chosen = leaf.centers.size() / d;
+    const auto left = static_cast<std::size_t>(
+        std::count_if(nearest.begin(), nearest.end(), [&](double sq) { return sq > kSupportFloor * kSupportFloor; }));
+    if (o.supportGaps && left < chosen) {
+      double total = 0.0;
+      std::size_t distinct = 0;
+      for (std::size_t a = 0; a < chosen; ++a) {
+        double best = std::numeric_limits<double>::infinity();
+        for (std::size_t b = 0; b < chosen; ++b) {
+          double sq = 0.0;
+          for (std::size_t f = 0; f < d; ++f) {
+            const double r = leaf.centers[a * d + f] - leaf.centers[b * d + f];
+            sq += r * r;
+          }
+          if (sq > kSupportFloor * kSupportFloor) best = std::min(best, sq);
+        }
+        if (std::isfinite(best)) { total += std::sqrt(best); ++distinct; }
+      }
+      if (distinct) leaf.supportRadius = std::max(leaf.supportRadius, total / static_cast<double>(distinct));
+    }
+    // A single repeated row has no gap to measure: keep a floor so it still admits itself.
+    leaf.supportRadius = std::max(leaf.supportRadius, kSupportFloor);
   }
 
   // Clamp to the envelope widened by half a span. Returns true outside it.
@@ -1808,13 +1836,17 @@ nlohmann::json DomainLearner::exportState(bool includeRows, bool includeLeverage
   return {{"schema", "trech_domain_learner_v1"},
           {"features", o.features},
           {"targets", o.targets},
-          {"options", {{"min_elements", o.minElements}, {"max_depth", o.maxDepth},
+          {"options", [&] {
+             nlohmann::json options = {{"min_elements", o.minElements}, {"max_depth", o.maxDepth},
                        {"forgetting", o.forgetting}, {"ridge", o.ridge}, {"exact_law", o.exactLaw},
                        {"split_penalty", o.splitPenalty}, {"min_gain", o.minGain},
                        {"min_support_calls", o.minSupportCalls}, {"refine_every", o.refineEvery},
                        {"merge_cooldown", o.mergeCooldown}, {"tendency_decay", o.tendencyDecay},
                        {"drift_z", o.driftZ}, {"seed", o.seed},
-                       {"tendency_predictor", o.tendencyPredictor}}},
+                       {"tendency_predictor", o.tendencyPredictor}};
+             if (o.supportGaps) options["support_gaps"] = true;
+             return options;
+           }()},
           {"capacity", o.capacity.toJson()},
           {"budget", o.budget.toJson()},
           {"calls", s.call},
@@ -1854,6 +1886,7 @@ DomainLearner DomainLearner::fromState(const nlohmann::json& state, bool frozen)
   o.tendencyDecay = opt.at("tendency_decay").get<double>();
   o.driftZ = opt.at("drift_z").get<double>();
   o.tendencyPredictor = opt.value("tendency_predictor", true);
+  o.supportGaps = opt.value("support_gaps", false);
   o.seed = opt.at("seed").get<std::uint64_t>();
   const auto& cap = state.at("capacity");
   o.capacity.maxDomains = cap.at("max_domains").get<std::size_t>();

@@ -12,7 +12,7 @@ from four-momentum conservation, the energy balance of a recorded step, Beer–L
 probabilities, declared count conservation and the detailed balance of its `log_balance` channels (`Trech.Methods.DetailedBalance`), the running moments behind the statistical stop (`Trech.Methods.Welford`), antisymmetric `ctx.interact` exchange, its capacity-weighted form and its bound-keeping limiter, the bounded explicit step of `ctx.evolve` and `ctx.interact`, the order independence of set networks, the coverage of `ctx.lift`'s absent slots, learned models' `exp`/`sigmoid` output transforms, `ctx.lift` group assembly, its recursion to any depth and its lineage flags, the domain learner's split score, the
 method arbiter's proper squared score, its decayed prequential scores, its policy gate, its frozen deployment (`Trech.Methods.Frozen`), its unseen rule for restored laws (`Trech.Methods.Unseen`) its choice by last errors (`Trech.Methods.LastError`), its trust in a leader on unseen elements (`Trech.Methods.Transfer`), its two readings of those errors (`Trech.Methods.ErrorReading`) and the start of its evidence (`Trech.Methods.EvidenceStart`), stage order inside a `ctx.evolve` band, `ctx.learnDomains` routing and its `withhold_extrapolated` gate, the registration order of `ctx.cascade`, the pruned joint-coverage scan of learned models, their per-feature domain verdict and occupancy bin, and the reaction-enthalpy accounting of process bindings (`Trech.Methods.ReactionEnergy`, classic side in `js/trech_process_operators.js`). Their classic C++/JS code is
 checked against each Lean statement by `trech_formal_laws`, and the pair links by
-`trech_formal_law_pairs` (both in the normal suite, no Lean needed). The 405 Lean theorems
+`trech_formal_law_pairs` (both in the normal suite, no Lean needed). The 414 Lean theorems
 compile with Lean `v4.37.0-rc2` and Mathlib `f32678fb` and depend only on the standard
 axioms (`propext`, `Classical.choice`, `Quot.sound`), checked by the opt-in
 `trech_formal_lean_build`. The count proof uses mathematical integers. The exchange proof uses
@@ -244,22 +244,26 @@ conservation, exponential attenuation from a constant interaction rate, energy c
   2026-12-14): no dependence on the call's reference, earlier calls or their order. Any new
   per-call state that influences selection (a cache, a counter, a time-dependent policy) breaks
   `frozen.call_alone`; keep it out of the frozen path or update the pair.
-- **A restored arbiter's unseen elements take the prior under every policy, unless last errors
-  are known there or the leader earned trust (`Trech.Methods.Transfer`, below).** `unseen` in `MethodArbiter::step` sets both the leader choice and the learned
-  choice to the lower median, so hysteresis and the policy gate cannot move it
-  (`Trech.Methods.Unseen`, 2026-12-16; `unseenPriorPairs`). Since 2026-12-23 a caller that supplies
+- **A restored arbiter's unseen elements take the prior, unless last errors are known there or a
+  method earned trust (`Trech.Methods.Transfer`, below).** Which elements are unseen depends on the
+  policy since 2026-12-25: one remote law is enough under the learned policy, all must be remote under
+  the leader policy (`IsUnseen`). `unseen` in `MethodArbiter::step` sets both the leader choice and the
+  learned choice to the same pick, so hysteresis and the policy gate cannot move it
+  (`Trech.Methods.Unseen`, 2026-12-16; `unseenPriorPairs`). `unseenPriorPairs` recomputes the flag from
+  the exported learners, so a change of the test must change the Lean definition too. Since 2026-12-23 a caller that supplies
   the methods' errors of the last interval (`MethodArbiterBatch::lastError`) decides the element
   first (next point). A change that lets a learned law, the leader order or hysteresis act on
   an unseen element, or that marks elements unseen in the run that learned the laws, breaks
   `unseen.lower_median`, `unseen.fresh_choice` or `unseen.needs_restore`. The law covers the
   arbiter only: under `ctx.evolveField` the frozen methods still step the field, so their
   predictions depend on earlier calls.
-- **A leader is trusted on unseen elements by the whole learned run, never by its recent part.**
-  `Trech.Methods.Transfer` (2026-12-24, `transferPairs`): `arbiterTrustsLeaderUnseen` is the policy
+- **A method is trusted on unseen elements by the whole learned run, never by its recent part.**
+  `Trech.Methods.Transfer` (2026-12-24, `transferPairs`): `arbiterTrustsUnseen` is the policy
   gate with the median prior in the leader's place, on the undecayed `versus_prior` sums in the
   exported state. Only ranking, non-frozen graded calls add to them. Adding forgetting breaks
-  `transfer.order_free`; updating them in a frozen run breaks the frozen law. `by_leader` marks the
-  decided elements. The drift bound is a hypothesis about the new contexts, not a result: do not
+  `transfer.order_free`; updating them in a frozen run breaks the frozen law. The leader comes first if
+  trusted, then the trusted method with the best mean log ratio per call (`IsPick`, 2026-12-25);
+  `by_trusted` marks the decided elements. The drift bound is a hypothesis about the new contexts, not a result: do not
   write that the rule is safe outside the learned support.
 - **Last errors decide where the leader abstains or the element is unseen.**
   `Trech.Methods.LastError` (2026-12-23): the predicting method with the lowest error at that

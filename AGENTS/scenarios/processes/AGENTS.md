@@ -21,8 +21,9 @@ apart. The heating step follows the pressure (about 1 % per step): a fixed step 
 
 For field validation, `export_field_state=true` adds the learned state to the final
 `field_evolution` emit. `frozen_field_state` loads a JSON file for replay with learning
-disabled. `record_field_arbitration=true` adds the arbiter's exact inputs and choice to every
-record. All three require `engine_field_evolution=true` and leave the furnace's own state
+disabled. `continue_field_state` loads one and goes on learning; it needs a state saved with
+`export_field_rows=true`. `record_field_arbitration=true` adds the arbiter's exact inputs and choice
+to every record. All of them require `engine_field_evolution=true` and leave the furnace's own state
 untouched. The [transfer check](../../engine/lattice/ROADMAP.md#2026-12-23-last-error)
 grades against the furnace's teacher at 1600, 1680, 1820 and 1880 K.
 

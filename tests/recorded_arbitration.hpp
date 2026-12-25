@@ -66,7 +66,7 @@ struct Outcome {
   std::size_t calls = 0, elements = 0, unseen = 0, learned = 0, abstentions = 0, learningDiverges = 0;
   std::size_t meanCalls = 0;  // calls on which the mean reading was in use
   std::size_t byLastError = 0, byNearLaw = 0, prior = 0;  // how the elements the leader leaves were decided
-  std::size_t byLeader = 0;   // unseen elements a trusted leader decided
+  std::size_t byTrusted = 0;   // unseen elements a trusted method decided
   std::string policy, leader;
 };
 
@@ -204,6 +204,27 @@ inline std::vector<double> versusPrior(const nlohmann::json& state, std::size_t 
   return out;
 }
 
+// Transfer.IsPick from the versusPrior sums: the first of the leader order that predicts (`first`) if
+// it is trusted, else the trusted method that predicts here with the highest mean log ratio per
+// call, the first method on a tie; -1 without one. Written apart from the engine on purpose.
+inline bool trusts(const std::vector<double>& versus, std::size_t m, std::size_t evidenceCalls) {
+  const double* v = &versus[5 * m];
+  return v[0] >= static_cast<double>(evidenceCalls) && v[2] > 0.0 && v[4] <= v[3];
+}
+inline int trustedPick(const std::vector<double>& versus, std::size_t evidenceCalls, int first,
+                       const std::vector<bool>& predicts) {
+  if (first < 0) return -1;
+  if (trusts(versus, static_cast<std::size_t>(first), evidenceCalls)) return first;
+  int pick = -1;
+  double best = 0.0;
+  for (std::size_t m = 0; m < predicts.size(); ++m) {
+    if (!predicts[m] || !trusts(versus, m, evidenceCalls)) continue;
+    const double rate = versus[5 * m + 2] / versus[5 * m];
+    if (pick < 0 || rate > best) { pick = static_cast<int>(m); best = rate; }
+  }
+  return pick;
+}
+
 inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, const nlohmann::json& state) {
   namespace formal = trech::formal;
   using trech::ml::MethodArbiter;
@@ -275,7 +296,7 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
     if (calls.is_number() && calls.get<double>() > 0) rank[m] = state.at("ew_log").at(m).get<double>() / calls.get<double>();
   }
   std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank[a] < rank[b]; });
-  std::vector<double> byLeaderGot, byLeaderWant, transferGot, transferWant;
+  std::vector<double> byTrustedGot, byTrustedWant, transferGot, transferWant;
   std::vector<double> nowRows(methods, 0.0), nowMine(methods, 0.0), nowPrior(methods, 0.0);
   for (std::size_t t = 0; t < T; ++t) {
     const auto& r = records[t];
@@ -322,23 +343,22 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
           driftBound.push_back(2.0 * drift);
         }
       }
-      if (!r.unseen[e] || applies) { byLeaderGot.push_back(r.byLeader[e]); byLeaderWant.push_back(0.0); continue; }
+      if (!r.unseen[e] || applies) { byTrustedGot.push_back(r.byTrusted[e]); byTrustedWant.push_back(0.0); continue; }
       int first = -1;
+      std::vector<bool> here(M, true);
+      for (std::size_t m = 0; m < M; ++m)
+        for (std::size_t k = 0; k < K; ++k) here[m] = here[m] && std::isfinite(b.predictions[(e * M + m) * K + k]);
       if (r.policy != "candidate_median")
-        for (std::size_t m : order) {
-          bool predicts = true;
-          for (std::size_t k = 0; k < K; ++k) predicts = predicts && std::isfinite(b.predictions[(e * M + m) * K + k]);
-          if (predicts) { first = static_cast<int>(m); break; }
-        }
-      const double* v = first >= 0 ? &versus[5 * static_cast<std::size_t>(first)] : nullptr;
-      const bool trusted = v && v[0] >= static_cast<double>(r.options.evidenceCalls) && v[2] > 0.0 && v[4] <= v[3];
-      byLeaderGot.push_back(r.byLeader[e]);
-      byLeaderWant.push_back(trusted ? 1.0 : 0.0);
+        for (std::size_t m : order) if (here[m]) { first = static_cast<int>(m); break; }
+      const int pick = trustedPick(versus, r.options.evidenceCalls, first, here);
+      const bool trusted = pick >= 0;
+      byTrustedGot.push_back(r.byTrusted[e]);
+      byTrustedWant.push_back(trusted ? 1.0 : 0.0);
       if (trusted) {
-        ++out.byLeader;
+        ++out.byTrusted;
         transferGot.push_back(r.selection[e]);
-        transferWant.push_back(first);
-        const auto f = static_cast<std::size_t>(first);
+        transferWant.push_back(pick);
+        const auto f = static_cast<std::size_t>(pick);
         const auto p = static_cast<std::size_t>(lowerMedian(b, e, M, K));
         double mine = 0.0, priors = 0.0;
         for (std::size_t k = 0; k < K && !b.reference.empty(); ++k) {
@@ -381,9 +401,9 @@ inline Outcome check(const std::vector<trech::ml::ArbitrationRecord>& records, c
                                                 readings.meanGot, readings.meanWant, 1e-9, 1e-9));
     agree("error_reading.recorded_in_use", "Trech.Methods.ErrorReading.score_pos_iff", readings.useGot, readings.useWant);
   }
-  agree("transfer.recorded_where", "Trech.Methods.Transfer.choice", byLeaderGot, byLeaderWant);
-  if (out.byLeader) {
-    agree("transfer.recorded_choice", "Trech.Methods.Transfer.choice_unseen_trusted", transferGot, transferWant);
+  agree("transfer.recorded_where", "Trech.Methods.Transfer.choice", byTrustedGot, byTrustedWant);
+  if (out.byTrusted) {
+    agree("transfer.recorded_choice", "Trech.Methods.Transfer.choice_unseen_pick", transferGot, transferWant);
     std::vector<double> excess, bound;
     for (std::size_t m = 0; m < methods; ++m) {
       if (nowRows[m] == 0.0) continue;

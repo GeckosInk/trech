@@ -16,7 +16,7 @@ dated record below, and queue its residuals in the same change.
 
 - **P1** · R3 · Make the arbitration beat the best full-coverage single method in every phase, not only overall. Keep the comparisons on each method's own cells too. Since 2026-12-23 no window is lost: over 16 held-out temperatures of the lamp and the furnace, 46 of 48 windows win and two tie exactly (one method chosen everywhere). Since 2026-12-24 a trusted leader opens the frozen furnace, 7 to 11 % better overall. What keeps this open: (1) the decayed mean can still come into use one call before a jump, which cost the furnace openings up to 6 % against the last error alone, and the best possible per-cell choice at 1820 K is 10.5 K against 13.1 K now; (2) on the learned operator's own cells the arbitration still trails that operator in three of nine frozen furnace openings (1680, 1715 and 1785 K, by up to 4 %; it was eight) and at the lamp's 343 and 350 K (0.0049 vs 0.0027, 0.0078 vs 0.0041 K); (3) some wins are thin (1680 K last, 0.42060 vs 0.42066 K). Measured and rejected: letting last errors overrule a leader that predicts changes almost nothing on the furnace (own errors already decide about 95 % of its frozen cells) and hurts the lamp. Next: tell a coming jump from noise by the call's own context (the drives rise before the errors do), and grade it on temperatures not used to design it. ([detail](#2026-12-24-unseen-leader), [detail](#2026-12-23-error-reading))
 - **P2** · R3 · Open question: should continuum fields emerge from the engine? Scenarios no longer declare fields (2026-11-20); only validation companions do, to grade. If fields should emerge, the engine would derive them from the declared materials, composition and structure: the region and cells from geometry volumes (the canonical config carries their shapes, placements and materials), the transport properties from the cascade over the Geant4 base, and the exchanges from contacts and conditions. The validation declarations would then grade that emergent field. Decide with the owner first. ([detail](AGENTS.md#points-to-keep-stable))
-- **P2** · R4 · The `learned_operator` forgets (default `DomainLearner` forgetting), so an exported state covers only the late phase it saw last. Deployed frozen on its own regime, it predicted 14% of cells in the opening window, against 51% while it was learning; it abstained on the rest. Its law is time-invariant by design (`tendencyPredictor` off), so give it a stationary reservoir. That changes the pinned lamp and furnace records, which must be re-pinned in the same change. ([detail](AGENTS.md#cross-run-state-2026-11-20))
+- **P2** · R4 · The `learned_operator` forgets (default `DomainLearner` forgetting), so an exported state covers only the late phase it saw last. Deployed frozen on its own regime, it predicted 14% of cells in the opening window, against 51% while it was learning; it abstained on the rest. A uniform sample of everything it met (`forgetting = 1`) was measured on 2026-12-25. It covers 90 to 96 % of a new furnace's opening instead of 16 %, and frozen furnace runs end 0 to 28 % better as a replacement (13 to 46 % better after two learning temperatures). On the lamp it doubles the first interval's error, through one cell the error laws misjudge, so it is not adopted. Fix the laws' memory of openings first ([inference queue](../inference/ROADMAP.md#priority-queue)), then adopt it and re-pin the lamp and furnace records in the same change. ([detail](#2026-12-25-two-learning-temperatures))
 - **P2** · R4 · Teacher-only grading. On the lamp and the furnace, the reference is the scenario's own authored column or operator output. The `learned_operator`'s wins (0.067 K lamp, 2.3 K furnace on its cells) therefore measure how well it distils that teacher, not physical accuracy. The summary labels them since 2026-12-03 (`reference_kind: "teacher"`, `independent_anchor: false`, [record](#2026-12-03--convective-walls-and-the-reference-kind)). Remaining: add a teacher-free score next to them: twin self-consistency for every method, or a Geant4/measured anchor where one exists. Gate 4 (independent anchor) still blocks adoption until then. The last-error rule (2026-12-23) also needs a graded call one interval back: a deployment without references falls back to the median prior and the near laws, which no recorded run measures yet. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
 - **P2** · R4 · Twin evidence is biased high. The self-consistency twin is coarser than the main lattice (`twin_ratio` default 1.5, `FieldMethods.hpp`), so the twin-vs-main difference overstates the main lattice's own error. Where no reference exists, that biases the arbiter against the lattice methods. Estimate the main lattice's error instead, for example with a Richardson-style correction from two twin ratios or a finer twin on a sub-window, and check on the lamp that the corrected estimate tracks the reference-graded error. ([detail](AGENTS.md#recorded-arbitration-on-the-lava-lamp-default-600-s-2026-11-19))
 - **P2** · R2 · The furnace's declared diffusivity, the cascade `conduction_coefficient` (0.0185 s⁻¹ per face) times pitch², makes the conductive lattice 74–85 K off in every window. The run's own illustrative pair law is 0.004 s⁻¹ for batch|batch. Either the cascade output or the declaration mapping is wrong; the engine's verdict says the declared property does not describe the charge. Reconcile them, and the floor/roof coupling declared at the same coefficient. Since 2026-12-04 the engine measures it: `neighbour_set_operator` infers 1.5 mm²/s from the run's own field (pair law × pitch² = 1.6 mm²/s, declared 7.4 mm²/s) and an exchange weight of 0.57 on the declared floor/roof rate. ([detail](AGENTS.md#recorded-arbitration-on-the-glass-furnace-default-150-ticks-2026-11-19))
@@ -51,6 +51,42 @@ dated record below, and queue its residuals in the same change.
 - **P3** · R6 · Studio: show the per-cell selection, method fields, coverage, policies and per-method error domains from the `field_evolution` emits. ([detail](AGENTS.md#source-map))
 - **P3** · R5 · Measure the residual after overlap nudging on non-aligned grids in the lamp and furnace, including the convective twin, and compare it with their graded one-step error before changing the correction. ([detail](#overlap-projection-and-nudging))
 - **gated** · Adoption (owner): once the gates below pass, decide whether a scenario such as the lamp adopts the engine's arbitrated `field` instead of its authored column, retiring the column to a validation reference through the [migration ledger](../../scenarios/migrations/ROADMAP.md). ([detail](#promotion-gates))
+
+<a name="2026-12-25-two-learning-temperatures"></a>
+
+## 2026-12-25 — Learning at two temperatures
+
+- [x] A field state can keep learning in a later run: save it with `export_field_state=true` and
+  `export_field_rows=true`, load it with `continue_field_state`. The validator does this with
+  `--train-at 1750 1600`. CTest `trech_field_evolution_invariant` covers it on both scenarios: learning
+  goes on, the scenario's own output is unchanged, contradictory options stop the run.
+- [x] Frozen after one or two learning temperatures, pinned budget, overall RMSE in K against the
+  scenarios' own teachers. A second temperature costs accuracy at every held-out one, also at those
+  nearest to it:
+
+| Learned at | Furnace 1550 K | 1680 K | 1820 K | 1880 K | Lamp 312 K | 325 K | 343 K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One temperature (furnace 1750 K, lamp 333.15 K) | 5.291 | 7.212 | 7.568 | 8.613 | 0.0233 | 0.0417 | 0.0710 |
+| Two in turn (then 1600 K, 350 K) | 6.655 | 8.127 | 9.881 | 10.722 | 0.0420 | 0.0854 | 0.1594 |
+
+  After two temperatures every held-out run still beats the best full-coverage method overall, but four
+  of seven opening windows lose to it: the furnace at 1550 K (11.52 against 11.35 K) and the lamp at 312,
+  325 and 343 K (by 4, 10 and 20 %). After one temperature none does.
+- [x] Cause: both learners forget. After the second run the learned operator holds nothing of the first,
+  and the error laws describe the calm end of the second.
+- [x] Learned operator variants, frozen, overall RMSE in K (experiment binaries, not in the engine,
+  measured before the error laws' sparse support measure of the same day):
+
+| State | Furnace 1550 / 1680 / 1820 / 1880 K | Lamp 312 / 325 / 343 K |
+| --- | ---: | ---: |
+| Forgetting operator (the engine's), one temperature | 5.29 / 7.21 / 7.57 / 8.61 | 0.023 / 0.042 / 0.071 |
+| Non-forgetting instead, one temperature | 4.58 / 5.76 / 5.48 / 7.53 | 0.024 / 0.080 / 0.148 |
+| Both as candidates, one temperature | 4.53 / 6.02 / 5.88 / 7.50 | 0.040 / 0.082 / 0.154 |
+| Non-forgetting instead, two temperatures | 3.65 / 5.75 / 7.43 / 7.75 | 0.041 / 0.082 / 0.153 |
+
+  The furnace gains. The lamp loses its first interval, where one cell of 24 carries the whole
+  difference; its later windows improve by 15 to 50 % with both candidates.
+- [ ] Residual (queued P2 above): adopt the non-forgetting operator once that cell is judged right.
 
 <a name="2026-12-24-unseen-leader"></a>
 

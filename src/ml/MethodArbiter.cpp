@@ -47,8 +47,8 @@ bool arbiterAppliesLearnedPolicy(bool informative, double policyScore, double le
   return informative && policyScore > 0.0 && learnedTotal <= leaderTotal;
 }
 
-bool arbiterTrustsLeaderUnseen(double calls, std::size_t evidenceCalls, double logScore, double priorTotal, double leaderTotal) {
-  return arbiterAppliesLearnedPolicy(calls >= static_cast<double>(evidenceCalls), logScore, priorTotal, leaderTotal);
+bool arbiterTrustsUnseen(double calls, std::size_t evidenceCalls, double logScore, double priorTotal, double methodTotal) {
+  return arbiterAppliesLearnedPolicy(calls >= static_cast<double>(evidenceCalls), logScore, priorTotal, methodTotal);
 }
 
 struct MethodArbiter::Impl {
@@ -86,13 +86,13 @@ struct MethodArbiter::Impl {
   std::array<double, 2> policyTotal{0.0, 0.0};
   // Each method against the median prior on the elements it predicted, over every ranking call and
   // never forgotten: calls, rows, summed log(prior / method call error, squared) and both summed squared
-  // errors. Decides unseen elements (arbiterTrustsLeaderUnseen).
+  // errors. Decides unseen elements (arbiterTrustsUnseen).
   std::vector<double> priorCalls, priorRows, priorLog, priorSq, versusPriorSq;
   bool informative = false;
   long distinguishingCalls = 0;  // graded calls whose method errors differed above the floor
   bool frozen = false;  // restored for deployment: select and grade, never learn
   double unseenSelections = 0.0;  // run total: elements far from every error law
-  double lastErrorSelections = 0.0, nearLawSelections = 0.0, unseenLeaderSelections = 0.0;  // run totals: how such elements were decided
+  double lastErrorSelections = 0.0, nearLawSelections = 0.0, trustedSelections = 0.0;  // run totals: how such elements were decided
   bool restored = false;  // laws come from an earlier run (fromState)
   std::string tracedLeader;  // engine trace only: last leader reported (never exported)
 
@@ -100,6 +100,7 @@ struct MethodArbiter::Impl {
   // it has been graded. The hysteresis margin's fallback when a law's standard error is unknown.
   double uncertainty(std::size_t m) const { return learnerW[m] > 0 ? learnerSq[m] / learnerW[m] : std::numeric_limits<double>::infinity(); }
   double toLog(double error) const { return std::log(error + floor); }
+  double priorRate(std::size_t m) const { return priorLog[m] / priorCalls[m]; }  // of a trusted method: calls > 0
   double fromLog(double value) const { return std::isfinite(value) ? std::max(0.0, std::exp(value) - floor) : kNaN; }
 
   bool predicts(const MethodArbiterBatch& b, std::size_t e, std::size_t m) const {
@@ -152,6 +153,7 @@ MethodArbiter::MethodArbiter(MethodArbiterOptions options) : impl_(std::make_uni
     lo.features = s.o.features;
     lo.targets = {"log_error_" + s.o.methods[m]};
     lo.seed = s.o.seed + m; lo.minElements = s.o.minElements; lo.forgetting = s.o.forgetting;
+    lo.supportGaps = true;
     lo.budget = hostComputeBudget(); lo.capacity = learnerCapacity(lo.budget, s.F, 1);
     s.learners.push_back(std::make_unique<DomainLearner>(lo));
   }
@@ -214,7 +216,7 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
   MethodArbiterResult r;
   r.graded = !b.reference.empty();
   r.selection.assign(n, -1); r.learned.assign(n, 0); r.value.assign(n * K, kNaN); r.unseen.assign(n, 0);
-  r.byLastError.assign(n, 0); r.byNearLaw.assign(n, 0); r.byLeader.assign(n, 0);
+  r.byLastError.assign(n, 0); r.byNearLaw.assign(n, 0); r.byTrusted.assign(n, 0);
   // Predicted errors before anything of this call is learned (no side effects).
   r.predictedError.assign(n * M, kNaN);
   // Per element: how many methods have an error law there, and how many of those laws are
@@ -244,20 +246,26 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
   r.policy = useLearned ? "learned_domains" : s.informative ? "recent_leader" : "candidate_median";
   r.leader = s.o.methods[order.front()];
   std::vector<int> leaderSel(n, -1), learnedSel(n, -1), priorSel(n, -1);
+  std::vector<std::uint8_t> trusted(M, 0);
+  for (std::size_t m = 0; m < M; ++m)
+    trusted[m] = arbiterTrustsUnseen(s.priorCalls[m], s.o.evidenceCalls, s.priorLog[m], s.priorSq[m], s.versusPriorSq[m]);
   for (std::size_t e = 0; e < n; ++e) {
     double bestError = std::numeric_limits<double>::infinity();
     for (std::size_t m = 0; m < M; ++m) {
       const double pe = r.predictedError[e * M + m];
       if (std::isfinite(pe) && s.predicts(b, e, m) && pe < bestError) { bestError = pe; learnedSel[e] = static_cast<int>(m); }
     }
-    // A restored arbiter far from every error law (each method's law, learned in an earlier run,
-    // is remote here) meets a regime no error law says anything about. What the evidence still
-    // says is whether the leader beat the prior over all the contexts it was learned on: then the
-    // leader decides (Trech.Methods.Transfer), else the prior, as before any evidence. Within the
-    // run that learned them, remote laws still extrapolate this system's own evidence and are kept.
-    // Trech.Methods.Unseen (formal/Trech/Methods/Unseen.lean): without that trust an unseen
-    // element's choice is the prior under either policy, the choice of an arbiter with no evidence.
-    const bool unseen = s.restored && laws[e] > 0 && remoteLaws[e] == laws[e];
+    // A restored arbiter meets an element its evidence says nothing about when the error laws its
+    // policy uses, learned in an earlier run, are remote here. The leader policy ranks by whole calls
+    // and needs a law only where the leader abstains: one that holds will do, so an element is unseen
+    // when all are remote. The learned policy compares the predicted errors of all methods, and that
+    // is only as good as its worst entry: one remote law that wrongly promises a tiny error wins over
+    // laws that hold (Trech.Methods.Unseen, formal/Trech/Methods/Unseen.lean: pick_le_of_calibrated,
+    // one_remote_law_breaks), so there one is enough. What the evidence still says is which methods
+    // beat the prior over all the contexts they were learned on: the leader if it did, else the best
+    // of those that did (Trech.Methods.Transfer), else the prior, as before any evidence. Within the
+    // run that learned them, remote laws extrapolate this system's own evidence and are kept.
+    const bool unseen = s.restored && laws[e] > 0 && (useLearned ? remoteLaws[e] > 0 : remoteLaws[e] == laws[e]);
     // The lower median of the candidates' distinct predictions (first output), a prior that
     // privileges no method. Trech.Methods.Prior (formal/Trech/Methods/Prior.lean): it is one
     // candidate's prediction, and one more candidate moves it by at most one order statistic,
@@ -274,8 +282,8 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
       if (!values.empty()) median = values[(values.size() - 1) / 2].second;
       priorSel[e] = median;
     }
-    // The element's own evidence, where the leader's says nothing: it abstains here, or every
-    // error law is remote. Trech.Methods.LastError (formal/Trech/Methods/LastError.lean): the
+    // The element's own evidence, where the arbiter's says nothing: the leader abstains here, or the
+    // element is unseen. Trech.Methods.LastError (formal/Trech/Methods/LastError.lean): the
     // chosen method had the lowest own error here, and while no method's error is further than d
     // from that reading (the last interval's, or the decayed mean: Trech.Methods.ErrorReading) its
     // error is within 2 d of the best one.
@@ -303,14 +311,14 @@ MethodArbiterResult MethodArbiter::stepUntraced(const MethodArbiterBatch& b) {
       leaderSel[e] = median;  // no evidence distinguishes the methods yet
     } else {
       for (std::size_t m : order) if (s.predicts(b, e, m)) { leaderSel[e] = static_cast<int>(m); break; }
-      if (unseen && leaderSel[e] >= 0) {
-        const auto l = static_cast<std::size_t>(leaderSel[e]);
-        if (arbiterTrustsLeaderUnseen(s.priorCalls[l], s.o.evidenceCalls, s.priorLog[l], s.priorSq[l], s.versusPriorSq[l])) {
-          r.byLeader[e] = 1; s.unseenLeaderSelections += 1.0;
-        } else {
-          leaderSel[e] = median;
-        }
+      if (unseen && leaderSel[e] >= 0 && !trusted[static_cast<std::size_t>(leaderSel[e])]) {
+        leaderSel[e] = -1;
+        for (std::size_t m = 0; m < M; ++m)
+          if (trusted[m] && s.predicts(b, e, m) &&
+              (leaderSel[e] < 0 || s.priorRate(m) > s.priorRate(static_cast<std::size_t>(leaderSel[e])))) leaderSel[e] = static_cast<int>(m);
       }
+      if (unseen && leaderSel[e] >= 0) { r.byTrusted[e] = 1; s.trustedSelections += 1.0; }
+      else if (unseen) leaderSel[e] = median;
     }
     if (learnedSel[e] < 0 || unseen) learnedSel[e] = leaderSel[e];  // no (trusted) law here
     if (unseen) { r.unseen[e] = 1; s.unseenSelections += 1.0; }
@@ -528,7 +536,7 @@ nlohmann::json arbitrationRecordToJson(const MethodArbiterOptions& options, cons
           {"mean_error", b.meanError.empty() ? nlohmann::json(nullptr) : writeValues(b.meanError)},
           {"error_reading", b.useMeanError ? "mean" : "last"},
           {"selection", r.selection}, {"learned", r.learned}, {"unseen", r.unseen},
-          {"by_last_error", r.byLastError}, {"by_near_law", r.byNearLaw}, {"by_leader", r.byLeader},
+          {"by_last_error", r.byLastError}, {"by_near_law", r.byNearLaw}, {"by_trusted", r.byTrusted},
           {"policy", r.policy}, {"leader", r.leader}};
 }
 
@@ -558,9 +566,10 @@ ArbitrationRecord arbitrationRecordFromJson(const nlohmann::json& j) {
   out.unseen = j.at("unseen").get<std::vector<std::uint8_t>>();
   out.byLastError = j.at("by_last_error").get<std::vector<std::uint8_t>>();
   out.byNearLaw = j.at("by_near_law").get<std::vector<std::uint8_t>>();
-  out.byLeader = j.value("by_leader", std::vector<std::uint8_t>(n, 0));
+  // `by_leader` until 2026-12-25, when only the leader could be trusted.
+  out.byTrusted = j.value(j.contains("by_leader") ? "by_leader" : "by_trusted", std::vector<std::uint8_t>(n, 0));
   if (out.selection.size() != n || out.learned.size() != n || out.unseen.size() != n || out.byLastError.size() != n ||
-      out.byNearLaw.size() != n || out.byLeader.size() != n)
+      out.byNearLaw.size() != n || out.byTrusted.size() != n)
     throw std::invalid_argument("arbitration record: the choices do not match the elements");
   out.policy = j.at("policy").get<std::string>();
   out.leader = j.at("leader").get<std::string>();
@@ -646,7 +655,7 @@ nlohmann::json MethodArbiter::summary() const {
   // Only runs that met such elements carry the shares.
   if (s.lastErrorSelections > 0) out["last_error_selection_share"] = s.lastErrorSelections / s.totalSelections;
   if (s.nearLawSelections > 0) out["near_law_selection_share"] = s.nearLawSelections / s.totalSelections;
-  if (s.unseenLeaderSelections > 0) out["unseen_leader_selection_share"] = s.unseenLeaderSelections / s.totalSelections;
+  if (s.trustedSelections > 0) out["unseen_trusted_selection_share"] = s.trustedSelections / s.totalSelections;
   if (s.unseenSelections > 0)
     out["unseen_context_share"] = s.totalSelections > 0 ? s.unseenSelections / s.totalSelections : kNaN;
   return out;

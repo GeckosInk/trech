@@ -126,7 +126,7 @@ learning, it settles on the final model after two rows. When deployed, 16 of the
 everything it learned from. Until 2026-12-24 it took the mean of the two models there, as if it had
 learned nothing, and scored 0.0089. Now it first asks whether its preferred model beat that mean over
 the whole learning run. Here it did, so the engine keeps it
-([the rule](../engine/field_evolution.md#where-no-error-is-known-the-leader-if-it-earned-it)).
+([the rule](../engine/field_evolution.md#where-no-error-is-known-a-method-that-earned-it)).
 
 **It does not beat the better model.** The last row shows what a perfect choice per row would add.
 While learning, that perfect choice would have gained little (0.0036 against 0.0038), so the engine

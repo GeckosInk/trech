@@ -17,7 +17,9 @@ default-temperature fit and frozen replays at several held-out temperatures (sid
 `--jobs`; `--held-out` picks others) in a fresh output directory with a fixed
 compute budget and no external field candidates. Use `--require-gain` to enforce the
 overall comparison of every held-out run, and `--law-checker build/rel/tests/test_formal_laws` to replay
-each run's recorded arbiter calls against the laws proved in Lean. The [guide](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
+each run's recorded arbiter calls against the laws proved in Lean. `--train-at K K …` learns at several
+temperatures in turn, each run continuing from the last one's state and rows; `comparison.json` then
+lists one entry per learning run under `train`. The [guide](../../../docs/engine/field_evolution.md#grade-a-frozen-state-at-another-temperature)
 explains coverage, the phase results and why this remains teacher evidence.
 
 ### Statistical domain validation

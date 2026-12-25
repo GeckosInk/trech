@@ -55,6 +55,12 @@ struct DomainLearnerOptions {
   double driftZ = 4.0;                // error drift that forces a search
   bool frozen = false;                // route and predict only
   bool tendencyPredictor = true;      // offer ridge+trend (bias tendency) per domain
+  // How a sparse domain (fewer other rows than support centres) measures its joint support. Off: by
+  // the covering radius, which is then the smallest gap or zero, so almost any new row is far. That
+  // suits a law that predicts: it stays silent and others step in. On: at least the mean distance
+  // between neighbouring centres, so a new row of the same population is near. That suits a law
+  // that judges (the arbiter's error laws), where a false "far" throws evidence away.
+  bool supportGaps = false;
   std::uint64_t seed = 0;
   LearnerCapacity capacity;
   ComputeBudget budget;               // recorded with the state

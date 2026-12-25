@@ -109,18 +109,24 @@ function glassChargeFieldEnabled() {
     field.enabled = !!TRECH_PARAMETER("engine_field_evolution");
     field.exportState = TRECH_PARAMETER("export_field_state");
     field.recordArbitration = TRECH_PARAMETER("record_field_arbitration");
-    const path = TRECH_PARAMETER("frozen_field_state");
+    field.exportRows = TRECH_PARAMETER("export_field_rows");
+    const frozen = TRECH_PARAMETER("frozen_field_state"), learned = TRECH_PARAMETER("continue_field_state");
+    const path = frozen || learned;
     if (!field.enabled && (field.exportState || field.recordArbitration || path))
       throw new Error("Field validation state and arbitration records require engine_field_evolution=true");
+    if (frozen && learned) throw new Error("Use either frozen_field_state or continue_field_state, not both");
+    if (field.exportRows && !field.exportState) throw new Error("export_field_rows needs export_field_state=true");
     if (path) {
-      field.frozen = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
-      if (!field.frozen) throw new Error("Missing field validation state in " + path);
+      field.restored = TRECH_READ_JSON(path.startsWith("/") ? path : "../../../" + path);
+      if (!field.restored) throw new Error("Missing field validation state in " + path);
+      field.frozen = !!frozen;
     }
   }
   return GLASS_CHARGE_FIELD.enabled;
 }
 // Reserve room for the final validation state and the arbitration records only when requested.
 TRECH_CHECKS["glass_from_sand"].observePayloadBytes = function() {
+  if (GLASS_CHARGE_FIELD.exportRows) return 134217728;  // the learners' rows as well
   return GLASS_CHARGE_FIELD.exportState || GLASS_CHARGE_FIELD.recordArbitration ? 16777216 : 0;
 };
 // Emits per tick the observer adds (the scenario reserves them in its hook budget).
@@ -153,10 +159,13 @@ TRECH_CHECKS["glass_from_sand"].observeFrame = function(ctx, observed) {
       // A granular batch and a viscous melt: no flow property (viscosity, expansion, body
       // force) is inferred, so none is declared.
       properties: {diffusivity_m2_s: 1e-6 * c * CELL_PITCH_MM * CELL_PITCH_MM}});
-    if (GLASS_CHARGE_FIELD.frozen) spec.options = {warm_start: GLASS_CHARGE_FIELD.frozen, frozen: true};
+    if (GLASS_CHARGE_FIELD.restored) spec.options = {warm_start: GLASS_CHARGE_FIELD.restored, frozen: GLASS_CHARGE_FIELD.frozen};
     if (GLASS_CHARGE_FIELD.recordArbitration) spec.options = Object.assign({record_arbitration: true}, spec.options);
   }
-  if (final && GLASS_CHARGE_FIELD.exportState) spec.export_state = true;
+  if (final && GLASS_CHARGE_FIELD.exportState) {
+    spec.export_state = true;
+    spec.export_rows = GLASS_CHARGE_FIELD.exportRows;
+  }
   const record = ctx.evolveField(spec);
   if (record) {
     ctx.emit("field_evolution", Object.assign({scenario: "glass_from_sand", tick,

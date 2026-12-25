@@ -159,13 +159,15 @@ choice is statistical); strict mode returns `null`. The arbiter persists across 
   test of the choice. Both are read only on the call that creates the named field. The
   declared system must give the same cells, candidate methods and context features; otherwise
   that call throws and leaves no field behind. Physical method state (the lattices) and the
-  engine's current field are not carried: they restart from the declared values. Where every
-  candidate's restored error law is remote from the context (a regime the earlier run never
-  reached), the cell is *unseen*. The restored arbiter then takes the method with the lowest
-  error at that cell over the last graded interval. Where none is known, it takes its leader if
-  that method beat the candidates' median over the whole learning run, and the median otherwise
-  ([why](field_evolution.md#where-no-error-is-known-the-leader-if-it-earned-it)). The summary
-  reports `unseen_context_share` and `unseen_leader_selection_share` (stated in Lean as
+  engine's current field are not carried: they restart from the declared values. Where the
+  restored error laws do not hold for the context (a regime the earlier run never reached), the
+  cell is *unseen*: under the learned policy as soon as one candidate's law is remote, because that
+  policy compares them all; under the leader policy when every law is. The restored arbiter then
+  takes the method with the lowest error at that cell over the last graded interval. Where none is
+  known, it takes its leader if that method beat the candidates' median over the whole learning
+  run, else the best other method that did, and the median when there is none
+  ([why](field_evolution.md#where-no-error-is-known-a-method-that-earned-it)). The summary
+  reports `unseen_context_share` and `unseen_trusted_selection_share` (stated in Lean as
   `Trech.Methods.Unseen`, `Trech.Methods.LastError` and `Trech.Methods.Transfer`, see
   [formal laws](formal_laws.md)). `options.record_arbitration: true`
   (since 2026-12-23) adds `arbitration_record` to every result: the arbiter's exact input batch
@@ -1162,7 +1164,8 @@ how). [Method and limits](../../AGENTS/engine/solids/AGENTS.md)
     start on the pooled law, and leaving it needs ten times the evidence and half its error.
     A row is extrapolating when it leaves the domain's per-feature envelope or lies more than 1.5
     support radii from its joint support (up to 32 farthest-point centres of the buffered rows,
-    exported with the state). A row half a span past the box, or three radii from the support, is
+    exported with the state). The radius covers every buffered row, so a domain of 32 distinct rows or
+    fewer, each its own centre, treats every new context as remote and stays with the pooled law. A row half a span past the box, or three radii from the support, is
     remote; it uses the pooled law whenever the pooled law is less remote. A residual network may
     move its domain's law by at most three of the law's residual standard deviations. Linear terms extrapolate at most two spans past the envelope, curvature
     terms never, and predictions stay within one span of the domain's observed responses.

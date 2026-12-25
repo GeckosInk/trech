@@ -191,7 +191,7 @@ Since 2026-12-23 the arbiter uses that evidence in exactly those two cases, once
 1. choose the predicting method with the lowest error of its own at this cell, read as described
    in [the next section](#two-readings-of-a-methods-own-errors);
 2. if no own error is known there (the first call, or after an ungraded one): an unseen cell
-   takes the leader if it [earned that](#where-no-error-is-known-the-leader-if-it-earned-it), else
+   takes a method that [earned that](#where-no-error-is-known-a-method-that-earned-it), else
    the median, and any other cell of a restored arbiter takes the lowest predicted error among
    the laws that are not remote;
 3. otherwise, the leader order.
@@ -206,9 +206,44 @@ best available ([last-error law](formal_laws.md)). It needs a graded call one in
 it helps a deployment that is observed as it runs, not one left without references. The summary
 reports `last_error_selection_share` and `near_law_selection_share` when they are used.
 
-### Where no error is known: the leader, if it earned it
+### When a cell counts as unseen
 
-A restored arbiter has one more piece of evidence about an unseen cell: how its leader did over
+Every method has an **error law**: a small model, learned in the earlier run, that predicts how far
+the method will be off in a given context. A law is **remote** at a cell when the cell's context lies
+beyond the rows it was fitted on. It still returns a number there, but the number is an extrapolation.
+
+How many remote laws it takes depends on what the arbiter is doing with them (since 2026-12-25):
+
+- Under the **learned policy** the arbiter compares the predicted errors of all methods and takes the
+  lowest. One remote law is enough to make the cell unseen, because one wrong promise wins the whole
+  comparison.
+- Under the **leader policy** it follows the method that did best lately and needs a law only where
+  that method abstains. One law that holds will do, so a cell is unseen only when all are remote.
+
+For example, an experimental furnace state had learned from the calm end of its runs that persistence
+is almost exact. In the first interval at 1680 K its law promised an error of 0.0013 K on all 216
+cells, far outside its support. The true error was 251 K, and the learned operator, 19 K off, was
+passed over. Before this rule that state ended the run 22.6 K off; now it is 5.7 K off. (The state
+came from a variant of the learned operator that forgets nothing. The states the engine saves today
+follow the leader policy on both scenarios, so their results did not change.)
+
+How far is remote? A law keeps up to 32 of its rows as landmarks and a radius: the largest distance
+from a row to its nearest landmark. A context more than three radii away is remote. That fails for a
+law with few rows. If all 19 of its rows are landmarks, the radius is zero, and a context halfway
+between two of them counts as infinitely far. While fewer rows are left over than there are landmarks,
+the error laws therefore use at least the average distance between neighbouring landmarks (since
+2026-12-25). On test data, the share of ordinary new contexts called remote drops from all of them to
+at most 8 %, and contexts that break the learned pattern are still caught.
+
+Two shortcuts were measured and rejected. Ranking only the laws that hold made the same state worse
+(31.6 K), because the best method may be among those left out. Treating one remote law as enough under
+the leader policy too doubled the frozen lamp's error at all seven held-out temperatures. Lean states
+both sides ([unseen law](formal_laws.md)): a comparison is good to within twice its worst law, and
+neither keeping nor dropping a law that does not hold gives any bound.
+
+### Where no error is known: a method that earned it
+
+A restored arbiter has one more piece of evidence about an unseen cell: how its methods did over
 *everything* it learned from. Until 2026-12-24 it ignored that and always took the **median** of the
 candidates' predictions, as if it had learned nothing. That is safe when methods trade places
 between regimes. It is costly when one method was better throughout. In the first interval of a
@@ -218,15 +253,20 @@ gap shows the cost of the median, not physical accuracy. The
 [particle observer](../inference/particle_observer.md#two-trained-observers-as-rivals) shows the
 same effect against independent Geant4 runs.)
 
-The arbiter now compares its leader with that median over the whole learning run and keeps three
+The arbiter now compares each method with that median over the whole learning run and keeps three
 totals per method: how many calls compared them, the summed log ratio of their squared errors, and
-both summed squared errors. An unseen cell takes the leader when all three speak for it:
+both summed squared errors. A method is **trusted** when all three speak for it:
 
 - at least `evidence_calls` calls compared the two (default 2);
-- the log ratio favours the leader (it is usually closer);
+- the log ratio favours the method (it is usually closer);
 - its summed squared error is no larger (it does not win often and lose badly).
 
-Otherwise the cell takes the median, as before. For example, a method with errors of 0.01 K on most
+An unseen cell takes the leader if it is trusted. Otherwise (since 2026-12-25) it takes the trusted
+method with the best average log ratio per call among those that predict the cell, and the median only
+when there is none. That matters when a run ends calm: the leader is then often persistence, which is
+right while nothing happens and wrong as soon as something does.
+
+For example, a method with errors of 0.01 K on most
 calls and 5 K on a few is usually closer than a median that is always off by 0.5 K, but its total is
 larger, so it is not trusted.
 
@@ -234,9 +274,9 @@ Older calls count as much as recent ones. The arbiter's other scores forget, bec
 resembles the last one. An unseen context is a new place, not the next moment.
 
 The rule adds no parameter. **It cannot promise that the new conditions resemble the learned ones.**
-What is proved is this: if neither mean error moves by more than δ, the trusted leader is at most 2δ
+What is proved is this: if neither mean error moves by more than δ, a trusted method is at most 2δ
 worse than the median ([transfer law](formal_laws.md)). The summary reports
-`unseen_leader_selection_share`. A state saved before 2026-12-24 lacks the totals and keeps
+`unseen_trusted_selection_share` (`unseen_leader_selection_share` until 2026-12-25). A state saved before 2026-12-24 lacks the totals and keeps
 the median.
 
 ### Two readings of a method's own errors
@@ -364,6 +404,8 @@ python3 scripts/validate_field_transfer.py build/rel/trech glass_from_sand build
 
 Each scenario trains once at its default temperature, then replays the frozen state at several
 held-out temperatures side by side (`--jobs`, default 3; choose others with `--held-out 320 340`).
+To learn at several temperatures first, name them in order with `--train-at 1750 1600`
+([what that gives](#learning-at-more-than-one-temperature)).
 
 The first run sets `--param export_field_state=true`. The validator saves the final
 `field_evolution` record's `payload.state` as `state.json`, without training rows. Every
@@ -382,21 +424,21 @@ method over its whole run. The report is still written.
 
 | Training → held-out temperature | Frozen RMSE | Before 2026-12-23 | Best full-coverage RMSE |
 | --- | ---: | ---: | ---: |
-| Lamp 333.15 → 318 K | 0.03184 K | 0.06424 K | 0.06293 K |
-| Lamp 333.15 → 325 K | 0.04163 K | 0.08731 K | 0.08844 K |
-| Lamp 333.15 → 343 K | 0.07085 K | 0.16777 K | 0.16496 K |
-| Lamp 333.15 → 350 K | 0.09926 K | not run | 0.19243 K |
-| Furnace 1750 → 1600 K | 5.749 K | 11.261 K | 10.800 K |
+| Lamp 333.15 → 318 K | 0.03187 K | 0.06424 K | 0.06293 K |
+| Lamp 333.15 → 325 K | 0.04171 K | 0.08731 K | 0.08844 K |
+| Lamp 333.15 → 343 K | 0.07100 K | 0.16777 K | 0.16496 K |
+| Lamp 333.15 → 350 K | 0.09949 K | not run | 0.19243 K |
+| Furnace 1750 → 1600 K | 5.750 K | 11.261 K | 10.800 K |
 | Furnace 1750 → 1680 K | 7.212 K | 12.653 K | 12.553 K |
 | Furnace 1750 → 1715 K | 7.002 K | not run | 13.013 K |
 | Furnace 1750 → 1785 K | 7.575 K | not run | 14.180 K |
 | Furnace 1750 → 1820 K | 7.568 K | 14.287 K | 14.842 K |
 | Furnace 1750 → 1850 K | 7.224 K | not run | 15.296 K |
-| Furnace 1750 → 1880 K | 8.612 K | 14.997 K | 13.580 K |
+| Furnace 1750 → 1880 K | 8.613 K | 14.997 K | 13.580 K |
 
 The [last-error rule](#the-last-error-at-the-element), its
 [two readings](#two-readings-of-a-methods-own-errors) and, since 2026-12-24, the
-[trusted leader](#where-no-error-is-known-the-leader-if-it-earned-it) account for the difference.
+[trusted leader](#where-no-error-is-known-a-method-that-earned-it) account for the difference.
 The last one only acts where a cell has no error of its own yet, which is a run's first interval: it
 lowers every furnace result by 7 to 11 % and leaves the lamp's unchanged. Five more
 temperatures (lamp 312, 329 and 338 K, furnace 1550 and 1640 K) were run as well.
@@ -422,6 +464,40 @@ These are one-step comparisons against the scenarios' own temperature prediction
 keep the selected field out of the simulation.
 [Window results and remaining work](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-24-unseen-leader)
 
+### Learning at more than one temperature
+
+A field can go on learning where an earlier run stopped. The validator does this when `--train-at`
+names several temperatures; they are learned in the order given, and the last state is then frozen and
+graded as above:
+
+```sh
+python3 scripts/validate_field_transfer.py build/rel/trech glass_from_sand build/field-furnace-two --train-at 1750 1600 --held-out 1550 1680 1820 1880
+```
+
+By hand, the first run sets `export_field_state=true` and `export_field_rows=true`, and the second
+loads the saved state with `continue_field_state` instead of `frozen_field_state`. The rows matter: a
+learned model without the examples it was fitted on can predict but not refit, so a state saved without
+them is refused. The two options exclude each other.
+
+**Today a second temperature does not help.** It makes the frozen result worse at every held-out
+temperature (overall RMSE):
+
+| Learned at | Furnace 1550 K | 1680 K | 1820 K | 1880 K | Lamp 312 K | 325 K | 343 K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One temperature (furnace 1750 K, lamp 333.15 K) | 5.291 | 7.212 | 7.568 | 8.613 | 0.0233 | 0.0417 | 0.0710 |
+| Two in turn (then 1600 K, 350 K) | 6.655 | 8.127 | 9.881 | 10.722 | 0.0420 | 0.0854 | 0.1594 |
+
+The runs still beat the best full-coverage method overall, but in four of the seven the first window
+does not.
+
+The reason is that the engine's learners forget: each call counts a little less than the next, which is
+what lets a running field follow its own changes. After the second run almost nothing of the first is
+left, and what remains describes the calm end of the second. An operator that forgets nothing does gain
+from a second temperature on the furnace, but it spoils the lamp's first interval, so the engine does
+not use it yet. The [measurements](../../AGENTS/engine/lattice/ROADMAP.md#2026-12-25-two-learning-temperatures)
+and the [next step](../../AGENTS/engine/inference/ROADMAP.md#comparing-only-laws-that-hold-2026-12-25)
+are recorded. Until then, learn at one temperature near the ones you will deploy at.
+
 ### Check the arbiter's laws on the recorded runs
 
 Each run also sets `record_field_arbitration=true`, so every `field_evolution` record carries an
@@ -434,8 +510,8 @@ checks the properties proved in Lean on the real deployment rather than on synth
 - both readings of the own errors equal the ones recomputed from the earlier calls' predictions and
   references, and the one in use is the one the score names;
 - a cell decided by own errors takes the lowest one, and its error stays within the 2δ bound;
-- an unseen cell without an own error takes the leader exactly when the saved totals trust it, and
-  the lower median otherwise.
+- an unseen cell without an own error takes the leader when the saved totals trust it, else the best
+  other method they trust, and the lower median exactly when they trust none.
 
 All 16 held-out runs pass (2,206 calls, 313,872 cell selections; the mean was in use on 1,031 of
 the calls). To replay one run by hand:
