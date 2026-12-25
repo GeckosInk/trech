@@ -3959,7 +3959,9 @@ class H2oMoleculeBondsStable(ValidationCase):
         "the same for the cyclic tetramer (four hydrogen bonds, S4 alternating free H, three "
         "fragmentation channels) and the cyclic pentamer (five hydrogen bonds, one frustrated "
         "pair of free H), plus the HDO fundamentals and invariance to exchanging isotope "
-        "positions."
+        "positions. Relax every hydrogen arrangement of the hexamer's prism, cage, book and ring: "
+        "four true minima, each the lowest found of its shape, bound and stable for 1 ps; their "
+        "order against CCSD(T) and the cage's measured rotational constants are reported."
     )
     category = "molecule"
 
@@ -4039,6 +4041,14 @@ class H2oMoleculeBondsStable(ValidationCase):
                               f"(measured average {pval.get('measured_mean_r_oo_A', 0):.2f}), "
                               f"De {pentamer.get('De_kj_mol', 0):.2f} kJ/mol "
                               f"({100 * pval.get('relative_gap_De_to_quantum', 0):+.1f}% vs CCSD(T))")
+        hexamer = _last_emit_payload(run, "hexamer_structure") or {}
+        xval = hexamer.get("validation") or {}
+        if hexamer:
+            spectrum_text += (f"; hexamer order {' < '.join(xval.get('order_by_De') or [])} "
+                              f"(CCSD(T) {' < '.join(xval.get('quantum_order_by_De') or [])}), "
+                              "cage rotational constants " + "/".join(
+                                  f"{100 * g:+.0f}%" for g in
+                                  xval.get("cage_rotational_constants_relative_gap") or []) + " vs measured")
         if hdo:
             spectrum_text += "; HDO OD/bend/OH " + "/".join(
                 f"{hdo.get('fundamentals_cm1', {}).get(m, 0):.0f}" for m in
@@ -4098,6 +4108,11 @@ class H2oMoleculeBondsStable(ValidationCase):
                           iso: result.get("D0_to_tetramer_harmonic_cm1")
                           for iso, result in pentamer.get("isotopologues", {}).items()},
                       "cluster_r_oo_by_size_A": pval.get("r_oo_by_size_A"),
+                      "hexamer_De_kcal_mol": xval.get("De_kcal_mol"),
+                      "hexamer_order_by_De": xval.get("order_by_De"),
+                      "hexamer_order_with_zero_point": xval.get("order_with_zero_point"),
+                      "hexamer_above_lowest_kcal_mol": xval.get("above_lowest_kcal_mol"),
+                      "hexamer_cage_rotational_constants_gap": xval.get("cage_rotational_constants_relative_gap"),
                       "hdo_fundamentals_cm1": hdo.get("fundamentals_cm1"),
                       "hdo_gap_to_measured": hdo.get("validation", {}).get("relative_gap_to_measured")},
             expected="stable_without_exploding (bonds bounded near r0, energy drift <2%); "
@@ -4106,7 +4121,8 @@ class H2oMoleculeBondsStable(ValidationCase):
                      "fundamentals within 2% of measured; dimer forces consistent, converged minimum "
                      "matching the published rigid TIP4P dimer, near-linear hydrogen bond, D0(D2O)2 > "
                      "D0(H2O)2, donated O-H red-shifted, bound and energy-conserving trajectories; "
-                     "stable cyclic trimer, S4 tetramer and one-frustrated-pair pentamer, HDO within 2% with isotope-swap symmetry",
+                     "stable cyclic trimer, S4 tetramer and one-frustrated-pair pentamer, HDO within 2% with isotope-swap "
+                     "symmetry; hexamer prism, cage, book and ring are minima, each the lowest found of its shape",
             references=["Measured H2O fundamentals 3657/1595/3756 cm-1 and D2O 2672/1178/2788 cm-1 "
                         "(Shimanouchi, NIST CCCBDB)",
                         "Measured harmonic constants (Benedict, Gailar & Plyler 1956)",
@@ -4125,6 +4141,10 @@ class H2oMoleculeBondsStable(ValidationCase):
                         "Keutsch & Saykally 2001), CCSD(T)/CBS De 27.39 kcal/mol (Miliordos & Xantheas 2015)",
                         "Water pentamer mean O...O 2.76 A from VRT spectroscopy (Liu et al. 1996, via Keutsch & "
                         "Saykally 2001), CCSD(T)/CBS De 35.9 +/- 0.3 kcal/mol (Miliordos & Xantheas 2015)",
+                        "Water hexamer CCSD(T)/CBS De 45.92/45.67/45.20/44.12 kcal/mol for prism/cage/book/ring "
+                        "(Bates & Tschumper 2009, with the two-body split of Yu et al. 2022, Table S1); cage "
+                        "rotational constants 2.164/1.131/1.069 GHz (Saykally and co-workers, via Losada & "
+                        "Leutwyler 2002); cage lowest in experiment (Perez et al. 2012)",
                         "HDO gas IR (NIST Chemistry WebBook, Water-d, Shimanouchi 1972)"])
 
 

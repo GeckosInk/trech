@@ -17,9 +17,10 @@ The run measures the molecule's vibrations two ways and grades both against meas
 
 A second stage adds a second molecule and measures the
 [hydrogen-bonded water dimer](#the-hydrogen-bonded-dimer): its structure, how strongly it binds,
-and how the hydrogen bond shifts the vibrations. The final four records test the
+and how the hydrogen bond shifts the vibrations. The final five records test the
 [cyclic trimer](#the-cyclic-trimer), [water with one deuterium](#mixed-isotope-water), the
-[cyclic tetramer](#the-cyclic-tetramer) and the [cyclic pentamer](#the-cyclic-pentamer).
+[cyclic tetramer](#the-cyclic-tetramer), the [cyclic pentamer](#the-cyclic-pentamer) and the four
+shapes of the [hexamer](#the-water-hexamer).
 
 ## The force field
 
@@ -399,6 +400,76 @@ has to earn this contraction from its inputs, which makes the table a direct tes
 suite reports these gaps; its seven pentamer checks gate only the calculation, the arrangement of
 the free hydrogens and the ring's stability.
 
+## The water hexamer
+
+Since 2026-12-26 a sixth stage adds the hexamer. Up to five molecules, the most stable cluster is a
+ring. With six, compact three-dimensional shapes win, and four shapes lie within 2 kcal/mol of one
+another. The question changes from "does this ring hold?" to "does the model put the shapes in the
+right order?"
+
+| Shape | What it looks like | Hydrogen bonds |
+| --- | --- | ---: |
+| Prism | two stacked triangles | 9 |
+| Cage | a puckered ring of four, bridged above and below | 8 |
+| Book | two rings of four sharing an edge | 7 |
+| Ring | one ring of six | 6 |
+
+**Every hydrogen arrangement is tried.** The oxygens alone do not define a cluster: each hydrogen
+bond can point either way, and a free hydrogen can sit on either side. The run directs the bonds of
+each shape in every way that lets each molecule donate one or two hydrogens and accept at least one
+bond, drops duplicates that differ only by symmetry, and relaxes what remains: 10 prisms, 12 cages,
+26 books and 8 rings. A relaxed structure is named by the bonds and small rings it ends with, not
+by where it started. Five of the books closed up into prisms, and one prism lost a bond and became
+a fifth shape (49.18 kcal/mol). The lowest structure of each shape is then relaxed to
+convergence. Nothing is random, so all 1,030 earlier records stay byte-identical, and QuickJS and V8
+agree exactly.
+
+A separate one-off check, outside the engine, relaxed random starting positions from 4,000
+attempts. It found nothing below the cage, and no lower prism or book.
+
+| Shape | De, model | De, CCSD(T) | Above the cage, model | Above the cage, CCSD(T) | O···O, model | O···O, MP2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prism | 49.66 | 45.92 | +0.20 | −0.25 | 2.762 Å | 2.84 Å |
+| Cage | 49.85 | 45.67 | 0 | 0 | 2.732 Å | 2.81 Å |
+| Book | 48.62 | 45.20 | +1.24 | +0.47 | 2.709 Å | 2.77 Å |
+| Ring | 46.78 | 44.12 | +3.08 | +1.55 | 2.698 Å | 2.72 Å |
+
+Energies are in kcal/mol. The CCSD(T) values are from Bates and Tschumper (2009), as tabulated in the
+[supporting information of Yu et al.](https://arxiv.org/abs/2204.01804); the MP2 distances are from
+Losada and Leutwyler (J. Chem. Phys. 117, 2003, 2002).
+
+**The right shape wins, but not for the right reason.** Experiment finds the
+[cage lowest](https://pubmed.ncbi.nlm.nih.gov/22605772/), and so does the model. CCSD(T), however,
+puts the prism 0.25 kcal/mol below the cage before zero-point motion is counted, and the model has
+them the other way round. Harmonic zero-point energy does not change the model's order for either
+isotope: cage, prism, book, ring.
+
+**The ring is penalised twice as much as it should be.** Splitting the CCSD(T) energy shows why.
+Counting only pairs of molecules, the real ring lies 5.76 kcal/mol above the cage. The terms beyond
+pairs, where each hydrogen bond strengthens the next one around the loop, bring that down to 1.55.
+The model has no such terms. Its charges carry the average effect, which is why it lands between the
+two at 3.08, but that average cannot depend on the shape. This is the same missing response that
+keeps the model's rings from contracting, now seen in the energy order.
+
+The cage is also the one hexamer here with a measured structure. Its rotational constants, which grow as
+a molecule gets more compact, were measured as 2.164, 1.131 and 1.069 GHz (Saykally and co-workers,
+quoted by Losada and Leutwyler). The model gives 2.346, 1.243 and 1.180 GHz, 8 to 10% too high, so
+its cage is too tight. Part of that gap is vibrational averaging, which the model's rigid minimum leaves out.
+
+| Products | Prism | Cage | Book | Ring |
+| --- | ---: | ---: | ---: | ---: |
+| Six free molecules | 12,856 | 12,955 | 12,736 | 12,495 |
+| Pentamer and one free molecule | 2,643 | 2,742 | 2,523 | 2,282 |
+| Tetramer and dimer | 3,670 | 3,769 | 3,550 | 3,309 |
+| Two trimers | 4,033 | 4,132 | 3,913 | 3,672 |
+
+These are harmonic D₀ values in cm⁻¹ for (H₂O)₆. All four shapes are bound against every channel for both
+isotopes, have 48 positive vibrations, and keep every hydrogen bond through a 1 ps trajectory. The
+suite gates seven checks on the calculation: the four shapes, the forces, convergence, that no
+relaxed arrangement lies below the one reported, binding, survival and energy conservation. The
+order of the shapes and every gap to a reference are reported only. Matching the order is a test for
+the learned water operator, not something to tune this surface for.
+
 ## Mixed-isotope water
 
 Replacing one H with D leaves the force field unchanged. For HDO the two stretches
@@ -421,8 +492,8 @@ the harmonic frequencies when H and D exchange positions.
 trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js --events 2000 --output build/dev/out_h2o_molecule
 ```
 
-The full 2,000 ticks are required for all 41 checks of `h2o_molecule_bonds_stable`.
+The full 2,000 ticks are required for all 48 checks of `h2o_molecule_bonds_stable`.
 `trech_hook_emits.jsonl` carries `molecule_summary`, `molecule_spectrum`,
 `molecule_fundamentals`, `dimer_structure`, `dimer_fundamentals`, `trimer_structure`,
-`hdo_fundamentals`, `tetramer_structure` and `pentamer_structure`, each with its `validation`
-block.
+`hdo_fundamentals`, `tetramer_structure`, `pentamer_structure` and `hexamer_structure`, each with
+its `validation` block.

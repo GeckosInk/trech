@@ -28,8 +28,8 @@
 // Since 2026-12-19 a comparison stage puts two molecules on this surface, bound by TIP4P intermolecular
 // terms, and measures the hydrogen-bonded dimer: its minimum, binding energy, normal modes and
 // quasi-classical fundamentals (`dimer_structure`, `dimer_fundamentals`).
-// The same comparison now includes a cyclic trimer, the local stretches of HDO, the S4 tetramer and,
-// since 2026-12-23, the cyclic pentamer.
+// The same comparison now includes a cyclic trimer, the local stretches of HDO, the S4 tetramer, the
+// cyclic pentamer (2026-12-23) and the hexamer's prism, cage, book and ring (2026-12-26).
 // Run:
 //   trech run examples/scenarios/h2o_molecule_stability/h2o_molecule_stability.js \
 //        --events 2000 --output build/dev/out_h2o_molecule
@@ -567,12 +567,12 @@ function numericalHessian(forceOf, x0, h = 1e-4) {
 
 const maxAbs = (a) => a.reduce((m, e) => Math.max(m, Math.abs(e)), 0);
 
-// Minimum-energy cluster: FIRE descent (Bitzek et al., Phys. Rev. Lett. 97, 170201, 2006) with unit
-// masses, then Newton steps on the numerical Hessian, skipping its six rigid-body directions.
-function minimizeCluster(x) {
+// FIRE descent (Bitzek et al., Phys. Rev. Lett. 97, 170201, 2006) with unit masses, in place, until
+// no force component exceeds `tolerance`.
+function descend(x, tolerance) {
   const vel = new Array(x.length).fill(0);
   let f = clusterForces(x).f, dt = 0.05, alpha = 0.1, uphill = 0, steps = 0;
-  for (; steps < 40000 && maxAbs(f) > 1e-8; steps += 1) {
+  for (; steps < 40000 && maxAbs(f) > tolerance; steps += 1) {
     let power = 0, vv = 0, ff = 0;
     for (let i = 0; i < x.length; i += 1) { power += f[i] * vel[i]; vv += vel[i] * vel[i]; ff += f[i] * f[i]; }
     if (power > 0) {
@@ -586,6 +586,13 @@ function minimizeCluster(x) {
     for (let i = 0; i < x.length; i += 1) { vel[i] += dt * f[i]; x[i] += dt * vel[i]; }
     f = clusterForces(x).f;
   }
+  return { f, steps };
+}
+
+// Minimum-energy cluster: the descent, then Newton steps on the numerical Hessian, skipping its six
+// rigid-body directions.
+function minimizeCluster(x) {
+  let { f, steps } = descend(x, 1e-8);
   for (let it = 0; it < 4; it += 1) {
     const eig = jacobiEigen(numericalHessian((y) => clusterForces(y).f, x));
     const step = new Array(x.length).fill(0);
@@ -1042,6 +1049,181 @@ function waterPentamer(dimer, trimer, tetramer) {
   return out;
 }
 
+// ---- the water hexamer: four shapes, every allowed arrangement of their hydrogen bonds ----
+// A frame is a set of oxygen positions and the pairs of neighbours that share a hydrogen bond.
+const HEXAMER_EDGE = 2.8;
+function hexamerFrames() {
+  const a = HEXAMER_EDGE, ring = (n, radius, z) => Array.from({ length: n }, (_, k) =>
+    v(radius * Math.cos(2 * Math.PI * k / n), radius * Math.sin(2 * Math.PI * k / n), z));
+  const c = a * Math.cos(60 * DEG), s = a * Math.sin(60 * DEG);
+  // Cage: a puckered four-ring (0-3) whose opposite corners are bridged from above (4) and below (5).
+  const q = 1.9, h = 0.35, top = h + Math.sqrt(a * a - q * q);
+  return {
+    prism: { oxygen: ring(3, a / Math.sqrt(3), 0).concat(ring(3, a / Math.sqrt(3), a)),
+             bonds: [[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [0, 3], [1, 4], [2, 5]] },
+    cage: { oxygen: [v(q, 0, h), v(0, q, -h), v(-q, 0, h), v(0, -q, -h), v(0, 0, top), v(0, 0, -top)],
+            bonds: [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [4, 2], [1, 5], [5, 3]] },
+    // Book: two four-rings that share an edge (0-1), opened to 120 degrees.
+    book: { oxygen: [v(0, 0, 0), v(0, a, 0), v(c, a, s), v(c, 0, s), v(c, a, -s), v(c, 0, -s)],
+            bonds: [[0, 1], [1, 2], [2, 3], [3, 0], [1, 4], [4, 5], [5, 0]] },
+    ring: { oxygen: ring(6, a, 0), bonds: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]] }
+  };
+}
+
+// Every way to direct a frame's hydrogen bonds so that each molecule donates one or two hydrogens
+// and accepts at least one bond, with a free hydrogen on either side of a molecule that has two
+// neighbours (one with three has only one open side). Arrangements that differ by a symmetry of the
+// frame have the same energy before relaxation, so each is kept once.
+function hydrogenArrangements(frame) {
+  const { oxygen, bonds } = frame, seeds = [], energies = [];
+  for (let mask = 0; mask < (1 << bonds.length); mask += 1) {
+    const donates = oxygen.map(() => []), accepts = oxygen.map(() => []);
+    bonds.forEach(([i, j], k) => {
+      const [from, to] = (mask >> k) & 1 ? [j, i] : [i, j];
+      donates[from].push(to); accepts[to].push(from);
+    });
+    if (donates.some((d, i) => d.length < 1 || d.length > 2 || accepts[i].length < 1)) continue;
+    const twoSided = oxygen.map((_, i) => i).filter((i) => donates[i].length === 1 && accepts[i].length === 1);
+    for (let sides = 0; sides < (1 << twoSided.length); sides += 1) {
+      const x = oxygen.flatMap((O, i) => {
+        const to = (j) => unit(sub(oxygen[j], O)), along = to(donates[i][0]);
+        let second = donates[i].length === 2 ? to(donates[i][1]) : null;
+        if (!second) {
+          const away = scale(accepts[i].reduce((sum, j) => add(sum, to(j)), along), -1);
+          let side = sub(away, scale(along, dot(away, along)));
+          if (accepts[i].length === 1) {
+            const normal = unit(cross(along, to(accepts[i][0])));
+            const sign = (sides >> twoSided.indexOf(i)) & 1 ? -0.8 : 0.8;
+            side = add(scale(unit(side), 0.6), scale(normal, sign));
+          }
+          second = add(scale(along, Math.cos(THETA0)), scale(unit(side), Math.sin(THETA0)));
+        }
+        return flatten({ O, H1: add(O, scale(along, R0)), H2: add(O, scale(second, R0)) });
+      });
+      const energy = clusterForces(x).pe;
+      if (energies.some((e) => Math.abs(e - energy) < 1e-9 * Math.abs(energy))) continue;
+      energies.push(energy); seeds.push(x);
+    }
+  }
+  return seeds;
+}
+
+// The hydrogen bonds a structure has: each hydrogen with another molecule's oxygen within 2.4 A and
+// more than 120 degrees at the hydrogen.
+function hydrogenBonds(x) {
+  const n = x.length / 9, bonds = [];
+  for (let i = 0; i < n; i += 1) for (let h = 1; h <= 2; h += 1) for (let j = 0; j < n; j += 1) {
+    if (j === i) continue;
+    const r = bondLength(x, 3 * i + h, 3 * j), angle = bondAngle(x, 3 * i, 3 * i + h, 3 * j) / DEG;
+    if (r < 2.4 && angle > 120)
+      bonds.push({ donor: i, hydrogen: 3 * i + h, acceptor: j, r_oo_A: bondLength(x, 3 * i, 3 * j), r_h_o_A: r, hbond_angle_deg: angle });
+  }
+  return bonds;
+}
+
+// Which frame a relaxed structure belongs to: its number of hydrogen bonds and the numbers of rings
+// of three and four molecules they close.
+const HEXAMER_SIGNATURE = { "9/2/3": "prism", "8/0/5": "cage", "7/0/2": "book", "6/0/0": "ring" };
+function frameOf(x) {
+  const n = x.length / 9, linked = Array.from({ length: n }, () => new Array(n).fill(false));
+  for (const { donor, acceptor } of hydrogenBonds(x)) linked[donor][acceptor] = linked[acceptor][donor] = true;
+  let bonds = 0, three = 0, four = 0;
+  for (let i = 0; i < n; i += 1) for (let j = i + 1; j < n; j += 1) {
+    if (linked[i][j]) bonds += 1;
+    let common = 0;
+    for (let k = 0; k < n; k += 1) if (linked[i][k] && linked[k][j]) common += 1;
+    if (linked[i][j]) three += common;             // each triangle is met from its three sides
+    four += common * (common - 1) / 2;             // each four-ring from its two diagonals
+  }
+  const signature = [bonds, three / 3, four / 2].join("/");
+  return HEXAMER_SIGNATURE[signature] || signature;
+}
+
+// Rotational constants (GHz, largest first): h / (8 pi^2 I) for the principal moments of inertia.
+const ROTATION_GHZ_AMU_A2 = 505.379005;
+function rotationalConstants(x, mass) {
+  const masses = Array.from({ length: x.length / 3 }, (_, i) => mass[NUCLEI[i % 3]]);
+  const total = masses.reduce((a, b) => a + b, 0), centre = [0, 1, 2].map((c) =>
+    masses.reduce((sum, w, i) => sum + w * x[3 * i + c], 0) / total);
+  const inertia = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  masses.forEach((w, i) => {
+    const d = [0, 1, 2].map((c) => x[3 * i + c] - centre[c]), r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    for (let p = 0; p < 3; p += 1) for (let q = 0; q < 3; q += 1) inertia[p][q] += w * ((p === q ? r2 : 0) - d[p] * d[q]);
+  });
+  return jacobiEigen(inertia).values.map((I) => ROTATION_GHZ_AMU_A2 / I).sort((a, b) => b - a);
+}
+
+// Follow a hexamer at fixed energy for 1 ps after a small displacement of every nucleus, and watch
+// the hydrogen bonds it started with.
+function hexamerTrajectory(x0, bonds, minimumEnergy) {
+  const x = x0.map((e, i) => e + 0.02 * Math.sin(i + 1)), xv = new Array(x.length).fill(0), m = clusterMasses(x, H2O);
+  let force = clusterForces(x);
+  const initial = force.pe, steps = 5000;
+  let low = initial, high = initial, maxHO = 0, minAngle = 180;
+  for (let i = 0; i < steps; i += 1) {
+    force = clusterStep(x, xv, m, force);
+    low = Math.min(low, force.etot); high = Math.max(high, force.etot);
+    for (const { donor, hydrogen, acceptor } of bonds) {
+      maxHO = Math.max(maxHO, bondLength(x, hydrogen, 3 * acceptor));
+      minAngle = Math.min(minAngle, bondAngle(x, 3 * donor, hydrogen, 3 * acceptor) / DEG);
+    }
+  }
+  return { steps, dt_fs: DT, max_r_h_o_A: maxHO, min_hbond_angle_deg: minAngle,
+           energy_drift_fraction: (high - low) / (initial - minimumEnergy) };
+}
+
+function hexamerIsomer(start, smaller) {
+  const min = minimizeCluster(start), energy = clusterForces(min.x), bonds = hydrogenBonds(min.x);
+  const molecules = Array.from({ length: 6 }, (_, k) => min.x.slice(9 * k, 9 * (k + 1))), pairs = [];
+  for (let i = 0; i < 6; i += 1) for (let j = i + 1; j < 6; j += 1)
+    pairs.push(clusterForces(molecules[i].concat(molecules[j])).peInter * KJ_PER_MOL);
+  const out = {
+    frame: frameOf(min.x), hydrogen_bonds: bonds,
+    mean_r_oo_A: bonds.reduce((sum, b) => sum + b.r_oo_A, 0) / bonds.length,
+    De_kj_mol: -energy.pe * KJ_PER_MOL, deformation_kj_mol: energy.peIntra * KJ_PER_MOL,
+    interaction_kj_mol: energy.peInter * KJ_PER_MOL, pair_interactions_kj_mol: pairs,
+    residual_force_kj_mol_A: min.residualForce * KJ_PER_MOL, force_check_max_relative_error: clusterForceCheck(min.x),
+    isotopologues: {}, trajectory: hexamerTrajectory(min.x, bonds, energy.pe), positions_A: min.x
+  };
+  for (const [name, mass] of [["H2O", H2O], ["D2O", D2O]]) {
+    const { vibrations, rigidMaxCm1 } = clusterModes(min.x, mass);
+    const frequencies = vibrations.map((mode) => mode.cm1).reverse();
+    const zpe = frequencies.reduce((sum, w) => sum + 0.5 * w, 0);
+    const D0 = -energy.pe / CM1 - (zpe - 6 * smaller.dimer.isotopologues[name].zero_point_monomer_cm1);
+    const free = (cluster) => cluster.isotopologues[name].D0_to_monomers_harmonic_cm1;
+    out.isotopologues[name] = {
+      harmonic_cm1: frequencies, rigid_body_max_abs_cm1: rigidMaxCm1, zero_point_hexamer_cm1: zpe,
+      D0_to_monomers_harmonic_cm1: D0, D0_to_pentamer_harmonic_cm1: D0 - free(smaller.pentamer),
+      D0_to_tetramer_and_dimer_harmonic_cm1: D0 - free(smaller.tetramer) - smaller.dimer.isotopologues[name].D0_harmonic_cm1,
+      D0_to_two_trimers_harmonic_cm1: D0 - 2 * free(smaller.trimer),
+      rotational_constants_ghz: rotationalConstants(min.x, mass)
+    };
+  }
+  return out;
+}
+
+// The hexamer, appended after the pentamer: the smallest cluster whose most stable shapes are not
+// rings. Every hydrogen arrangement of the four frames is relaxed, and each frame reports the lowest
+// structure that ended in it. No random numbers are drawn.
+function waterHexamer(dimer, trimer, tetramer, pentamer) {
+  const search = {}, lowest = {}, energies = {};
+  for (const [name, frame] of Object.entries(hexamerFrames())) {
+    const seeds = hydrogenArrangements(frame), relaxed = {};
+    for (const x of seeds) {
+      descend(x, 1e-6);
+      const found = frameOf(x), De = -clusterForces(x).pe * KJ_PER_MOL;
+      relaxed[found] = (relaxed[found] || 0) + 1;
+      (energies[found] = energies[found] || []).push(De);
+      if (!lowest[found] || De > lowest[found].De + 1e-6) lowest[found] = { De, x };
+    }
+    search[name] = { arrangements: seeds.length, relaxed_into: relaxed };
+  }
+  for (const found of Object.keys(energies)) energies[found].sort((a, b) => b - a);
+  const smaller = { dimer, trimer, tetramer, pentamer }, isomers = {};
+  for (const name of Object.keys(search)) if (lowest[name]) isomers[name] = hexamerIsomer(lowest[name].x, smaller);
+  return { model: dimer.model, search, relaxed_De_kj_mol: energies, isomers };
+}
+
 function initState() {
   const pos = equilibriumPositions();
   // Deliberate kick: stretch the H1 bond +0.20 A and bend H2 by +6 deg so both
@@ -1181,6 +1363,10 @@ globalThis.TRECH_HOOKS = {
       const pentamer = waterPentamer(dimer.structure, trimer, tetramer);
       pentamer.validation = checks.pentamer0(pentamer, tetramer, trimer, dimer.structure);
       ctx.emit("pentamer_structure", pentamer);
+
+      const hexamer = waterHexamer(dimer.structure, trimer, tetramer, pentamer);
+      hexamer.validation = checks.hexamer0(hexamer);
+      ctx.emit("hexamer_structure", hexamer);
     }
   }
 };

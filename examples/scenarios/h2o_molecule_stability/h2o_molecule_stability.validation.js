@@ -21,7 +21,7 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     }
   ],
   "family_case": "h2o_molecule_bonds_stable",
-  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated. The cyclic trimer must be a mechanically stable minimum with three hydrogen bonds and remain bound in both isotope runs; the cyclic tetramer likewise with four hydrogen bonds, the S4 alternating free-H pattern, and positive D0 into monomers, a trimer plus a monomer, and two dimers; the cyclic pentamer likewise with five hydrogen bonds, exactly one neighbouring pair of free H on the same side (the lowest of the four possible arrangements), and positive D0 into monomers, a tetramer plus a monomer, and a trimer plus a dimer. HDO must reproduce gas-phase fundamentals within 2% and preserve harmonic modes when the isotope positions swap.",
+  "family_summary": "Scenario stability verdict (bounded bonds near r0, total-energy drift below 2%) plus the 300 K thermal ensemble: its MD spectrum matches the force field's harmonic modes and measured harmonic constants within 1%, keeps measured water's mode order, holds its temperature within 10% and conserves energy in every replica. Quasi-classical fundamentals of H2O and of D2O (same surface, deuterium masses) lie within 2% of measured gas-phase fundamentals, and the numerical-Hessian modes match the GF analysis within 0.1%. The hydrogen-bonded dimer (the same surface per molecule plus TIP4P intermolecular terms) has analytic forces equal to its energy gradient, a converged minimum that reproduces the published rigid TIP4P dimer (De within 5%, R(O...O) within 0.03 A), a near-linear hydrogen bond that stretches the donated O-H, heavy water binding more strongly than light water, and a donated O-H stretch red-shifted below the monomer's nu1 and the donor's free O-H in quasi-classical trajectories that stay bound and conserve energy. Its gaps to the measured D0, R(O...O) and red shift are reported, not gated. The cyclic trimer must be a mechanically stable minimum with three hydrogen bonds and remain bound in both isotope runs; the cyclic tetramer likewise with four hydrogen bonds, the S4 alternating free-H pattern, and positive D0 into monomers, a trimer plus a monomer, and two dimers; the cyclic pentamer likewise with five hydrogen bonds, exactly one neighbouring pair of free H on the same side (the lowest of the four possible arrangements), and positive D0 into monomers, a tetramer plus a monomer, and a trimer plus a dimer. The hexamer's prism, cage, book and ring must each be a true minimum with 9, 8, 7 and 6 hydrogen bonds, the lowest found among every relaxed hydrogen arrangement of its shape, bound against four fragmentations and intact for 1 ps; their order against CCSD(T) and the cage's measured rotational constants are reported, not gated. HDO must reproduce gas-phase fundamentals within 2% and preserve harmonic modes when the isotope positions swap.",
   "family_checks": [
     {"id": "stable_without_exploding", "tag": "molecule_summary", "field": "validation.stable_without_exploding", "op": "eq", "expected": true},
     {"id": "md_matches_force_field_modes", "tag": "molecule_spectrum", "field": "validation.md_matches_force_field_modes", "op": "eq", "expected": true},
@@ -61,6 +61,13 @@ TRECH_VALIDATIONS["h2o_molecule_stability"] = {
     {"id": "pentamer_bound_against_fragmentation", "tag": "pentamer_structure", "field": "validation.bound_against_fragmentation", "op": "eq", "expected": true},
     {"id": "pentamer_ring_survives", "tag": "pentamer_structure", "field": "validation.ring_survives", "op": "eq", "expected": true},
     {"id": "pentamer_energy_conserved", "tag": "pentamer_structure", "field": "validation.energy_conserved", "op": "eq", "expected": true},
+    {"id": "hexamer_four_shapes", "tag": "hexamer_structure", "field": "validation.four_shapes", "op": "eq", "expected": true},
+    {"id": "hexamer_forces_consistent", "tag": "hexamer_structure", "field": "validation.forces_consistent", "op": "eq", "expected": true},
+    {"id": "hexamer_minima_converged", "tag": "hexamer_structure", "field": "validation.minima_converged", "op": "eq", "expected": true},
+    {"id": "hexamer_lowest_of_each_shape", "tag": "hexamer_structure", "field": "validation.lowest_of_each_shape", "op": "eq", "expected": true},
+    {"id": "hexamer_bound_against_fragmentation", "tag": "hexamer_structure", "field": "validation.bound_against_fragmentation", "op": "eq", "expected": true},
+    {"id": "hexamer_shapes_survive", "tag": "hexamer_structure", "field": "validation.shapes_survive", "op": "eq", "expected": true},
+    {"id": "hexamer_energy_conserved", "tag": "hexamer_structure", "field": "validation.energy_conserved", "op": "eq", "expected": true},
     {"id": "hdo_within_2pct", "tag": "hdo_fundamentals", "field": "validation.within_2pct", "op": "eq", "expected": true},
     {"id": "hdo_isotope_swap_invariant", "tag": "hdo_fundamentals", "field": "validation.isotope_swap_invariant", "op": "eq", "expected": true},
     {"id": "hdo_energy_conserved", "tag": "hdo_fundamentals", "field": "validation.energy_conserved", "op": "eq", "expected": true}
@@ -297,6 +304,56 @@ TRECH_CHECKS["h2o_molecule_stability"] = Object.assign(TRECH_CHECKS["h2o_molecul
     ring_survives: iso.every((i) => i.trajectory.max_r_oo_A < 3.5 &&
       i.trajectory.max_r_h_o_A < 2.5 && i.trajectory.min_hbond_angle_deg > 120),
     energy_conserved: iso.every((i) => i.trajectory.energy_drift_fraction < 0.02)
+  };
+},
+// Water hexamer: four shapes. Independent references:
+// - electronic well depths and their two-body parts, CCSD(T)/CBS in kcal/mol: Bates & Tschumper,
+//   J. Phys. Chem. A 113, 3555 (2009), tabulated with the many-body split by Yu et al., J. Phys.
+//   Chem. Lett. 13, 5068 (2022), Table S1 (the book is their Book 1, the lower of two);
+// - measured rotational constants of the cage, 2.164, 1.131 and 1.069 GHz (Saykally and co-workers,
+//   1996-97), and MP2 mean O...O distances, both from Losada & Leutwyler, J. Chem. Phys. 117, 2003
+//   (2002), Table V and text;
+// - the cage is the measured lowest isomer (Perez et al., Science 336, 897, 2012).
+// The order of the isomers and every gap to a reference are reported, not gated: they grade the
+// TIP4P comparison surface, which has no three-body forces.
+"hexamer0": function(h) {
+  const kcal = 4.184, names = ["prism", "cage", "book", "ring"], bonds = { prism: 9, cage: 8, book: 7, ring: 6 };
+  const quantum = { prism: 45.92, cage: 45.67, book: 45.20, ring: 44.12 };
+  const quantumPairs = { prism: 38.94, cage: 38.47, book: 36.02, ring: 32.71 };
+  const mp2 = { prism: 2.84, cage: 2.81, book: 2.77, ring: 2.72 }, measuredCage = [2.164, 1.131, 1.069];
+  const present = names.every((n) => h.isomers[n]), all = names.map((n) => h.isomers[n]).filter(Boolean);
+  const each = (f) => Object.fromEntries(names.filter((n) => h.isomers[n]).map((n) => [n, f(h.isomers[n], n)]));
+  const iso = all.flatMap((i) => [i.isotopologues.H2O, i.isotopologues.D2O]);
+  const order = (value) => Object.keys(value).sort((a, b) => value[b] - value[a]);
+  const above = (value) => { const top = Math.max(...Object.values(value));
+    return Object.fromEntries(Object.entries(value).map(([n, e]) => [n, top - e])); };
+  const De = each((i) => i.De_kj_mol / kcal), D0 = {};
+  for (const w of ["H2O", "D2O"]) D0[w] = each((i) => i.isotopologues[w].D0_to_monomers_harmonic_cm1 * 0.0119626566 / kcal);
+  const cage = h.isomers.cage && h.isomers.cage.isotopologues.H2O.rotational_constants_ghz;
+  return {
+    De_kcal_mol: De, quantum_De_kcal_mol: quantum, relative_gap_De_to_quantum: each((i, n) => De[n] / quantum[n] - 1),
+    order_by_De: order(De), quantum_order_by_De: order(quantum),
+    above_lowest_kcal_mol: above(De), quantum_above_lowest_kcal_mol: above(quantum),
+    order_with_zero_point: { H2O: order(D0.H2O), D2O: order(D0.D2O) }, measured_lowest_isomer: "cage",
+    above_lowest_with_zero_point_kcal_mol: { H2O: above(D0.H2O), D2O: above(D0.D2O) },
+    // The model's interaction is a sum over pairs. Real water adds terms beyond pairs, less the cost of
+    // deforming the molecules, and they favour the ring.
+    pair_sum_kcal_mol: each((i) => -i.interaction_kj_mol / kcal), quantum_pair_sum_kcal_mol: quantumPairs,
+    quantum_beyond_pairs_kcal_mol: each((_, n) => quantum[n] - quantumPairs[n]),
+    mp2_mean_r_oo_A: mp2, mean_r_oo_gap_to_mp2_A: each((i, n) => i.mean_r_oo_A - mp2[n]),
+    measured_cage_rotational_constants_ghz: measuredCage,
+    cage_rotational_constants_relative_gap: cage && cage.map((c, k) => c / measuredCage[k] - 1),
+    four_shapes: present && names.every((n) => h.isomers[n].frame === n && h.isomers[n].hydrogen_bonds.length === bonds[n]),
+    forces_consistent: present && all.every((i) => i.force_check_max_relative_error < 1e-6 && i.pair_interactions_kj_mol.length === 15 &&
+      Math.abs(i.pair_interactions_kj_mol.reduce((a, b) => a + b, 0) - i.interaction_kj_mol) < 1e-9),
+    minima_converged: present && all.every((i) => i.residual_force_kj_mol_A < 1e-6) && iso.every((i) =>
+      i.rigid_body_max_abs_cm1 < 5 && i.harmonic_cm1.length === 48 && i.harmonic_cm1.every((w) => Number.isFinite(w) && w > 0)),
+    // No arrangement that relaxed into a shape lies below the one reported for it.
+    lowest_of_each_shape: present && names.every((n) => h.isomers[n].De_kj_mol >= h.relaxed_De_kj_mol[n][0] - 1e-5),
+    bound_against_fragmentation: iso.length === 8 && iso.every((i) => i.D0_to_pentamer_harmonic_cm1 > 0 &&
+      i.D0_to_tetramer_and_dimer_harmonic_cm1 > 0 && i.D0_to_two_trimers_harmonic_cm1 > 0 && i.D0_to_monomers_harmonic_cm1 > 0),
+    shapes_survive: present && all.every((i) => i.trajectory.max_r_h_o_A < 2.6 && i.trajectory.min_hbond_angle_deg > 110),
+    energy_conserved: present && all.every((i) => i.trajectory.energy_drift_fraction < 0.02)
   };
 },
 // Measured gas-phase water dimer. D0, the energy to separate the dimer from its ground state into two
