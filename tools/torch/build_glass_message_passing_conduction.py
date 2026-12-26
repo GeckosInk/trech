@@ -18,8 +18,11 @@ rounding, a uniform temperature stays uniform, and the response is exactly linea
 
 Teacher: the scenario's own pair conduction resolved with 256 / sub_steps equal steps inside each
 sub-step (`conduction_inner_steps`), recorded as whole lattices before and after the step
-(`conduction_step_sample`). The operator is fitted only through each cell's temperature change;
-it never sees a per-pair target or a hidden-state target.
+(`conduction_step_sample`). Each training lattice also carries the temperature pattern on which the
+operator is currently most wrong and a random one, whose targets are the same law solved over the
+whole step (`exact_change`): furnaces are smooth, and a fit to smooth fields alone gave a step that
+amplified rough patterns 1.9 times whenever it was repeated at 60 s. The operator is fitted only
+through each cell's temperature change; it never sees a per-pair target or a hidden-state target.
 
     PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/build_glass_message_passing_conduction.py
 
@@ -175,7 +178,10 @@ def load_steps(run_dir: Path) -> list:
 # material; a smooth first layer blurs the jump, and nearly all of the error then sits there.
 NETWORK = {"summaries": 4, "steps_per_fact": 16, "step_width": 0.015, "smooth": 12,
            "widths": [24], "iterations": 3000,
-           "steps_per_batch": 24, "lr": 0.01, "lr_final_factor": 0.01, "seed": 20261226}
+           "steps_per_batch": 24, "lr": 0.01, "lr_final_factor": 0.01, "seed": 20261226,
+           # Weight of the squared error on the rough patterns (`fit`); chosen on the validation runs
+           # from 0.003, 0.01 and 0.03 (at two and three sums all are stable; at one, 0.003 is not).
+           "worst_pattern_weight": 0.003}
 
 
 def place_steps(layer, scale: dict, net: dict) -> None:
@@ -238,8 +244,10 @@ def build_model(sums: int, scale: dict, net: dict):
                     right.append(summary[b])
                 fa, fb = torch.cat(left, 1), torch.cat(right, 1)
                 k, sent = stage(torch.cat([fa, fb, dt], 1), torch.cat([fb, fa, dt], 1))
-                flow = sum(k[:, r] * scale["coefficient"] * (v[b] - v[a]) for r, v in enumerate(levels))
-                received = torch.zeros(n, dtype=flow.dtype).index_add(0, a, flow).index_add(0, b, -flow)
+                # `before` is one temperature per cell, or several columns of them (same coefficients).
+                k = k * scale["coefficient"]
+                flow = sum((k[:, r] if v.dim() == 1 else k[:, r, None]) * (v[b] - v[a]) for r, v in enumerate(levels))
+                received = torch.zeros((n,) + flow.shape[1:], dtype=flow.dtype).index_add(0, a, flow).index_add(0, b, -flow)
                 if s == len(self.stages) - 1:
                     return received
                 levels.append(received * scale["step_s"])  # a sum in kelvin, like its first term
@@ -268,7 +276,7 @@ def tensors(steps: list, scale: dict) -> dict:
                 [np.full(len(s["before"]), 1.0 / scale["change_rms"][s["dt"]]) for s in steps])),
             "facts": torch.tensor(facts), "a": torch.tensor(np.concatenate(a)),
             "b": torch.tensor(np.concatenate(b)), "dt": torch.tensor(pair_dt)[:, None],
-            "cell_dt": torch.tensor(np.concatenate(cell_dt)), "n": offset}
+            "cell_dt": torch.tensor(np.concatenate(cell_dt)), "pair_seconds": torch.tensor(np.concatenate(dt)), "n": offset}
 
 
 def input_scale(steps: list) -> dict:
@@ -280,8 +288,47 @@ def input_scale(steps: list) -> dict:
             "dt_std": float(dts.std()), "change_rms": rms, "coefficient": 0.01, "step_s": 30.0}
 
 
+def exact_change(batch: dict, conductance, values):
+    """exp(-L dt) v - v for each column of `values`: the teacher's law over the whole step, by the
+    Chebyshev series of exp on [0, R], R above every lattice's largest rate times its step."""
+    import torch
+
+    a, b = batch["a"], batch["b"]
+    rate = (conductance * batch["pair_seconds"])[:, None]
+    reach = 12.0 * float(rate.max())  # Gershgorin: six faces, twice each
+    order = 14 + int(3 * reach)
+    # exp(-x) = e^(-R/2) [I0(R/2) + 2 sum_k (-1)^k I_k(R/2) T_k(2x/R - 1)]
+    grid = np.cos(np.pi * (np.arange(4 * order) + 0.5) / (4 * order))
+    series = [2.0 / len(grid) * float(np.sum(np.exp(-reach * (grid + 1) / 2) * np.cos(k * np.arccos(grid))))
+              for k in range(order + 1)]
+
+    def shifted(v):  # (2 L dt / R - 1) v
+        flow = rate * (v[b] - v[a])
+        return -2.0 / reach * torch.zeros_like(v).index_add(0, a, flow).index_add(0, b, -flow) - v
+
+    last, now = values, shifted(values)
+    total = 0.5 * series[0] * last + series[1] * now
+    for k in range(2, order + 1):
+        last, now = now, 2.0 * shifted(now) - last
+        total = total + series[k] * now
+    return total - values
+
+
+def pair_conductance(steps: list) -> np.ndarray:
+    c = teacher_conductance()
+    kinds = [np.asarray([KINDS.index(k) for k in s["kind"]]) for s in steps]
+    return np.concatenate([c[k[s["pairs"][:, 0]], k[s["pairs"][:, 1]]] for s, k in zip(steps, kinds)])
+
+
 def fit(sums: int, train: list, valid: list, scale: dict, net: dict = NETWORK, log=None):
-    """Mini-batches of whole lattices; keeps the parameters that did best on the validation runs."""
+    """Mini-batches of whole lattices; keeps the parameters that did best on the validation runs.
+
+    A furnace only ever shows smooth temperatures, so a fit to them alone leaves the response to a
+    rough pattern free, and a step repeated many times amplifies such a pattern without bound. Each
+    training lattice therefore carries one more temperature field: the pattern of unit size on which
+    the operator is most wrong. Every visit replaces it by the error it made (power iteration on
+    operator minus exact step), so it keeps finding the worst pattern of the current operator. The
+    target is the teacher's law over the whole step (`exact_change`)."""
     import torch
 
     torch.manual_seed(net["seed"])
@@ -291,9 +338,25 @@ def fit(sums: int, train: list, valid: list, scale: dict, net: dict = NETWORK, l
     sched = torch.optim.lr_scheduler.ExponentialLR(
         opt, gamma=net["lr_final_factor"] ** (1.0 / net["iterations"]))
     held = tensors(valid, scale)
+    worst = [rng.normal(size=len(s["before"])) for s in train]
+    rough = net["worst_pattern_weight"]
+    unit = lambda v: v / max(float(np.sqrt(np.mean(v ** 2))), 1e-300)
 
     def loss_of(batch):
         return torch.mean(((model(batch) * batch["cell_dt"] - batch["change"]) * batch["weight"]) ** 2)
+
+    def loss_with_patterns(chosen):
+        steps = [train[i] for i in chosen]
+        batch = tensors(steps, scale)
+        fields = torch.tensor(np.concatenate([np.stack([unit(worst[i]), unit(rng.normal(size=len(worst[i])))], 1) for i in chosen]))
+        change = batch["change"][:, None]
+        got = model({**batch, "before": torch.cat([batch["before"][:, None], fields], 1)}) * batch["cell_dt"][:, None]
+        error = got[:, 1:] - exact_change(batch, torch.tensor(pair_conductance(steps)), fields)
+        parts = torch.split(error.detach()[:, 0], [len(s["before"]) for s in steps])
+        for i, part in zip(chosen, parts):
+            worst[i] = part.numpy().copy()
+        smooth = torch.mean(((got[:, 0] - change[:, 0]) * batch["weight"]) ** 2)
+        return smooth + rough * torch.mean(error ** 2), smooth
 
     best, best_state, order = float("inf"), None, []
     for it in range(net["iterations"]):
@@ -301,8 +364,8 @@ def fit(sums: int, train: list, valid: list, scale: dict, net: dict = NETWORK, l
             order = list(rng.permutation(len(train)))
         chosen, order = order[:net["steps_per_batch"]], order[net["steps_per_batch"]:]
         opt.zero_grad()
-        loss = loss_of(tensors([train[i] for i in chosen], scale))
-        loss.backward()
+        total, loss = loss_with_patterns(chosen) if rough else (loss_of(tensors([train[i] for i in chosen], scale)),) * 2
+        total.backward()
         opt.step()
         sched.step()
         if it % 50 == 49:
@@ -314,6 +377,20 @@ def fit(sums: int, train: list, valid: list, scale: dict, net: dict = NETWORK, l
                 log(f"sums={sums} it={it + 1} train={loss.item():.3e} valid={v:.3e} best={best:.3e}")
     model.load_state_dict(best_state)
     return model, best
+
+
+def step_matrix(rates, step: dict) -> np.ndarray:
+    """The whole step as a matrix on the lattice's temperatures. `rates(step, columns)` gives every
+    cell's rate for each column of temperatures; the operator is linear, so unit columns suffice."""
+    n = len(step["before"])
+    return np.eye(n) + step["dt"] * rates(step, np.eye(n))
+
+
+def amplification(matrix: np.ndarray) -> float:
+    """By how much repeating the step multiplies its fastest-growing pattern, per step (largest
+    eigenvalue in size). The uniform temperature, which conduction keeps exactly, is left out."""
+    n = len(matrix)
+    return float(np.max(np.abs(np.linalg.eigvals(matrix - np.full((n, n), 1.0 / n)))))
 
 
 def cell_errors(model, steps: list, scale: dict) -> np.ndarray:
@@ -434,6 +511,15 @@ def run_exported(stages: list, steps: list, summaries: int) -> dict:
     raise ValueError("no stage writes the temperature")
 
 
+def exported_step_matrix(stages: list, step: dict, summaries: int) -> np.ndarray:
+    """`step_matrix` of the exported files: one copy of the lattice per unit temperature."""
+    def rates(_step, columns):
+        n = columns.shape[1]
+        cells = run_exported(stages, [{**step, "before": columns[:, c]} for c in range(n)], summaries)["cell"]
+        return cells.reshape(n, -1).T
+    return step_matrix(rates, step)
+
+
 # ---- references -----------------------------------------------------------------------------------
 
 TEACHER_DIR = "data/glass_furnace_operators"
@@ -453,7 +539,7 @@ def teacher_conductance() -> np.ndarray:
 def exact_face_rates(steps: list) -> np.ndarray:
     """Time-averaged rate through every face over the step, from the exact solution of the
     teacher's law with the recorded materials (matrix exponential, no time stepping). The fit
-    never sees it: it grades each face and sets the last pass's error bar."""
+    never sees these rates: they grade each face and set the last pass's error bar."""
     c, out = teacher_conductance(), []
     for s in steps:
         kind = np.asarray([KINDS.index(k) for k in s["kind"]])
@@ -544,6 +630,19 @@ def summaries_after(model, batch: dict, last: int) -> np.ndarray:
     return summary.numpy()
 
 
+STEP_LENGTHS = (10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 60.0)  # 40 and 50 s are in no run
+
+
+def amplification_by_step(stages: list, runs: list, per_run: int = 3) -> dict:
+    """The largest `amplification` at each step length over lattices spread through every run."""
+    out = {}
+    for dt in STEP_LENGTHS:
+        out[f"{dt:g}s"] = max(amplification(exported_step_matrix(stages, {**steps[i], "dt": dt}, NETWORK["summaries"]))
+                              for _name, steps in runs
+                              for i in np.linspace(0, len(steps) - 1, per_run + 2).astype(int)[1:-1])
+    return out
+
+
 def learned_errors(stages: list, steps: list) -> np.ndarray:
     """Per-cell temperature error (K) of the exported stages over each recorded step."""
     rate = run_exported(stages, steps, NETWORK["summaries"])["cell"]
@@ -569,11 +668,19 @@ def main(argv=None) -> int:
     with ProcessPoolExecutor(min(args.processes, len(depths)), mp_context=get_context("spawn")) as pool:
         fits = list(pool.map(fit_depth, [args.work] * len(depths), depths, [args.iterations] * len(depths),
                              [2] * len(depths)))
-    # The shallowest depth within 10% of the best validation loss: a further pass costs a model
-    # evaluation per pair and has to earn it. Test runs play no part in the choice.
-    limit = 1.1 * min(f["validation_loss"] for f in fits)
-    chosen = next(f for f in fits if f["validation_loss"] <= limit)
-    print("chosen sums:", chosen["sums"], {f["sums"]: f["validation_loss"] for f in fits}, flush=True)
+    # Only a depth whose step, repeated, amplifies no pattern on the validation lattices can be
+    # chosen. Of those, the shallowest within 10% of the best validation loss: a further pass costs
+    # a model evaluation per pair and has to earn it. Test runs play no part in the choice.
+    valid = load_split(work, "validation")
+    for f in fits:
+        f["validation_amplification"] = amplification_by_step(f["stages"], valid)
+    stable = [f for f in fits if max(f["validation_amplification"].values()) <= 1.0]
+    if not stable:
+        raise SystemExit(f"every depth amplifies some pattern: {[f['validation_amplification'] for f in fits]}")
+    limit = 1.1 * min(f["validation_loss"] for f in stable)
+    chosen = next(f for f in stable if f["validation_loss"] <= limit)
+    print("chosen sums:", chosen["sums"], {f["sums"]: (f["validation_loss"], f["validation_amplification"]) for f in fits},
+          flush=True)
 
     test = load_split(work, "test")
     table = {}
@@ -607,6 +714,7 @@ def main(argv=None) -> int:
     half = interval["half_width"][out]
     report = {"per_face_vs_exact": face[out], "faces": int(len(exact_test)),
               "face_interval_test_coverage": float(np.mean(np.abs(exact_test - face_test["face"]) <= half)),
+              "test_amplification": amplification_by_step(chosen["stages"], test),
               "test_runs": table}
 
     train_runs = [f"{args.work}/{n}" for n, _s, _p in RUNS["train"]]
@@ -655,9 +763,10 @@ def main(argv=None) -> int:
               "env": {"PYTHONPATH": "tools/torch"}, "engine_commands": commands,
               "runs": {k: [{"name": n, "seed": s, "params": p} for n, s, p in v] for k, v in RUNS.items()},
               "network": {**NETWORK, "iterations": args.iterations, "sums": chosen["sums"]},
-              "depths": [{k: f[k] for k in ("sums", "validation_loss", "parameters", "export_max_gap_k_per_s")}
+              "depths": [{k: f[k] for k in ("sums", "validation_loss", "validation_amplification", "parameters", "export_max_gap_k_per_s")}
                          for f in fits],
-              "depth_rule": "shallowest depth within 10% of the best validation loss", "report": report}
+              "depth_rule": "shallowest depth within 10% of the best validation loss, among those that amplify no "
+                            "pattern on the validation lattices at any step length", "report": report}
     (out_dir / "build_record.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"depths": record["depths"], "report": report}, indent=1))
     return 0

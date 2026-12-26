@@ -7,6 +7,9 @@ Checks what the construction promises, on the committed files themselves:
   * the operator looks past its own pair, and no further than its passes allow;
   * over a long step it is closer to the exact solution of the teacher's law than one explicit step
     of that law, on a lattice made here (no recorded run);
+  * repeating a step amplifies no temperature pattern, on the two recorded furnace loads that no fit
+    used and on the lattice made here (the first version of these files multiplied a checkerboard by
+    1.9 at every 60 s step);
   * the engine runs the files as the builder's own arithmetic does: a short furnace run records the
     lattice before and after its conduction step, and both must agree to rounding.
 
@@ -124,6 +127,22 @@ class CommittedModels(unittest.TestCase):
             learned = build.rms(self.rates(step)["cell"] * dt - change)
             explicit = build.rms(build.explicit_errors([step], 1))
             self.assertLess(factor * learned, explicit, f"dt={dt}: learned {learned:.2f} K, explicit {explicit:.2f} K")
+
+    def test_repeated_steps_amplify_nothing(self):
+        loads = json.loads((MODEL_DIR / "rollout_state.json").read_text())["lattices"]
+        steps = [{"pairs": build.face_pairs(load["cells_per_side"]), "before": np.asarray(load["temperature_k"]),
+                  "facts": np.stack([load["melt_fraction"], load["glass_silica_fraction"]], 1)} for load in loads]
+        for step in steps + [lattice(6, 60.0, 6)]:
+            for dt in (10.0, 30.0, 60.0):
+                matrix = build.exported_step_matrix(self.stages, {**step, "dt": dt}, self.summaries)
+                self.assertLessEqual(build.amplification(matrix), 1.0, f"{len(step['before'])} cells, dt={dt}")
+                # The measure itself, against plain repetition from a rough start.
+                field = np.random.default_rng(7).normal(size=len(matrix))
+                field -= field.mean()
+                size = np.linalg.norm(field)
+                for _ in range(200):
+                    field = matrix @ field
+                self.assertLess(np.linalg.norm(field), 0.5 * size)
 
     def test_engine_runs_the_same_arithmetic(self):
         if BINARY is None:

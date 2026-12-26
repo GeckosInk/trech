@@ -101,8 +101,12 @@ async function trajectories(orchestrator) {
   const run = (name) => orchestrator.infer(Object.assign({}, furnace.find((j) => j.name === name), { output: path.join(output, name) }));
   const laws = await run('pair_laws_7s5');
   assert.equal(laws.status, 'pass', JSON.stringify(laws.grades.temperature_k));
-  const passes = await run('message_passing_30s');
+  // The learned step holds at 60 s too, and its error shrinks as the load evens out: its first
+  // version met the limit after one step and diverged after ten.
+  const passes = await run('message_passing_60s');
   assert.equal(passes.status, 'pass', JSON.stringify(passes.grades.temperature_k));
+  const byTime = passes.grades.temperature_k.by_time;
+  assert.ok(byTime[byTime.length - 1].rmse < byTime[0].rmse, JSON.stringify(byTime));
   // Overshooting laws end where none was trained: those pairs are left alone, and the report says so.
   const wild = await run('pair_laws_60s');
   assert.equal(wild.status, 'fail');

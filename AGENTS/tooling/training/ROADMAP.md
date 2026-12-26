@@ -20,7 +20,7 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Register other loader formats in the trech-ml store (logistic stratifier, optics ridge, operator manifests). ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R3 · Migrate scenarios that hand-write `models[]` paths onto definitions + `modelEntry` with committed fallbacks. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R3 · Next set-network users: efflux/foam parcel operators, an MPNN where neighbour-of-neighbour structure matters, a conservative set operator through `ctx.interact`. The conservative operator landed 2026-12-08 (`glass_from_sand` `conduction_source=conservative_set`: one antisymmetric pair message, net heat 5.4e-17 of the heat moved). Message passing landed 2026-12-26 for the furnace's conduction over long steps (`conduction_source=message_passing`: `ctx.interact` stages that send, sum and read messages, with a conservative last stage). Still open: the efflux/foam parcel operators, on set networks or on message passing. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
-- **P2** · R3 · Message-passing conduction is unstable when 60 s steps are repeated: on a load that only conducts, a checkerboard of hot and cold cells grows 1.8–1.9 times per step, from 4 K rms to over 1,000 K in twenty steps (30 s and shorter steps are stable). Train over several steps in a row, add rough temperature patterns, or limit the learned step so it can never amplify, and grade it with `furnace_conduction_rollout.inference.js`. Also off its training range: 4.4 K rms per 60 s step on an 8-cell lattice (trained on 5–7), single cells off by 30 and 37 K on sealed runs, and 24 K rms on random 60 K cell noise at 60 s. The kept depth (two sums) came from three validation runs; on the sealed runs three sums do better on all five and one sum on four. Add larger lattices to training, and choose the depth on more runs. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
+- **P2** · R3 · Message-passing conduction: large errors in single cells, and stability that is measured, not guaranteed. Since 2026-12-26 it trains on its own worst temperature patterns and repeated 60 s steps no longer diverge, but single cells are still up to 20 K off in one step on sealed runs, one cell was 73 K off for a moment in a 60 s furnace run at 1605 K, and that furnace got slightly worse than with the first version (1.0 against 0.8 K rms at 15 s, 2.6 against 1.6 K at 60 s). The no-growth condition is checked on 26 lattices of 5–8 cells per side; a construction that cannot amplify would hold on all. The depth and the pattern weight came from three validation runs. Add larger lattices to training and choose on more runs. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P3** · R2 · Basis output head beyond the CLI (landed 2026-12-05 in `trech-train-surrogate --basis-terms`): the JS `TRECH_ML.defineModel` `structure` cannot declare one, architecture searches never propose one, and there is no TorchScript twin (the C++ loader refuses a basis head on a module). Add a `structure.basis` spelling with its definition hash, let searches try term sets, and choose terms from data (for example inputs the target is measured linear in) rather than by the trainer's caller. ([detail](../../../docs/inference/ml_models.md#basis-output-head-linear-in-chosen-inputs))
 - **P3** · R2 · Usage of committed checkpoint copies outside any store is journalled only when `TRECH_MODEL_STORE` is set. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R2 · Particle-observer coverage holes and physical uncertainty calibration. (owned by the [engine/inference queue](../../engine/inference/ROADMAP.md#priority-queue))
@@ -135,9 +135,20 @@ dated record below, and queue its residuals in the same change.
     heat moved. Case `glass_message_passing_conduction_matches_resolved` (20/20), CTest
     `trech_message_passing_conduction`. For this two-weight law 16 explicit steps cost the same
     (3.0 s a run) and are more accurate, so it stays opt-in and `forced_for: "validation"`.
-    **Correction (same day, later):** repeated 60 s steps on a load that only conducts diverge
-    ([record](../../scenarios/references/ROADMAP.md#inference-jobs-over-time-and-acceptance-2026-12-26));
-    use it at 30 s or less.
+    These numbers are the first version's. **Correction (same day, later):** its repeated 60 s steps
+    on a load that only conducts diverged
+    ([record](../../scenarios/references/ROADMAP.md#inference-jobs-over-time-and-acceptance-2026-12-26)).
+  - [x] (2026-12-26) Stable when repeated. Training adds a random and a worst-case temperature pattern
+    per lattice; the builder refuses a depth whose step amplifies any pattern on the validation
+    lattices. Largest amplification over 10–60 s with 0/1/2/3 sums: 4.08 / 1.26 / 0.99 / 0.99;
+    validation loss 0.0294 / 0.00143 / 0.00028 / 0.00052; two sums kept. The first version: 1.88 and
+    2.06 at 60 s on the two rollout loads. Rollout over 20 minutes at 60 s: 1.8 K rms, worst cell
+    8.5 K, 0.9 K at the end (before: 1,140 K); 30 s: 0.5 K. Over 40 minutes at 10, 15, 20, 30 and
+    60 s it ends below 0.25 K. Sealed runs, rms per step: 0.21 (15 s), 0.19 (20 s), 0.43 (30 s), 0.99
+    (60 s), 2.1 K (60 s, 8-cell lattice); face rate R² 0.9994, interval coverage 96.5%. Whole furnaces,
+    first version in brackets: 1750 K 1.3 (1.5) and 3.5 (3.8) K at 15 and 60 s; 1605 K 1.0 (0.8) and
+    2.6 (1.6) K. Case 20/20 at both temperatures; CTest `trech_message_passing_conduction` checks
+    that repeating the step amplifies nothing, and fails on the first version.
   - [ ] Residual of the conservative set message: it reads only its pair (message passing above
     lifts that limit with other models). It still names
     cell materials (one-hot aux), like the set path. The full-batch fit takes about 10 min on CPU.

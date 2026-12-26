@@ -8,12 +8,13 @@
 // conductances solved in time without steps, computed below. No model sees it.
 // Every job starts from the same loads, covers the same 20 minutes and must stay within 5 K rms.
 // Measured 2026-12-26:
-//   message_passing_30s   learned step, 30 s at a time        passes, 0.9 K
-//   message_passing_60s   the same model, 60 s at a time      FAILS: its first step is 3.7 K off,
-//                         but from about step 8 it amplifies a checkerboard of hot and cold cells
+//   message_passing_30s   learned step, 30 s at a time        passes, 0.5 K
+//   message_passing_60s   the same model, 60 s at a time      passes, 1.8 K; its first version
+//                         FAILED here: from step 8 it amplified a checkerboard of hot and cold
+//                         cells, to over 1,000 K, although its first step was only 3.7 K off
 //   pair_laws_7s5         one face at a time, 7.5 s           passes, 0.7 K
 //   pair_laws_60s         one face at a time, 60 s            FAILS: overshoots, as expected
-// A failing job here is a finding about the model, not a broken job.
+// The last job is there to fail: it shows what the learned step is for.
 // The engine picks the law of each face from the two cells' contents; the job names no material.
 const { lattices } = TRECH_READ_JSON("../../data/glass_furnace_conduction_passes/rollout_state.json");
 const PAIRS = ["batch_solid__batch_solid", "batch_solid__glass", "batch_solid__melt", "glass__glass", "glass__melt", "melt__melt"];

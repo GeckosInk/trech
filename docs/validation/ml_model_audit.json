@@ -703,7 +703,7 @@
         "trust_profile": "pass"
       },
       "holdout_n": 192300,
-      "holdout_r2_min": 0.9988,
+      "holdout_r2_min": 0.9994,
       "inputs": 19,
       "kind": "generic_surrogate_v2",
       "measured": false,
@@ -721,7 +721,7 @@
         "prediction_interval": true,
         "scale_bands": true
       },
-      "sha256": "cfd0cb885a1ae03599f4828ae65b38385a8e4720dfbf85cb00a0ad780e413d07",
+      "sha256": "9297f1ba245225d8e1c1061daae65a881fd2f795c17caa20fea52f70bd476543",
       "status": "pass",
       "structure": "mlp(hidden=152,48,silu/tanh)+basis(6)",
       "trust": "complete"
@@ -754,7 +754,7 @@
         "prediction_interval": false,
         "scale_bands": true
       },
-      "sha256": "6b7501e26dc3453346f1ff82c81c71d1d74c678dd004fed82369eb962a485d01",
+      "sha256": "6df0cb3c5bd89a15e84c1d041f21f5350cfd4e86f5db44a20ed8e54738205f83",
       "status": "warn",
       "structure": "mlp(hidden=152,48,silu/tanh)+basis(12)",
       "trust": "partial"
@@ -787,7 +787,7 @@
         "prediction_interval": false,
         "scale_bands": true
       },
-      "sha256": "039d5d32f997733fdc3fae28a9d963ef1745b4b1eb4b17e3907065759c78ff3a",
+      "sha256": "6386148a7a8c291befcca29309149526b2d6f1760e8556a0b3c44278364d68d8",
       "status": "warn",
       "structure": "mlp(hidden=152,48,silu/tanh)+basis(16)",
       "trust": "partial"

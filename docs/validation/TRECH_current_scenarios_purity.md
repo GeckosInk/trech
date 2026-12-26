@@ -825,7 +825,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | --- | --- | --- | --- | --- |
 | [`data/glass_furnace_cascade/macro_furnace_response.json`](../../data/glass_furnace_cascade/macro_furnace_response.json) | hand-authored response surface | macro | — | — |
 | [`data/glass_furnace_cascade/nano_batch_material_response.json`](../../data/glass_furnace_cascade/nano_batch_material_response.json) | hand-authored response surface | nano | — | — |
-| [`data/glass_furnace_conduction_passes/exchange.json`](../../data/glass_furnace_conduction_passes/exchange.json) | distilled from authored teacher | meso | 0.9988 | 192300 |
+| [`data/glass_furnace_conduction_passes/exchange.json`](../../data/glass_furnace_conduction_passes/exchange.json) | distilled from authored teacher | meso | 0.9994 | 192300 |
 | [`data/glass_furnace_conduction_passes/send_1.json`](../../data/glass_furnace_conduction_passes/send_1.json) | distilled from authored teacher | meso | — | — |
 | [`data/glass_furnace_conduction_passes/send_2.json`](../../data/glass_furnace_conduction_passes/send_2.json) | distilled from authored teacher | meso | — | — |
 | [`data/glass_furnace_conduction_set/conduction_pair_message.json`](../../data/glass_furnace_conduction_set/conduction_pair_message.json) | distilled from authored teacher | meso | 1.0000 | 213300 |

@@ -36,11 +36,13 @@ dated record below, and queue its residuals in the same change.
   matched to 1e-14, furnace heat kept to 1e-12, the NumPy hierarchy fixture to 1e-9.
 - [x] `ml/inferences/furnace_conduction_rollout.inference.js`: two loads at furnace temperatures in
   no split (1725 K, 6 cells per side; 1675 K, 7), materials held fixed, 20 minutes, against the exact
-  solution. **Finding:** the message-passing step holds 0.9 K rms at 30 s and diverges at 60 s: 3.7 K
+  solution. **Finding:** the message-passing step held 0.9 K rms at 30 s and diverged at 60 s: 3.7 K
   after one step, 14 K after ten, 1,140 K after twenty, as a checkerboard that grows 1.8–1.9 times
   per step. Stable at 10, 15, 20 and 30 s for 40 minutes (below 1 K). The one-step sealed test
   (1.1 K at 60 s) and the whole furnace runs (3.8 K) did not show it, and the range check cannot,
   because the model's linear terms are exempt. The one-face laws hold 0.7 K at 7.5 s and overshoot at 60 s.
+  Retrained the same day on its worst patterns, the step passes both jobs (0.5 and 1.8 K rms;
+  [record](../../tooling/training/ROADMAP.md#js-model-definitions-and-checkpoint-store-2026-11-10)).
 - [x] `ml/inferences/foam_reaction_rollout.inference.js`: the foam reaction operator, 4,500 steps on
   nine isolated parcels at 290 and 303 K, against its teacher law. Stable: temperature 0.90 K rms,
   gel 0.010, blowing 0.014, trapped gas 0.22. Rigidity 0.052 rms and 0.29 in the worst parcel,
@@ -51,7 +53,7 @@ dated record below, and queue its residuals in the same change.
   cases in `infer.test.js`, one in `studio/tests/test_models.py`.
 - [ ] Residual (queued above and in the [training](../../tooling/training/ROADMAP.md#priority-queue)
   and [trust](../../engine/inference/trust/ROADMAP.md#priority-queue) queues): remote runs; Geant4
-  libraries and data sets; varying steps, links and random draws; an operator stable at 60 s; a
+  libraries and data sets; varying steps, links and random draws; a
   warning for diverging patterns. No committed model definition names an acceptance job yet.
 
 <a name="inference-jobs-2026-12-23"></a>

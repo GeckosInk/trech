@@ -190,29 +190,52 @@ stage is antisymmetric, as in the conservative set operator, so the net heat sta
 
 [`build_glass_message_passing_conduction.py`](../../tools/torch/build_glass_message_passing_conduction.py)
 trains it on furnace runs whose pair conduction is resolved in many small steps (`conduction_inner_steps`).
-Whole runs are split: 13 to train, 3 to choose, 9 to set the error bar, 5 sealed for the test. The
-number of sums is chosen from data: the fewest within 10% of the best validation loss. Without a sum
-the loss is 0.027; one, two and three sums give 0.00066, 0.00037 and 0.00050, so two were kept.
-Rms error per step on the sealed runs, against the exact solution of the pair law:
+Whole runs are split: 13 to train, 3 to choose, 9 to set the error bar, 5 sealed for the test.
 
-| Sealed run | one explicit step | 4 steps | 16 steps | pair only (0 sums) | **2 sums** |
-| --- | --- | --- | --- | --- | --- |
-| 1795 K, 15 s | 1.30 K | 0.26 K | 0.05 K | 0.70 K | **0.23 K** |
-| 1635 K, 20 s | 2.19 K | 0.41 K | 0.08 K | 1.01 K | **0.23 K** |
-| 1715 K, 30 s, 7 cells per side | 5.02 K | 0.84 K | 0.18 K | 2.58 K | **0.61 K** |
-| 1535 K, 60 s | 31.4 K | 3.2 K | 0.71 K | 9.3 K | **1.10 K** |
-| 1870 K, 60 s, 8 cells per side (size not trained on) | 49.0 K | 5.1 K | 1.1 K | 16.5 K | **4.4 K** |
+**A step must also survive being repeated.** A furnace is smooth, so its runs never show how the
+operator treats a rough pattern, such as hot and cold cells alternating like a checkerboard. The
+first version (2026-12-26) was trained on furnace runs only. It multiplied such a pattern by
+1.9 at every 60 s step, and repeated steps [diverged](#inference-jobs-over-time-steps-and-sets-of-elements).
+The version now committed also trains on two extra temperature patterns per lattice: a random one,
+and the one on which the operator is most wrong at that moment. Each visit replaces the second by the
+error it just made, so training keeps chasing the current worst case. Their targets come from the
+pair law solved over the whole step.
 
-The carried 90% error bar covers 96.2% of the 192,300 test faces. Over whole furnace runs at two
-temperatures outside every split, rms distance of all cell temperatures from the resolved run:
+The builder measures the *amplification* of a step: the factor by which repeating it multiplies its
+fastest-growing pattern. Above 1, repeated steps diverge. A model that amplifies anything on the
+validation lattices cannot be chosen, however small its one-step error. Of the rest, the fewest
+sums within 10% of the best validation loss are taken:
 
-| Furnace | step | one explicit step | **message passing** |
+| Sums | Validation loss | Largest amplification, 10–60 s | |
 | --- | --- | --- | --- |
-| 1750 K (default) | 15 s | 9.4 K | **1.5 K** |
-| 1750 K | 60 s | 43.8 K | **3.8 K** |
-| 1605 K | 15 s | 35.0 K | **0.9 K** |
-| 1605 K | 60 s | 49.1 K | **2.0 K** |
+| 0 (pair only) | 0.0294 | 4.08 | refused |
+| 1 | 0.00143 | 1.26 | refused |
+| **2** | **0.00028** | 0.99 | chosen |
+| 3 | 0.00052 | 0.99 | |
 
+Rms error per step on the sealed runs, against the pair law resolved in small steps:
+
+| Sealed run | one explicit step | 4 steps | 16 steps | pair only (0 sums) | first version | **2 sums** |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1795 K, 15 s | 1.30 K | 0.26 K | 0.05 K | 0.68 K | 0.23 K | **0.21 K** |
+| 1635 K, 20 s | 2.19 K | 0.41 K | 0.08 K | 1.06 K | 0.23 K | **0.19 K** |
+| 1715 K, 30 s, 7 cells per side | 5.02 K | 0.84 K | 0.18 K | 2.53 K | 0.61 K | **0.43 K** |
+| 1535 K, 60 s | 31.4 K | 3.2 K | 0.71 K | 9.4 K | 1.10 K | **0.99 K** |
+| 1870 K, 60 s, 8 cells per side (size not trained on) | 49.0 K | 5.1 K | 1.1 K | 16.7 K | 4.4 K | **2.1 K** |
+
+On these sealed lattices the largest amplification is 0.993. The carried 90% error bar covers 96.5%
+of the 192,300 test faces. On random 60 K noise, rougher than any furnace, a 60 s step is off by
+7.5 K rms (first version 24 K, one explicit step 119 K). Over whole furnace runs at two temperatures
+outside every split, rms distance of all cell temperatures from the resolved run:
+
+| Furnace | step | one explicit step | first version | **message passing** |
+| --- | --- | --- | --- | --- |
+| 1750 K (default) | 15 s | 9.4 K | 1.5 K | **1.3 K** |
+| 1750 K | 60 s | 43.8 K | 3.8 K | **3.5 K** |
+| 1605 K | 15 s | 27.6 K | 0.8 K | **1.0 K** |
+| 1605 K | 60 s | 49.4 K | 1.6 K | **2.6 K** |
+
+The 1605 K furnace got slightly worse, with one cell 73 K off for a moment at 60 s (32 K before).
 About 0.7 K of the 1750 K, 15 s gap is the chemistry's random draws: two resolved runs with 48 and
 64 small steps differ by that much. Validation case
 `glass_message_passing_conduction_matches_resolved` checks the 1750 K rows.
@@ -221,12 +244,9 @@ About 0.7 K of the 1750 K, 15 s gap is the chemistry's random draws: two resolve
 a law, small explicit steps are the better tool: 16 of them cost the same computer time as the
 learned operator (3.0 s per furnace run each) and are more accurate. The operator is worth its cost
 when the pair law itself is expensive, which no scenario has yet. It is therefore opt-in and labelled
-`forced_for: "validation"`. The choice of two sums is also weak: it was made on three validation
-runs, before the sealed ones were read, and on the sealed runs one sum does better on four of the
-five and three sums on all five (2.6 K instead of 4.4 K on the largest lattice). The largest errors
-of a single cell are 30 K (1715 K run) and 37 K (1870 K run). At 60 s the step is also unstable when
-it is repeated on a load that only conducts: after about eight steps the error grows without bound
-([measured](#inference-jobs-over-time-steps-and-sets-of-elements)). At 30 s or less it is stable.
+`forced_for: "validation"`. Its stability is measured on 26 lattices of 5 to 8 cells per side at
+10 to 60 s, not guaranteed by its construction. The largest error of a single cell on the sealed runs
+is 20 K.
 
 **Recursive group lifting.** A v3 model with a `group_lift` block is a level of a population
 hierarchy: `ctx.lift` runs it on every group's members and makes each group an element of the next
@@ -563,19 +583,21 @@ error over all cells, in K:
 
 | Job | Step | after 1 min | 5 min | 10 min | 20 min | Within 5 K |
 | --- | --- | --- | --- | --- | --- | --- |
-| `message_passing_30s` | 30 s | 0.76 | 0.97 | 0.88 | 0.70 | yes |
-| `message_passing_60s` | 60 s | 3.7 | 4.1 | 14 | 1,140 | **no** |
+| `message_passing_30s` | 30 s | 0.51 | 0.67 | 0.55 | 0.30 | yes |
+| `message_passing_60s` | 60 s | 1.7 | 2.4 | 1.8 | 0.92 | yes |
+| *its first version* | 60 s | 3.7 | 4.1 | 14 | 1,140 | **no** |
 | `pair_laws_7s5` | 7.5 s | 0.86 | 0.66 | 0.77 | 0.68 | yes |
 | `pair_laws_60s` | 60 s | 13 | 394 | 1,260 | 1,420 | **no** |
 
-The second row is the reason for this kind of job. The [message-passing step](#message-passing-between-elements)
-had been tested one step at a time and in whole furnace runs, and looked sound at 60 s. Repeated on
-a load that only conducts, it amplifies a checkerboard of hot and cold cells, which nearly doubles
-in every step until it swamps the answer. The range check does not warn about it, and on one of the
-loads it flags nothing at all. The model is [linear in the temperatures](#basis-output-head-linear-in-chosen-inputs),
-so the engine does not hold them against the training range, and no check looks at the pattern across
-neighbouring cells. Only the comparison over time shows the failure. At 10, 15, 20 and 30 s the
-error stays below 1 K for 40 minutes, so use this model at 30 s or less.
+The third row is the reason for this kind of job. The first version of the
+[message-passing step](#message-passing-between-elements) had been tested one step at a time and in
+whole furnace runs, and looked sound at 60 s. Repeated on a load that only conducts, it amplified a
+checkerboard of hot and cold cells, which nearly doubled in every step until it swamped the answer.
+The range check did not warn about it, and on one of the loads it flagged nothing at all. The model
+is [linear in the temperatures](#basis-output-head-linear-in-chosen-inputs), so the engine does not
+hold them against the training range, and no check looks at the pattern across neighbouring cells.
+Only the comparison over time showed the failure. The model was then
+[retrained on its own worst patterns](#message-passing-between-elements) and now passes.
 
 [`foam_reaction_rollout.inference.js`](../../ml/inferences/foam_reaction_rollout.inference.js) steps
 the foam reaction operator 4,500 times. It stays stable: temperature is 0.9 K rms from its teacher

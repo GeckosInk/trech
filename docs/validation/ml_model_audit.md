@@ -50,7 +50,7 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 | `data/glass_cascade/nano_coarse_grain.json` | linear 2→2 | 6 | — | — | — | — | — | — | — | none | warn |
 | `data/glass_furnace_cascade/macro_furnace_response.json` | linear 5→4 | 24 | — | — | — | — | — | — | — | none | warn |
 | `data/glass_furnace_cascade/nano_batch_material_response.json` | linear 5→4 | 24 | — | — | — | — | — | — | — | none | warn |
-| `data/glass_furnace_conduction_passes/exchange.json` | mlp(hidden=152,48,silu/tanh)+basis(6) 19→1 | 9766 | yes | yes | yes | 0.9988 (192300) | yes | yes | false | complete | pass |
+| `data/glass_furnace_conduction_passes/exchange.json` | mlp(hidden=152,48,silu/tanh)+basis(6) 19→1 | 9766 | yes | yes | yes | 0.9994 (192300) | yes | yes | false | complete | pass |
 | `data/glass_furnace_conduction_passes/send_1.json` | mlp(hidden=152,48,silu/tanh)+basis(12) 7→10 | 8844 | yes | yes | yes | — | — | yes | false | partial | warn |
 | `data/glass_furnace_conduction_passes/send_2.json` | mlp(hidden=152,48,silu/tanh)+basis(16) 17→10 | 10256 | yes | yes | yes | — | — | yes | false | partial | warn |
 | `data/glass_furnace_conduction_set/conduction_pair_message.json` | mlp(64x2,silu) 8→1 | 4801 | yes | yes | yes | 1.0000 (213300) | yes | yes | false | complete | pass |

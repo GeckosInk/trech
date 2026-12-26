@@ -61,8 +61,13 @@ Read the root principles and the parent handbook first; then open only the subca
   trains the stages of a multi-pass `ctx.interact` operator end to end on whole lattices and exports
   each stage as a basis-head `generic_surrogate_v2` (`send_1`, `send_2`, `exchange`, `build_record.json`
   in `data/glass_furnace_conduction_passes/`). It runs the engine itself (13/3/9/5 whole-run splits),
-  fits 0–3 sums in parallel processes and takes the fewest within 10% of the best validation loss.
-  About 10 minutes on a laptop. Teacher runs use `grouping="declared"`, so that no routing error
+  fits 0–3 sums in parallel processes and takes the fewest within 10% of the best validation loss,
+  among those that amplify no pattern on the validation lattices at 10–60 s (`amplification_by_step`,
+  the step matrix's largest eigenvalue without the uniform mode). Each training lattice also carries a
+  random field and the operator's current worst field (power iteration on its error), with targets from
+  the pair law over the whole step (`exact_change`, `worst_pattern_weight`): fitted to smooth furnace
+  fields alone, the step multiplied a checkerboard by 1.9 at every 60 s. Do the same for any learned
+  linear step that will be repeated. About 13 minutes on a laptop. Teacher runs use `grouping="declared"`, so that no routing error
   can enter the teacher. If the chosen depth changes, update `CONDUCTION_PASS_MODELS` in the
   scenario. CTest `trech_message_passing_conduction` checks the committed files and engine/Python
   parity; the sealed test runs must not be used to tune anything (four earlier ones were, and were
@@ -313,8 +318,8 @@ driver declares the step models by `operator_role`, so the engine routes rivals 
 let a job pick among them. `inferenceSamples` turns every kind into (key, reference, predicted,
 outside, time) for one `gradeInference`. A trajectory point counts as in range only if no model had
 left its range and no element was uncovered up to that step. The range check skips the linear terms
-of a basis head, so an unstable operator can diverge without a flag: grade operators over many steps,
-not one. Starting states and references of the two committed rollouts come from
+of a basis head, so an unstable operator can diverge without a flag (the first message-passing
+conduction did): grade operators over many steps, not one. Starting states and references of the two committed rollouts come from
 [`tools/ml/evidence/build_rollout_evidence.cjs`](../../../tools/ml/evidence/build_rollout_evidence.cjs)
 (8 s); `foam_parcel_teacher.js` includes the foam scenario and calls its own reference law.
 Acceptance (2026-12-26): `acceptance` on `defineModel`/`defineSearch` lists `file.inference.js[#job]`.

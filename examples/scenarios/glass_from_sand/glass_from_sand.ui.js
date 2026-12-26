@@ -48,8 +48,7 @@ TRECH_PARAMETERS({
                "conservative_set = one antisymmetric pair message through ctx.interact (the set " +
                "operator with a sum readout), equal-and-opposite so it creates no heat; " +
                "message_passing = learned stages that also see each cell's other neighbours, trained " +
-               "on conduction resolved in many small steps, equal-and-opposite as well (steps up to " +
-               "30 s; repeated 60 s steps can diverge).",
+               "on conduction resolved in many small steps, equal-and-opposite as well.",
   default: "pair", choices: ["pair", "set_network", "conservative_set", "message_passing"]
 }, {type: "choice"}); },
 "conduction_inner_steps": function() { return Object.assign({}, {
