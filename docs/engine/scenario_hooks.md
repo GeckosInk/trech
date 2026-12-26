@@ -918,8 +918,9 @@ load. Changing either after startup requires a restart.
   identical to `ctx.evolve`. Output names say what the output DOES: `d_<field>_dt` is a **rate**
   contribution to both members (integrated once over `dt`), `add_<field>` a **direct increment**
   (the neighbourhood-sum form — the caller pre-loads the field with its own self term),
-  `d_<pair field>_dt` / `set_<pair field>` drive the pair's own persistent state, and anything else
-  is an intermediate a higher-scale stage consumes. `set_<element field>` is refused and reported in
+  `d_<pair field>_dt` / `set_<pair field>` drive the pair's own persistent state,
+  `to_a_<x>` with `to_b_<x>` **sends a message** to each member (message passing, below), and
+  anything else is an intermediate a higher-scale stage consumes. `set_<element field>` is refused and reported in
   `unappliedFieldOutputs`: many pairs cannot assign one element a single value.
 
   Each member's facts are read with the reserved `a_`/`b_` prefixes (`a_mass`, `b_temperature_k`).
@@ -976,6 +977,39 @@ load. Changing either after startup requires a restart.
   antisymmetric field (`TypeError` otherwise). The limiter keeps bounds; it adds no transport law,
   and a step limited often is a step too long for its operator. Lean pair:
   `limited_receipts_sum_zero` and `limited_gain_within_room` in `Trech.Methods.PairInteraction`.
+
+  **Message passing** (2026-12-26). A pair law reads its own two members, so it can only return a
+  sum of independent pair terms. Some responses also depend on the members' *other* neighbours. An
+  example is heat crossing a face over a finite step: while it flows, both cells also trade heat
+  with cells further away. A stage can therefore send a **message** to each member: outputs
+  `to_a_<x>` and `to_b_<x>`. The engine adds up what every element receives over all its pairs. A
+  later stage reads the two sums as `a_<x>` and `b_<x>`, like any member fact.
+
+  ```
+  stage "send"      in: a_temperature_k, b_temperature_k   out: to_a_load, to_b_load
+  stage "exchange"  in: a_load, b_load, a_temperature_k, b_temperature_k   out: d_temperature_k_dt
+  ```
+
+  The engine then visits the pairs in **passes**: `send` on every pair, then `exchange` on every
+  pair. Every further sum adds a pass and lets the last stage see one neighbour shell further. The
+  engine orders the passes by who reads whose sums, never by model names. The last stage usually
+  writes an antisymmetric field, so the exchange stays equal and opposite however far its inputs
+  looked. The rules, each reported rather than guessed around:
+
+  - An element's sum counts only when **every** pair it takes part in sent a message. If one could
+    not (no model covers it, an input is missing), the sum is not available. Stages that read it
+    skip that element's pairs and name it in `missingInputs`. A partial sum is never used.
+  - A stage cannot read a sum sent from a higher scale band, nor one whose sender depends on it.
+    Two stages that need each other's sums both go without.
+  - A message needs both directions, and a name that is not already a field or aux fact of the
+    call. Otherwise it is listed in `unappliedFieldOutputs` and changes nothing.
+  - Shared `context` never stands in for a sum, and message outputs are not arbitrated between
+    rivals. The fields that rivals write in a later pass are.
+
+  A call with messages adds `passes`, `messageSums: [{name, senders, elementsIncomplete}]` and, per
+  stage, `messageOutputs` and `pass`. A call without messages runs in one pass and reports what it
+  did before. The cost is still **pairs × stages** inferences. First user:
+  [message-passing conduction](../inference/ml_models.md#message-passing-between-elements).
 
   Self-pairs/out-of-range links (`invalidLinks`), repeats (`duplicateLinks`) and a
   budget-truncated search (`neighborPairsSkipped`, `neighborPairsTruncated`) are reported rather

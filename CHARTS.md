@@ -1086,6 +1086,8 @@ flowchart LR
   GEOM["reserved r, dx/dy/dz, ux/uy/uz, dt"] --> MODEL
   MEMBERS["a_&lt;field&gt; / b_&lt;field&gt; / a_&lt;aux&gt; / b_&lt;aux&gt;\n+ pair state + shared context"] --> MODEL
   MODEL --> OUTS["d_&lt;field&gt;_dt (rate)\nadd_&lt;field&gt; (sum)\nd_/set_ pair state"]
+  MODEL -->|"to_a_/to_b_ messages"| SUMS["sum per element\n(complete or not available)"]
+  SUMS -->|"next pass over the pairs"| MEMBERS
   OUTS --> ACC["accumulate per element\nsymmetry declared by caller"]
   ACC --> APPLY["apply once + declared bounds\nantisymmetric pair cancels exactly"]
   OUTS --> PSTATE["integrate the pair's own state"]
@@ -1094,8 +1096,9 @@ flowchart LR
 ```
 
 Status: the mechanism is shipped and tested (`tests/test_pair_interaction.cpp`, plus the
-`ctx.interact` JS-boundary case), but **no scenario runs on it yet** — the MD force loop, the
-bonded foam network and the PBF neighbourhood sums are the rows in the
+`ctx.interact` JS-boundary case). `glass_from_sand` conducts heat through it, by default with one law
+per pair of materials and optionally with a message-passing operator. The MD force loop, the
+bonded foam network and the PBF neighbourhood sums are still rows in the
 [scenario migration ledger](AGENTS/scenarios/migrations/ROADMAP.md), governed by the
 [operator migration contract](AGENTS/engine/operators/migration/ROADMAP.md).
 

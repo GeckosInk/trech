@@ -1,0 +1,487 @@
+{
+ "schema": "trech_model_build_record_v1",
+ "builder": "tools/torch/build_glass_message_passing_conduction.py",
+ "scenario": "examples/scenarios/glass_from_sand/glass_from_sand.js",
+ "base_params": {
+  "emit_training_rows": true,
+  "conduction_source": "pair",
+  "engine_field_evolution": false,
+  "grouping": "declared"
+ },
+ "cwd": "repository root",
+ "env": {
+  "PYTHONPATH": "tools/torch"
+ },
+ "engine_commands": [
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261201 --output build/glass_conduction_passes/train_1500_s4 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1500.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261202 --output build/glass_conduction_passes/train_1600_s2 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1600.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261203 --output build/glass_conduction_passes/train_1700_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1700.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261204 --output build/glass_conduction_passes/train_1880_a350_s2 --param ambient_temperature_k=350.0 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1880.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261205 --output build/glass_conduction_passes/train_1650_c5_s1 --param cells_per_side=5 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1650.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261206 --output build/glass_conduction_passes/train_1800_s6 --param conduction_inner_steps=43 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1800.0 --param grouping=\"declared\" --param sub_steps_per_tick=6",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261207 --output build/glass_conduction_passes/train_1550_c7_s3 --param cells_per_side=7 --param conduction_inner_steps=86 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1550.0 --param grouping=\"declared\" --param sub_steps_per_tick=3",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261208 --output build/glass_conduction_passes/train_1860_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1860.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261231 --output build/glass_conduction_passes/test_1530_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1530.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261232 --output build/glass_conduction_passes/test_1720_c7_s2 --param cells_per_side=7 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1720.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261233 --output build/glass_conduction_passes/test_1810_s4 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1810.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261234 --output build/glass_conduction_passes/test_1640_a360_s3 --param ambient_temperature_k=360.0 --param conduction_inner_steps=86 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1640.0 --param grouping=\"declared\" --param sub_steps_per_tick=3",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261209 --output build/glass_conduction_passes/train_1765_c7_s1 --param cells_per_side=7 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1765.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261211 --output build/glass_conduction_passes/valid_1560_c5_s2 --param cells_per_side=5 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1560.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261212 --output build/glass_conduction_passes/valid_1820_a400_s1 --param ambient_temperature_k=400.0 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1820.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261213 --output build/glass_conduction_passes/valid_1690_s4 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1690.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261221 --output build/glass_conduction_passes/calib_1620_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1620.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261222 --output build/glass_conduction_passes/calib_1790_c7_s2 --param cells_per_side=7 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1790.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261223 --output build/glass_conduction_passes/calib_1520_c5_s4 --param cells_per_side=5 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1520.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261224 --output build/glass_conduction_passes/calib_1680_a330_s3 --param ambient_temperature_k=330.0 --param conduction_inner_steps=86 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1680.0 --param grouping=\"declared\" --param sub_steps_per_tick=3",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261225 --output build/glass_conduction_passes/calib_1730_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1730.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261226 --output build/glass_conduction_passes/calib_1850_s4 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1850.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261227 --output build/glass_conduction_passes/calib_1580_a420_s2 --param ambient_temperature_k=420.0 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1580.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261228 --output build/glass_conduction_passes/calib_1770_c5_s1 --param cells_per_side=5 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1770.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261229 --output build/glass_conduction_passes/calib_1660_c7_s6 --param cells_per_side=7 --param conduction_inner_steps=43 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1660.0 --param grouping=\"declared\" --param sub_steps_per_tick=6",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261241 --output build/glass_conduction_passes/test_1535_s1 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1535.0 --param grouping=\"declared\" --param sub_steps_per_tick=1",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261242 --output build/glass_conduction_passes/test_1715_c7_s2 --param cells_per_side=7 --param conduction_inner_steps=128 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1715.0 --param grouping=\"declared\" --param sub_steps_per_tick=2",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261243 --output build/glass_conduction_passes/test_1795_s4 --param conduction_inner_steps=64 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1795.0 --param grouping=\"declared\" --param sub_steps_per_tick=4",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261244 --output build/glass_conduction_passes/test_1635_a345_s3 --param ambient_temperature_k=345.0 --param conduction_inner_steps=86 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1635.0 --param grouping=\"declared\" --param sub_steps_per_tick=3",
+  "build/rel/trech run examples/scenarios/glass_from_sand/glass_from_sand.js --seed 20261245 --output build/glass_conduction_passes/test_1870_c8_s1 --param cells_per_side=8 --param conduction_inner_steps=256 --param conduction_source=\"pair\" --param emit_training_rows=true --param engine_field_evolution=false --param furnace_temperature_k=1870.0 --param grouping=\"declared\" --param sub_steps_per_tick=1"
+ ],
+ "runs": {
+  "train": [
+   {
+    "name": "train_1500_s4",
+    "seed": 20261201,
+    "params": {
+     "furnace_temperature_k": 1500.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64
+    }
+   },
+   {
+    "name": "train_1600_s2",
+    "seed": 20261202,
+    "params": {
+     "furnace_temperature_k": 1600.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128
+    }
+   },
+   {
+    "name": "train_1700_s1",
+    "seed": 20261203,
+    "params": {
+     "furnace_temperature_k": 1700.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "train_1880_a350_s2",
+    "seed": 20261204,
+    "params": {
+     "furnace_temperature_k": 1880.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "ambient_temperature_k": 350.0
+    }
+   },
+   {
+    "name": "train_1650_c5_s1",
+    "seed": 20261205,
+    "params": {
+     "furnace_temperature_k": 1650.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256,
+     "cells_per_side": 5
+    }
+   },
+   {
+    "name": "train_1800_s6",
+    "seed": 20261206,
+    "params": {
+     "furnace_temperature_k": 1800.0,
+     "sub_steps_per_tick": 6,
+     "conduction_inner_steps": 43
+    }
+   },
+   {
+    "name": "train_1550_c7_s3",
+    "seed": 20261207,
+    "params": {
+     "furnace_temperature_k": 1550.0,
+     "sub_steps_per_tick": 3,
+     "conduction_inner_steps": 86,
+     "cells_per_side": 7
+    }
+   },
+   {
+    "name": "train_1860_s1",
+    "seed": 20261208,
+    "params": {
+     "furnace_temperature_k": 1860.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "test_1530_s1",
+    "seed": 20261231,
+    "params": {
+     "furnace_temperature_k": 1530.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "test_1720_c7_s2",
+    "seed": 20261232,
+    "params": {
+     "furnace_temperature_k": 1720.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "cells_per_side": 7
+    }
+   },
+   {
+    "name": "test_1810_s4",
+    "seed": 20261233,
+    "params": {
+     "furnace_temperature_k": 1810.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64
+    }
+   },
+   {
+    "name": "test_1640_a360_s3",
+    "seed": 20261234,
+    "params": {
+     "furnace_temperature_k": 1640.0,
+     "sub_steps_per_tick": 3,
+     "conduction_inner_steps": 86,
+     "ambient_temperature_k": 360.0
+    }
+   },
+   {
+    "name": "train_1765_c7_s1",
+    "seed": 20261209,
+    "params": {
+     "furnace_temperature_k": 1765.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256,
+     "cells_per_side": 7
+    }
+   }
+  ],
+  "validation": [
+   {
+    "name": "valid_1560_c5_s2",
+    "seed": 20261211,
+    "params": {
+     "furnace_temperature_k": 1560.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "cells_per_side": 5
+    }
+   },
+   {
+    "name": "valid_1820_a400_s1",
+    "seed": 20261212,
+    "params": {
+     "furnace_temperature_k": 1820.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256,
+     "ambient_temperature_k": 400.0
+    }
+   },
+   {
+    "name": "valid_1690_s4",
+    "seed": 20261213,
+    "params": {
+     "furnace_temperature_k": 1690.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64
+    }
+   }
+  ],
+  "calibration": [
+   {
+    "name": "calib_1620_s1",
+    "seed": 20261221,
+    "params": {
+     "furnace_temperature_k": 1620.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "calib_1790_c7_s2",
+    "seed": 20261222,
+    "params": {
+     "furnace_temperature_k": 1790.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "cells_per_side": 7
+    }
+   },
+   {
+    "name": "calib_1520_c5_s4",
+    "seed": 20261223,
+    "params": {
+     "furnace_temperature_k": 1520.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64,
+     "cells_per_side": 5
+    }
+   },
+   {
+    "name": "calib_1680_a330_s3",
+    "seed": 20261224,
+    "params": {
+     "furnace_temperature_k": 1680.0,
+     "sub_steps_per_tick": 3,
+     "conduction_inner_steps": 86,
+     "ambient_temperature_k": 330.0
+    }
+   },
+   {
+    "name": "calib_1730_s1",
+    "seed": 20261225,
+    "params": {
+     "furnace_temperature_k": 1730.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "calib_1850_s4",
+    "seed": 20261226,
+    "params": {
+     "furnace_temperature_k": 1850.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64
+    }
+   },
+   {
+    "name": "calib_1580_a420_s2",
+    "seed": 20261227,
+    "params": {
+     "furnace_temperature_k": 1580.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "ambient_temperature_k": 420.0
+    }
+   },
+   {
+    "name": "calib_1770_c5_s1",
+    "seed": 20261228,
+    "params": {
+     "furnace_temperature_k": 1770.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256,
+     "cells_per_side": 5
+    }
+   },
+   {
+    "name": "calib_1660_c7_s6",
+    "seed": 20261229,
+    "params": {
+     "furnace_temperature_k": 1660.0,
+     "sub_steps_per_tick": 6,
+     "conduction_inner_steps": 43,
+     "cells_per_side": 7
+    }
+   }
+  ],
+  "test": [
+   {
+    "name": "test_1535_s1",
+    "seed": 20261241,
+    "params": {
+     "furnace_temperature_k": 1535.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256
+    }
+   },
+   {
+    "name": "test_1715_c7_s2",
+    "seed": 20261242,
+    "params": {
+     "furnace_temperature_k": 1715.0,
+     "sub_steps_per_tick": 2,
+     "conduction_inner_steps": 128,
+     "cells_per_side": 7
+    }
+   },
+   {
+    "name": "test_1795_s4",
+    "seed": 20261243,
+    "params": {
+     "furnace_temperature_k": 1795.0,
+     "sub_steps_per_tick": 4,
+     "conduction_inner_steps": 64
+    }
+   },
+   {
+    "name": "test_1635_a345_s3",
+    "seed": 20261244,
+    "params": {
+     "furnace_temperature_k": 1635.0,
+     "sub_steps_per_tick": 3,
+     "conduction_inner_steps": 86,
+     "ambient_temperature_k": 345.0
+    }
+   },
+   {
+    "name": "test_1870_c8_s1",
+    "seed": 20261245,
+    "params": {
+     "furnace_temperature_k": 1870.0,
+     "sub_steps_per_tick": 1,
+     "conduction_inner_steps": 256,
+     "cells_per_side": 8
+    }
+   }
+  ]
+ },
+ "network": {
+  "summaries": 4,
+  "steps_per_fact": 16,
+  "step_width": 0.015,
+  "smooth": 12,
+  "widths": [
+   24
+  ],
+  "iterations": 3000,
+  "steps_per_batch": 24,
+  "lr": 0.01,
+  "lr_final_factor": 0.01,
+  "seed": 20261226,
+  "sums": 2
+ },
+ "depths": [
+  {
+   "sums": 0,
+   "validation_loss": 0.02700219353720581,
+   "parameters": 2329,
+   "export_max_gap_k_per_s": 1.1157741397482823e-14
+  },
+  {
+   "sums": 1,
+   "validation_loss": 0.0006574980276556918,
+   "parameters": 5391,
+   "export_max_gap_k_per_s": 1.3766765505351941e-14
+  },
+  {
+   "sums": 2,
+   "validation_loss": 0.00036850820300892773,
+   "parameters": 8478,
+   "export_max_gap_k_per_s": 2.148281552649678e-14
+  },
+  {
+   "sums": 3,
+   "validation_loss": 0.0005019735758386161,
+   "parameters": 11590,
+   "export_max_gap_k_per_s": 1.2989609388114332e-14
+  }
+ ],
+ "depth_rule": "shallowest depth within 10% of the best validation loss",
+ "report": {
+  "per_face_vs_exact": {
+   "mae": 0.008160910341574101,
+   "rmse": 0.024693790117227436,
+   "r2": 0.998771285661241
+  },
+  "faces": 192300,
+  "face_interval_test_coverage": 0.9622152886115445,
+  "test_runs": {
+   "test_1535_s1": {
+    "dt_s": 60.0,
+    "cells": 10800,
+    "change_rms_k": 54.419739852791615,
+    "explicit_1_steps_rms_k": 31.353303968842557,
+    "explicit_2_steps_rms_k": 7.762094872920306,
+    "explicit_4_steps_rms_k": 3.215429255226547,
+    "explicit_8_steps_rms_k": 1.5059143939744666,
+    "explicit_16_steps_rms_k": 0.7114799981093799,
+    "learned_0_sums_rms_k": 9.300547906273122,
+    "learned_0_sums_max_k": 51.13190676659309,
+    "learned_1_sums_rms_k": 1.4233174387263452,
+    "learned_1_sums_max_k": 12.081364598479894,
+    "learned_2_sums_rms_k": 1.10066403286528,
+    "learned_2_sums_max_k": 14.874677830271898,
+    "learned_3_sums_rms_k": 1.0974967789811063,
+    "learned_3_sums_max_k": 7.9977466572598
+   },
+   "test_1715_c7_s2": {
+    "dt_s": 30.0,
+    "cells": 17150,
+    "change_rms_k": 23.56752331205972,
+    "explicit_1_steps_rms_k": 5.017548954697419,
+    "explicit_2_steps_rms_k": 1.8625077929661065,
+    "explicit_4_steps_rms_k": 0.8387969729900976,
+    "explicit_8_steps_rms_k": 0.3902622607691042,
+    "explicit_16_steps_rms_k": 0.17876038647745637,
+    "learned_0_sums_rms_k": 2.5759187076108705,
+    "learned_0_sums_max_k": 19.380389609850972,
+    "learned_1_sums_rms_k": 0.44481229024451496,
+    "learned_1_sums_max_k": 19.02180130208285,
+    "learned_2_sums_rms_k": 0.6052201145240099,
+    "learned_2_sums_max_k": 29.623444247859524,
+    "learned_3_sums_rms_k": 0.496209153419879,
+    "learned_3_sums_max_k": 8.350762092576105
+   },
+   "test_1795_s4": {
+    "dt_s": 15.0,
+    "cells": 10800,
+    "change_rms_k": 14.294399317740371,
+    "explicit_1_steps_rms_k": 1.2965334196451628,
+    "explicit_2_steps_rms_k": 0.5618958197169699,
+    "explicit_4_steps_rms_k": 0.2582517631301843,
+    "explicit_8_steps_rms_k": 0.11767546733272656,
+    "explicit_16_steps_rms_k": 0.04985418287468987,
+    "learned_0_sums_rms_k": 0.6974164419440964,
+    "learned_0_sums_max_k": 4.031618311683463,
+    "learned_1_sums_rms_k": 0.18427543909500183,
+    "learned_1_sums_max_k": 2.021535173221096,
+    "learned_2_sums_rms_k": 0.23393370241760167,
+    "learned_2_sums_max_k": 3.401746828670589,
+    "learned_3_sums_rms_k": 0.22401522540701055,
+    "learned_3_sums_max_k": 2.263247903436522
+   },
+   "test_1635_a345_s3": {
+    "dt_s": 20.0,
+    "cells": 10800,
+    "change_rms_k": 16.732205484035205,
+    "explicit_1_steps_rms_k": 2.1868408996754294,
+    "explicit_2_steps_rms_k": 0.8997128459251592,
+    "explicit_4_steps_rms_k": 0.41040246608651626,
+    "explicit_8_steps_rms_k": 0.18927617908896874,
+    "explicit_16_steps_rms_k": 0.08368871538364937,
+    "learned_0_sums_rms_k": 1.013629038915709,
+    "learned_0_sums_max_k": 7.256996209983658,
+    "learned_1_sums_rms_k": 0.1943362208608572,
+    "learned_1_sums_max_k": 1.8877908733038002,
+    "learned_2_sums_rms_k": 0.2275757365815939,
+    "learned_2_sums_max_k": 3.375166311698436,
+    "learned_3_sums_rms_k": 0.18808364577252598,
+    "learned_3_sums_max_k": 1.9206390440946413
+   },
+   "test_1870_c8_s1": {
+    "dt_s": 60.0,
+    "cells": 25600,
+    "change_rms_k": 73.63121073488966,
+    "explicit_1_steps_rms_k": 49.02800813811142,
+    "explicit_2_steps_rms_k": 12.666269292342866,
+    "explicit_4_steps_rms_k": 5.051675710166138,
+    "explicit_8_steps_rms_k": 2.3589498559072304,
+    "explicit_16_steps_rms_k": 1.1131974725085347,
+    "learned_0_sums_rms_k": 16.500019405546492,
+    "learned_0_sums_max_k": 131.42459946512184,
+    "learned_1_sums_rms_k": 4.253541595347518,
+    "learned_1_sums_max_k": 29.32989219058703,
+    "learned_2_sums_rms_k": 4.362764415655437,
+    "learned_2_sums_max_k": 37.118654396933536,
+    "learned_3_sums_rms_k": 2.6257334681287263,
+    "learned_3_sums_max_k": 21.363170149394023
+   }
+  }
+ }
+}

@@ -874,7 +874,10 @@ Spatial `interact` contracts additionally record `spatial` axis names, coordinat
 and optional pair budget, plus field symmetry. Their reports retain neighbour counts/truncation;
 a truncated proposal has `ran:true,accepted:false` and retains inference accounting without a
 state/clock commit. A raw `ctx.interact` report adds `blockedReason: "no_pairs"` only for a
-well-formed call with no pair to evaluate; a spatial contract declaring
+well-formed call with no pair to evaluate. When a stage sends messages, the report also carries
+`passes` (times the pairs were visited), `messageSums` (`[{name, senders, elementsIncomplete}]`: the
+per-element sums, who sent them, and how many elements lacked a complete one) and, per `trace` entry,
+`pass` and `messageOutputs`. Calls without messages omit all four. A spatial contract declaring
 `spatial.empty_neighbourhood: "complete"` turns exactly that verdict into a `no_op` report
 (`ran:false,accepted:true`) whose recipe step commits unchanged state and advances the clock.
 Likewise `ctx.evolve`/`ctx.react` called with `report_empty_population: true` over zero elements

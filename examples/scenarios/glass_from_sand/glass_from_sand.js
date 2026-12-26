@@ -38,6 +38,13 @@
 //                      a sum of per-pair messages m(a,b) = g(a,b) - g(b,a). One
 //                      antisymmetric message model runs through ctx.interact,
 //                      which applies it equal and opposite: no heat is created.
+//   message passing  : opt-in (`conduction_source=message_passing`): the heat that
+//                      crosses a face over a FINITE step also depends on the
+//                      cells' other neighbours. Learned stages first send messages
+//                      that the engine sums per cell, then exchange heat equal and
+//                      opposite from what both cells received. Trained on the pair
+//                      conduction resolved in many small steps; reads the cells'
+//                      melt and converted-silica fractions, no material label.
 //
 // Honest scope: Geant4 supplies the material base, the per-tick clock and the
 // transported energy; it does not compute glass chemistry. The committed models
@@ -141,8 +148,18 @@ const routeByDomain = grouping === "domain";
 // creates or destroys instead of hiding it. `conservative_set` runs the same set
 // operator as one learned antisymmetric pair message through ctx.interact: the
 // sum over a cell's neighbours is the set pooling, and the engine's equal-and-
-// opposite application keeps the total heat exactly.
+// opposite application keeps the total heat exactly. `message_passing` looks past the pair:
+// over a finite step it stands for many small pair steps (`conduction_inner_steps`), again
+// equal and opposite. All but `pair` are forced here for validation, not chosen by the engine.
 const conductionSource = TRECH_PARAMETER("conduction_source");
+// Numerical resolution of the conduction step alone: the pair operator is applied this many
+// times inside each sub-step, over equal parts of it, while every other operator keeps the
+// sub-step. 1 (default) is one explicit step. A large value is the resolved reference that
+// the finite-step conduction is trained on and graded against.
+const conductionInnerSteps = Math.max(1, Math.round(TRECH_PARAMETER("conduction_inner_steps")));
+if (conductionInnerSteps > 1 && conductionSource !== "pair") {
+  throw new Error("conduction_inner_steps resolves the pair conduction; it needs conduction_source=pair");
+}
 const holdSeconds = TRECH_PARAMETER("hold_seconds");
 
 const overrideOf = (value, balanced) => (value === balanced ? 0 : value);
@@ -253,11 +270,12 @@ const state = {
   pairRouting: { calls: 0, pairs: 0, agree: 0, disagree: 0, nearest: 0, uncovered: 0, disagreements: {} },
   routing: { calls: 0, elements: 0, agree: 0, disagree: 0, nearest: 0, uncovered: 0,
              groups: {}, disagreements: {}, examples: [] },
-  harvest: { thermal: {}, chemistry: {}, conduction: {}, pairs: {} },
+  harvest: { thermal: {}, chemistry: {}, conduction: {}, pairs: {}, conductionSteps: [] },
   // set_network / conservative_set conduction bookkeeping (stays zero on the pair path).
   conductionSet: {
     evaluations: 0, outOfDomain: 0, kinds: {}, stages: 0, domainMeasured: true,
-    holdoutR2: null, netHeatKCells: 0.0, movedHeatKCells: 0.0, maxStepNetKCells: 0.0
+    holdoutR2: null, netHeatKCells: 0.0, movedHeatKCells: 0.0, maxStepNetKCells: 0.0,
+    passes: 0, incompleteSums: 0  // message_passing only
   },
   harvestRows: 0,
   harvestPredicts: 0,
@@ -463,6 +481,25 @@ function harvestConductionRows(cells, kinds, features, before, dt, subStep) {
   }
 }
 
+// The whole lattice before and after one conduction step: what a finite-step operator learns
+// from, because over a finite step a cell's heat also depends on its neighbours' neighbours.
+// Emitted directly (one record per sampled sub-step), so the lattice stays in one piece.
+const CONDUCTION_STEP_TICK_STRIDE = 3;
+function harvestConductionStep(cells, kinds, before, dt, subStep) {
+  if (!emitTrainingRows || subStep !== 0 ||
+      (state.tick % CONDUCTION_STEP_TICK_STRIDE) !== 0) {
+    return;
+  }
+  state.harvest.conductionSteps.push({
+    tick: state.tick, dt_s: dt, inner_steps: conductionInnerSteps, cells_per_side: SIDE,
+    temperature_before_k: Array.from(before),
+    temperature_after_k: Array.from(cells.temperature_k),
+    melt_fraction: Array.from(cells.melt_fraction),
+    glass_silica_fraction: Array.from(glassSilicaFractions(cells)),
+    kind: kinds.slice()
+  });
+}
+
 // Refresh each cell's boundary contact temperature. Interior cells contact no
 // boundary, so their contact temperature is their own -- the thermal operator
 // then contributes nothing for them and all their heat arrives through the
@@ -650,6 +687,11 @@ function harvestPairStates(cells, kinds, subStep) {
 
 function flushHarvest(ctx) {
   if (!emitTrainingRows) return;
+  for (const step of state.harvest.conductionSteps) {
+    ctx.emit("conduction_step_sample", step);
+    state.harvestRows += 1;
+  }
+  state.harvest.conductionSteps = [];
   for (const kind of Object.keys(state.harvest.pairs)) {
     const rows = state.harvest.pairs[kind];
     if (!rows || rows.length === 0) continue;
@@ -1002,7 +1044,8 @@ function advance(ctx, cells, kinds, dt, subStepIndex) {
   // 1) heat moves between neighbouring cells, through whatever the two cells
   //    are made of RIGHT NOW (six declared material combinations) -- or, on
   //    the set-network path, through each cell's learned neighbour-set model.
-  if (conductionSource === "conservative_set") {
+  if (conductionSource === "conservative_set" || conductionSource === "message_passing") {
+    const passing = conductionSource === "message_passing";
     const before = cells.temperature_k.slice();
     const message = ctx.interact({
       dt,
@@ -1010,12 +1053,17 @@ function advance(ctx, cells, kinds, dt, subStepIndex) {
       fields: [{ name: "temperature_k", symmetry: "antisymmetric", min: 0.0, max: 4000.0 }],
       state: { temperature_k: cells.temperature_k },
       positions: { x: cells.x, y: cells.y, z: cells.z },
-      aux: materialOneHots(kinds),
+      aux: passing
+        ? { melt_fraction: cells.melt_fraction, glass_silica_fraction: glassSilicaFractions(cells) }
+        : materialOneHots(kinds),
       context,
-      operator_role: "cell_conduction_message"
+      operator_role: passing ? "cell_conduction_passes" : "cell_conduction_message"
     });
+    if (passing) harvestConductionStep(cells, kinds, before, dt, subStepIndex);
     if (message) {
       const book = state.conductionSet;
+      book.passes = message.passes || 1;
+      for (const sum of message.messageSums || []) book.incompleteSums += sum.elementsIncomplete;
       book.evaluations += message.inferenceCount;
       book.outOfDomain += message.outOfDomainInferences;
       state.inference.interact += message.inferenceCount;
@@ -1093,8 +1141,8 @@ function advance(ctx, cells, kinds, dt, subStepIndex) {
   // Domain grouping names no material: the engine routes every pair to the conduction law
   // whose measured routing domain (the lo_/hi_ melt and converted-silica fractions of the
   // two members) covers it. Declared grouping names each pair's materials (the reference).
-  const conduction = ctx.interact(Object.assign({
-    dt,
+  const conductionSpec = () => Object.assign({
+    dt: conductionInnerSteps === 1 ? dt : dt / conductionInnerSteps,
     cutoff: CELL_PITCH_MM * 1.05,
     fields: [{ name: "temperature_k", symmetry: "antisymmetric", min: 0.0, max: 4000.0 }],
     state: { temperature_k: cells.temperature_k },
@@ -1103,9 +1151,17 @@ function advance(ctx, cells, kinds, dt, subStepIndex) {
     operator_role: "cell_conduction"
   }, routeByDomain
     ? { aux: { melt_fraction: cells.melt_fraction, glass_silica_fraction: glassSilicaFractions(cells) } }
-    : { element_kind: kinds }));
+    : { element_kind: kinds });
+  const conduction = ctx.interact(conductionSpec());
+  for (let k = 1; conduction && k < conductionInnerSteps; ++k) {
+    const inner = ctx.interact(conductionSpec());
+    if (!inner) break;
+    conduction.inferenceCount += inner.inferenceCount;
+    conduction.outOfDomainInferences += inner.outOfDomainInferences;
+  }
   if (harvesting) {
     harvestConductionRows(cells, kinds, pairFeatures, pairBefore, dt, subStepIndex);
+    harvestConductionStep(cells, kinds, pairBefore, dt, subStepIndex);
     harvestPairStates(cells, kinds, subStepIndex);
   }
   if (conduction) {
@@ -1500,6 +1556,26 @@ globalThis.TRECH_HOOKS = {
           net_to_moved_ratio: state.conductionSet.movedHeatKCells > 0
             ? Math.abs(state.conductionSet.netHeatKCells) / state.conductionSet.movedHeatKCells : 0.0,
           max_step_net_k_cells: state.conductionSet.maxStepNetKCells
+        } : conductionSource === "message_passing" ? {
+          source: "message_passing",
+          models: CONDUCTION_PASS_MODELS.length + " learned stages (" + CONDUCTION_PASS_DIR +
+                  "/) through ctx.interact: messages summed per cell, then one antisymmetric exchange; " +
+                  "fitted through each cell's temperature change over resolved pair conduction steps",
+          measured: false,
+          forced_for: "validation",
+          exact_equal_and_opposite: true,
+          passes: state.conductionSet.passes,
+          cells_missing_messages: state.conductionSet.incompleteSums,
+          cell_kind_steps: state.conductionSet.kinds,
+          inferences: state.conductionSet.evaluations,
+          out_of_domain: state.conductionSet.outOfDomain,
+          domain_measured: state.conductionSet.stages > 0 ? state.conductionSet.domainMeasured : null,
+          holdout_r2_min: state.conductionSet.holdoutR2,
+          net_heat_k_cells: state.conductionSet.netHeatKCells,
+          moved_heat_k_cells: state.conductionSet.movedHeatKCells,
+          net_to_moved_ratio: state.conductionSet.movedHeatKCells > 0
+            ? Math.abs(state.conductionSet.netHeatKCells) / state.conductionSet.movedHeatKCells : 0.0,
+          max_step_net_k_cells: state.conductionSet.maxStepNetKCells
         } : conductionSource === "set_network" ? {
           source: "set_network",
           models: "per-cell-material DeepSets set networks (generic_surrogate_v3) under " +
@@ -1553,6 +1629,7 @@ globalThis.TRECH_HOOKS = {
           comparison_key: Object.assign({
             seed: Number(ctx.runtime.seed),
             conduction_source: conductionSource,
+            conduction_inner_steps: conductionInnerSteps > 1 ? conductionInnerSteps : undefined,
             furnace_temperature_k: furnaceTemperatureK,
             ambient_temperature_k: ambientTemperatureK,
             hold_s: holdSeconds,
@@ -1665,6 +1742,19 @@ if (conductionSource === "conservative_set") {
     operator_role: "cell_conduction_message",
     path: CONDUCTION_SET_DIR + "/conduction_pair_message.json"
   });
+}
+// Message-passing conduction (opt-in): the stages in pass order. The engine finds the
+// order itself from which stage reads whose sums.
+const CONDUCTION_PASS_DIR = "data/glass_furnace_conduction_passes";
+const CONDUCTION_PASS_MODELS = ["send_1", "send_2", "exchange"];
+if (conductionSource === "message_passing") {
+  for (const stage of CONDUCTION_PASS_MODELS) {
+    MODELS.push({
+      name: "conduction_pass_" + stage, scale: OPERATOR_SCALE,
+      operator_role: "cell_conduction_passes",
+      path: CONDUCTION_PASS_DIR + "/" + stage + ".json"
+    });
+  }
 }
 for (const pair of (conductionSource === "pair" ? CONDUCTION_PAIRS : [])) {
   const kind = pair.slice().sort().join("|");

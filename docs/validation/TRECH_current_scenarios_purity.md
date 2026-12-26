@@ -82,7 +82,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | [gas_compression_heat](#gas_compression_heat) | **C** ⚠ | `operator_partial` | 12% | 2 / 14 | 1.1 | 2×dist | atomic→nano | none recorded |
 | [geometry_procedural_assembly](#geometry_procedural_assembly) | **G** | `no_active_material_law` | — | 0 / 0 | 0.0 | — | — | 1 pass |
 | [geometry_refusal_guard](#geometry_refusal_guard) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 1 pass |
-| [glass_from_sand](#glass_from_sand) | **B** ⚠ | `operator_backed` | 100% | 7 / 0 | 0.6 | 9×dist 8×hand | nano→micro→meso→macro | 4 pass |
+| [glass_from_sand](#glass_from_sand) | **B** ⚠ | `operator_backed` | 100% | 8 / 0 | 0.6 | 12×dist 8×hand | nano→micro→meso→macro | 4 pass |
 | [glass_of_water_shaken](#glass_of_water_shaken) | **C** ⚠ | `operator_partial` | 25% | 1 / 3 | 7.4 | 3×hand | nano→micro→macro | 1 pass |
 | [glass_of_water_spectral](#glass_of_water_spectral) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | none recorded |
 | [glass_of_water_varied](#glass_of_water_varied) | **G** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 1 pass |
@@ -810,13 +810,13 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 
 - Status: ledger `operator_backed`, companion `operator_backed`.
 - Ledger note: Material-creation scenario. The default physics_source=operator runs the distilled trained per-material thermal/chemistry family (measured meso hull + independent holdout); the hand-authored illustrative family it was distilled from is reachable only with physics_source=reference and is the harvest/audit teacher. Cell-to-cell conduction deliberately stays in the reference family: its law is exactly linear in the temperature difference.
-- Inference sites: 7 (`cascade` 1, `evolve` 3, `react` 1, `interact` 2) · law-shaped math: 0 · inference share: 100%
-- Embedded coefficients: 10 in 1582 code lines (0.6/100) · top-level literals: 25 · geometry math: 7
+- Inference sites: 8 (`cascade` 1, `evolve` 3, `react` 1, `interact` 3) · law-shaped math: 0 · inference share: 100%
+- Embedded coefficients: 10 in 1653 code lines (0.6/100) · top-level literals: 25 · geometry math: 7
 - Geant4 fact reads: 2 · seeded RNG draws: 0 · hooks: yes
 - Comparison-only (excluded): functions `harvestTeacherRows`
 - Inherited from modules: `js/trech_domain_learning.js` — 0 inference / 0 law-shaped / 0 coefficients
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
-- Runtime-supplied model paths: 2 (chosen by parameters at run time; not graded)
+- Runtime-supplied model paths: 3 (chosen by parameters at run time; not graded)
 - Scale bands reached by declared models: nano → micro → meso → macro
 
 **Models**
@@ -825,6 +825,9 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | --- | --- | --- | --- | --- |
 | [`data/glass_furnace_cascade/macro_furnace_response.json`](../../data/glass_furnace_cascade/macro_furnace_response.json) | hand-authored response surface | macro | — | — |
 | [`data/glass_furnace_cascade/nano_batch_material_response.json`](../../data/glass_furnace_cascade/nano_batch_material_response.json) | hand-authored response surface | nano | — | — |
+| [`data/glass_furnace_conduction_passes/exchange.json`](../../data/glass_furnace_conduction_passes/exchange.json) | distilled from authored teacher | meso | 0.9988 | 192300 |
+| [`data/glass_furnace_conduction_passes/send_1.json`](../../data/glass_furnace_conduction_passes/send_1.json) | distilled from authored teacher | meso | — | — |
+| [`data/glass_furnace_conduction_passes/send_2.json`](../../data/glass_furnace_conduction_passes/send_2.json) | distilled from authored teacher | meso | — | — |
 | [`data/glass_furnace_conduction_set/conduction_pair_message.json`](../../data/glass_furnace_conduction_set/conduction_pair_message.json) | distilled from authored teacher | meso | 1.0000 | 213300 |
 | [`data/glass_furnace_conduction_set/conduction_set_batch_solid.json`](../../data/glass_furnace_conduction_set/conduction_set_batch_solid.json) | distilled from authored teacher | meso | 0.9998 | 14717 |
 | [`data/glass_furnace_conduction_set/conduction_set_glass.json`](../../data/glass_furnace_conduction_set/conduction_set_glass.json) | distilled from authored teacher | meso | 0.9999 | 5226 |

@@ -56,6 +56,17 @@ Read the root principles and the parent handbook first; then open only the subca
   `g(a,b) − g(b,a)`, so it is exactly antisymmetric without engine support. Rebuild it alongside
   the set models; `glass_conservative_set_conduction_matches_pair` checks the run and the
   committed model's antisymmetry.
+- **Message-passing pair operators** (2026-12-26):
+  [`build_glass_message_passing_conduction.py`](../../../tools/torch/build_glass_message_passing_conduction.py)
+  trains the stages of a multi-pass `ctx.interact` operator end to end on whole lattices and exports
+  each stage as a basis-head `generic_surrogate_v2` (`send_1`, `send_2`, `exchange`, `build_record.json`
+  in `data/glass_furnace_conduction_passes/`). It runs the engine itself (13/3/9/5 whole-run splits),
+  fits 0–3 sums in parallel processes and takes the fewest within 10% of the best validation loss.
+  About 10 minutes on a laptop. Teacher runs use `grouping="declared"`, because domain routing is
+  wrong off the 6-cell lattice. If the chosen depth changes, update `CONDUCTION_PASS_MODELS` in the
+  scenario. CTest `trech_message_passing_conduction` checks the committed files and engine/Python
+  parity; the sealed test runs must not be used to tune anything (four earlier ones were, and were
+  moved into training).
 
 - **Fresh-run re-checks:** [`recheck_models.py`](../../../tools/torch/trech_torch/recheck_models.py)
   + [`data/ml_recheck_recipes.json`](../../../data/ml_recheck_recipes.json) re-grade committed

@@ -56,6 +56,7 @@ RUN_GLASS_FROM_SAND = "out_glass_from_sand"
 RUN_GLASS_FROM_SAND_REFERENCE = "out_glass_from_sand_reference"
 RUN_GLASS_FROM_SAND_SET_CONDUCTION = "out_glass_from_sand_set_conduction"
 RUN_GLASS_FROM_SAND_CONSERVATIVE_SET = "out_glass_from_sand_conservative_set"
+RUN_GLASS_FROM_SAND_CONDUCTION = "out_glass_from_sand_conduction"  # + _<15s|60s>_<resolved|one_step|passes>
 RUN_GLASS_FROM_SAND_DOMAIN = "out_glass_from_sand_domain"
 RUN_GLASS_FROM_SAND_HOT = "out_glass_from_sand_hot"
 RUN_GLASS_FROM_SAND_HOT_DOMAIN = "out_glass_from_sand_hot_domain"
@@ -6278,6 +6279,121 @@ class GlassConservativeSetConductionMatchesPair(ValidationCase):
                    "sums; this guards the conservative set operator mechanism, not glass metrology."])
 
 
+class GlassMessagePassingConductionMatchesResolved(ValidationCase):
+    """A message-passing operator stands for many small conduction steps (ctx.interact passes)."""
+
+    name = "glass_message_passing_conduction_matches_resolved"
+    category = "chemistry"
+    steps = ("15s", "60s")
+    kinds = ("resolved", "one_step", "passes")
+    # Largest accepted rms distance (K) from the resolved run over all cells and sampled ticks.
+    limits_k = {"15s": 3.0, "60s": 8.0}
+    description = (
+        "Over a finite step the heat that crosses a face also depends on the two cells' other "
+        "neighbours, so one pair message, or one explicit step, cannot be right. "
+        "glass_from_sand with conduction_source=message_passing runs learned stages that send each "
+        "cell messages (summed by the engine), then exchange heat equal and opposite from what both "
+        "cells received. Reference: the same furnace with the pair conduction resolved in 64 (15 s "
+        "sub-step) or 256 (60 s) equal steps. At the default 1750 K, which no training, selection, "
+        "calibration or test run used, the whole-run cell temperatures must stay within 3 K (15 s) "
+        "and 8 K (60 s) rms of the resolved run and at least three times closer to it than one "
+        "explicit step, the glass made must agree within 5% and its first tick within 3, the net "
+        "heat must be rounding (<= 1e-12 of the heat moved), no cell may miss a message and at most one "
+        "inference in 10 000 may leave the measured domain. Honest reading: the teacher is the illustrative "
+        "pair family (measured:false), and because that law is only two weights, about 16 small "
+        "explicit steps cost the same as the learned operator and are more accurate."
+    )
+
+    @staticmethod
+    def _run_name(step: str, kind: str) -> str:
+        return f"{RUN_GLASS_FROM_SAND_CONDUCTION}_{step}_{kind}"
+
+    def required_runs(self) -> List[str]:
+        return [self._run_name(step, kind) for step in self.steps for kind in self.kinds]
+
+    @staticmethod
+    def _temperatures(run: "RunOutputs") -> Dict[int, List[float]]:
+        return {int(e["payload"]["tick"]): e["payload"]["temperature_before_k"]
+                for e in run.hook_emits or [] if e.get("tag") == "conduction_step_sample"}
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        checks: Dict[str, bool] = {}
+        measured: Dict[str, object] = {}
+        for step in self.steps:
+            runs = {}
+            for kind in self.kinds:
+                runs[kind] = _need_run(ctx, self._run_name(step, kind))
+                if runs[kind] is None:
+                    return _skip(self.name, self.description, self.category, self._run_name(step, kind))
+            summary = {k: _last_emit_payload(r, "glass_furnace_summary") or {} for k, r in runs.items()}
+            fields = {k: self._temperatures(r) for k, r in runs.items()}
+            ticks = sorted(fields["resolved"])
+            same_grid = len(ticks) >= 40 and all(
+                sorted(f) == ticks and all(len(f[t]) == len(fields["resolved"][t]) for t in ticks)
+                for f in fields.values())
+            checks[f"{step}_same_sampled_lattices"] = same_grid
+
+            def gap(kind: str) -> float:
+                if not same_grid:
+                    return float("inf")
+                total = count = 0.0
+                for t in ticks:
+                    for x, y in zip(fields[kind][t], fields["resolved"][t]):
+                        total += (x - y) ** 2
+                        count += 1
+                return math.sqrt(total / count)
+
+            keys = {k: dict((v.get("operator_vs_reference") or {}).get("comparison_key") or {})
+                    for k, v in summary.items()}
+            sources = {k: v.pop("conduction_source", None) for k, v in keys.items()}
+            inner = {k: v.pop("conduction_inner_steps", 1) for k, v in keys.items()}
+            checks[f"{step}_runs_as_declared"] = (
+                sources == {"resolved": "pair", "one_step": "pair", "passes": "message_passing"}
+                and inner == {"resolved": 64 if step == "15s" else 256, "one_step": 1, "passes": 1}
+                and bool(keys["resolved"]) and keys["resolved"] == keys["one_step"] == keys["passes"])
+            learned, explicit = gap("passes"), gap("one_step")
+            checks[f"{step}_close_to_resolved"] = learned <= self.limits_k[step]
+            checks[f"{step}_three_times_closer_than_one_step"] = 3.0 * learned <= explicit
+            product = {k: v.get("product") or {} for k, v in summary.items()}
+            glass = {k: float(p.get("glass_units") or 0.0) for k, p in product.items()}
+            first = {k: int(p.get("first_glass_tick") if p.get("first_glass_tick") is not None else -99)
+                     for k, p in product.items()}
+            checks[f"{step}_same_glass"] = (glass["resolved"] > 0 and
+                                            abs(glass["passes"] - glass["resolved"]) <= 0.05 * glass["resolved"] and
+                                            abs(first["passes"] - first["resolved"]) <= 3)
+            conduction = summary["passes"].get("conduction") or {}
+            ratio = conduction.get("net_to_moved_ratio")
+            checks[f"{step}_conserves_heat"] = ratio is not None and float(ratio) <= 1e-12
+            checks[f"{step}_every_message_arrived"] = (int(conduction.get("passes") or 0) == 3 and
+                                                       conduction.get("cells_missing_messages") == 0)
+            # The later passes read learned summaries whose ranges are measured on finite runs, so a
+            # few may pass them by a hair (3 of 972 000 at 15 s when this case was written).
+            inferences, outside = int(conduction.get("inferences") or 0), conduction.get("out_of_domain")
+            checks[f"{step}_in_measured_domain"] = (conduction.get("domain_measured") is True and inferences > 0 and
+                                                    outside is not None and int(outside) <= 1e-4 * inferences)
+            checks[f"{step}_labelled"] = (conduction.get("measured") is False and
+                                          conduction.get("forced_for") == "validation")
+            validation = summary["passes"].get("validation") or {}
+            checks[f"{step}_scenario_checks_pass"] = bool(validation) and all(validation.values())
+            measured[step] = {"rms_gap_k": round(learned, 3) if same_grid else None,
+                              "one_step_rms_gap_k": round(explicit, 3) if same_grid else None,
+                              "glass_units": glass, "first_glass_tick": first, "net_to_moved_ratio": ratio,
+                              "out_of_domain": outside, "inferences": inferences}
+        ok = all(checks.values())
+        text = ", ".join(f"{step}: {measured[step]['rms_gap_k']} K vs one step {measured[step]['one_step_rms_gap_k']} K"
+                         for step in self.steps)
+        return CaseResult(
+            name=self.name, description=self.description, category=self.category,
+            status="pass" if ok else "fail",
+            summary=f"checks={sum(checks.values())}/{len(checks)} rms gap to resolved conduction {text}",
+            measured={"checks": dict(sorted(checks.items())), **measured},
+            expected={"rms_gap_k": self.limits_k, "closer_than_one_step": ">= 3x", "glass_units": "within 5%",
+                      "first_glass_tick": "within 3", "net_to_moved_ratio": "<= 1e-12",
+                      "out_of_domain": "<= 1e-4 of the inferences"},
+            notes=["Distilled from an illustrative teacher (measured:false): this guards message passing in "
+                   "ctx.interact and the finite-step operator, not glass metrology."])
+
+
 class GlassDomainRoutingMatchesDeclared(ValidationCase):
     """Unnamed domain routing reproduces the scenario's declared material classes."""
 
@@ -7200,6 +7316,7 @@ ALL_CASES: List[ValidationCase] = [
     OperatorReferencePairCase(GLASS_OPERATOR_PAIR),
     GlassSetConductionMatchesPair(),
     GlassConservativeSetConductionMatchesPair(),
+    GlassMessagePassingConductionMatchesResolved(),
     GlassDomainRoutingMatchesDeclared(),
     GlassDomainRoutingAtTransition(),
     GlassDomainLearningUnlabelled(),

@@ -46,9 +46,18 @@ TRECH_PARAMETERS({
                "equal-and-opposite; default); set_network = per-cell DeepSets models over the " +
                "face-neighbour set, distilled from the pair path (reports its net heat error); " +
                "conservative_set = one antisymmetric pair message through ctx.interact (the set " +
-               "operator with a sum readout), equal-and-opposite so it creates no heat.",
-  default: "pair", choices: ["pair", "set_network", "conservative_set"]
+               "operator with a sum readout), equal-and-opposite so it creates no heat; " +
+               "message_passing = learned stages that also see each cell's other neighbours, trained " +
+               "on conduction resolved in many small steps, equal-and-opposite as well.",
+  default: "pair", choices: ["pair", "set_network", "conservative_set", "message_passing"]
 }, {type: "choice"}); },
+"conduction_inner_steps": function() { return Object.assign({}, {
+  label: "Conduction steps per sub-step", group: "Precision", unit: "steps",
+  description: "How many equal explicit steps the pair conduction takes inside each sub-step; the " +
+               "other operators keep the sub-step. 1 = one step (default). 64 is the resolved " +
+               "reference for the finite-step conduction.",
+  default: 1, min: 1, max: 256, step: 1
+}, {type: "number"}); },
 "grouping": function() { return Object.assign({}, {
   label: "Population grouping", group: "Inference",
   description: "domain (default) = the thermal, chemistry and pair-conduction calls name no " +

@@ -133,7 +133,8 @@ same accumulator for ordinary outputs and arbitration corrections. The
 - **Naming convention:** `d_<element field>_dt` → rate contribution to both members (integrated once
   over `dt`); `add_<element field>` → direct increment (neighbourhood sum, no `dt`);
   `d_<pair field>_dt` / `set_<pair field>` → the pair's own persistent state (bond rest length,
-  damage); anything else → intermediate. Members are read as `a_<name>`/`b_<name>`, geometry through
+  damage); `to_a_<x>` + `to_b_<x>` → a message to each member, summed per element and read back by a
+  later stage as `a_<x>`/`b_<x>` (message passing, 2026-12-26); anything else → intermediate. Members are read as `a_<name>`/`b_<name>`, geometry through
   reserved `r`, `dx/dy/dz`, `ux/uy/uz`, `dt`. `set_<element field>` is refused
   (`unappliedFieldOutputs`) — many pairs cannot assign one element one value.
 - **Key symbols:** `PairElementField` (name + caller-declared `PairSymmetry` + bounds + optional
@@ -145,11 +146,20 @@ same accumulator for ordinary outputs and arbitration corrections. The
   (`pairCount`/`linkPairCount`/`neighborPairCount`, `neighborPairsSkipped`, `noPairs` for a
   well-formed request with an empty pair list — exposed as `blockedReason:"no_pairs"` —, `invalidLinks`,
   `duplicateLinks`, `inferenceCount` = pairs × stages, per-stage `PairStageTrace`),
+  `passes` and `messageSums` (`PairMessageSum`: senders, `elementsIncomplete`), per-stage `pass` and
+  `messageOutputs`,
   `PairInteraction::interact`, `PairInteraction::pairKindName` (canonical unordered material
   combination; a stage's `pairKindIndex` binds it to one combination).
+- **Message passing:** when some stage sends messages, `interact` first plans the passes (longest path
+  over "reads a sum of", per-pair slots kept in stage order, rivals of one routed set in one pass),
+  then runs the pair loop once per pass. `PairCarry` keeps each pair's intermediates, pair state,
+  rates and routing/arbitration bookkeeping between passes. A sum is available only when every pair
+  of the element sent a message. Without messages there is one pass and the old arithmetic, bit for
+  bit. `DomainRouter::suspend`/`resume` carry one element's routing decisions across passes.
 - **Tests:** [`tests/test_pair_interaction.cpp`](../../../tests/test_pair_interaction.cpp) (Geant4-free) +
   the `ctx.interact` case in [`tests/test_js_runtime.cpp`](../../../tests/test_js_runtime.cpp).
 - **Common mistakes:** letting the cell map or the cutoff decide accumulation order (sort/enumerate
   by index instead); applying a bond only when it is inside the cutoff (a stretched bond is exactly
-  the interesting case); scaling an `add_` neighbourhood sum by `dt`; reporting one inference per
+  the interesting case); scaling an `add_` neighbourhood sum by `dt`; reading `add_<field>` in the
+  same call (it is applied at the end: a value a later stage must read is a message); reporting one inference per
   call instead of pairs × stages.

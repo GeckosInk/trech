@@ -2883,6 +2883,53 @@ globalThis.TRECH_HOOKS = {onInit() { return {override: {
     failures += 1;
   }
 
+  // ctx.interact message passing: one stage sends a message to each member, the engine sums
+  // them per element, and the other stage reads the sums in a second pass over the pairs. The
+  // stage that reads is named first, so the order cannot come from the names.
+  try {
+    const fs::path send = fixture.path() / "interact_send.json", exchange = fixture.path() / "interact_exchange.json";
+    std::ofstream(send) << R"({"model":"generic_surrogate_v1","input_features":["a_heat","b_heat"],
+      "output_features":["to_a_load","to_b_load"],"layers":[{"weights":[[-1,1],[1,-1]],"bias":[0,0],"activation":"none"}]})";
+    std::ofstream(exchange) << R"({"model":"generic_surrogate_v1","input_features":["a_load","b_load"],
+      "output_features":["d_heat_dt"],"layers":[{"weights":[[-0.1,0.1]],"bias":[0],"activation":"none"}]})";
+    const fs::path file = fixture.path() / "interact_messages.js";
+    std::ofstream(file) << "globalThis.TRECH_CONFIG={run:{nEvents:1,seed:5},determinism:{mode:\"predictive\"},models:["
+        << "{name:\"a_exchange\",scale:\"meso\",operator_role:\"passes\",path:\"" << exchange.generic_string() << "\"},"
+        << "{name:\"b_send\",scale:\"meso\",operator_role:\"passes\",path:\"" << send.generic_string() << "\"}]};\n"
+        << R"JS(globalThis.TRECH_HOOKS={onEventEnd(ctx){
+  const heat=[10,4,100];
+  const r=ctx.interact({dt:0.1,cutoff:1.5,fields:[{name:"heat",symmetry:"antisymmetric"}],state:{heat},
+    positions:{x:[0,1,2],y:[0,0,0],z:[0,0,0]},operator_role:"passes"});
+  ctx.emit("messages",{passes:r.passes,sums:r.messageSums,inferences:r.inferenceCount,
+    order:r.trace.map(t=>t.model+":"+t.pass+":"+t.messageOutputs.join("+")),
+    heat:heat.map(v=>Math.round(v*1000)/1000)});
+}};
+)JS";
+    trech::JsRuntime js;
+    (void)js.evalExperimentAndGetConfigJson(file.string());
+    trech::HookRuntimeContext context{};
+    context.determinismMode = "predictive";
+    const auto report = js.dispatchHook("onEventEnd", context, nullptr, false);
+    const auto emits = js.takeEmittedRecords();
+    // Loads -6, 102, -96; the exchanges 0.1*(108) and 0.1*(-198) act over dt 0.1.
+    failures += expect(report.predictCount == 4 && emits.size() == 1, "Expected 2 pairs x 2 stages for message passing.");
+    if (!emits.empty()) {
+      const auto payload = nlohmann::json::parse(emits[0].payloadJson);
+      failures += expect(payload.at("passes") == 2 && payload.at("sums").size() == 1 &&
+                             payload.at("sums")[0].at("name") == "load" &&
+                             payload.at("sums")[0].at("elementsIncomplete") == 0 &&
+                             payload.at("sums")[0].at("senders")[0] == "b_send",
+                         "Expected the report to name the message sum, its sender and the passes.");
+      failures += expect(payload.at("order") == nlohmann::json::array({"a_exchange:1:", "b_send:0:load"}),
+                         "Expected each traced stage to carry its pass and messages.");
+      failures += expect(payload.at("heat") == nlohmann::json::array({11.08, 0.94, 101.98}),
+                         "Expected the second pass to exchange from both members' summed messages.");
+    }
+  } catch (const std::exception& ex) {
+    std::cerr << "JS ctx.interact message error: " << ex.what() << "\n";
+    failures += 1;
+  }
+
   const auto normalFile = fixture.path() / "normal_rng.js";
   {
     std::ofstream out(normalFile);

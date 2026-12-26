@@ -166,6 +166,66 @@ the readout: a sum of pair messages cannot express a response that is not pairwi
 Here the teacher is pairwise additive, so nothing is lost. Like the per-cell set path, the message
 still reads each cell's declared material.
 
+#### Message passing between elements
+
+*Landed 2026-12-26.* The teacher above is pairwise additive only for an instant. Over a *finite*
+step it is not: while heat crosses a face, both cells also trade heat with their other neighbours,
+and those with theirs. The furnace takes one explicit step, which assumes all rates stay as they
+were at the start of the step. At 60 s and 1535 K that is wrong by 31 K rms per step.
+
+An operator that is right for the whole step must see further than its pair. `ctx.interact` lets
+it, by [passing messages](../engine/scenario_hooks.md#ctxinteract). `glass_from_sand` with
+`conduction_source: "message_passing"` runs three small networks from
+`data/glass_furnace_conduction_passes/`:
+
+| Pass | Model | Reads | Writes |
+| --- | --- | --- | --- |
+| 1 | `send_1` | both cells' temperature, melt and glass fraction, and `dt` | a message to each cell |
+| 2 | `send_2` | the same, plus what each cell received in pass 1 | a second message to each cell |
+| 3 | `exchange` | the same, plus everything received | the heat rate across the face |
+
+Every message is linear in the temperatures, so the operator scales as conduction must. The last
+stage is antisymmetric, as in the conservative set operator, so the net heat stays at rounding
+(8 × 10⁻¹⁸ of the heat moved). No stage reads a declared material.
+
+[`build_glass_message_passing_conduction.py`](../../tools/torch/build_glass_message_passing_conduction.py)
+trains it on furnace runs whose pair conduction is resolved in many small steps (`conduction_inner_steps`).
+Whole runs are split: 13 to train, 3 to choose, 9 to set the error bar, 5 sealed for the test. The
+number of sums is chosen from data: the fewest within 10% of the best validation loss. Without a sum
+the loss is 0.027; one, two and three sums give 0.00066, 0.00037 and 0.00050, so two were kept.
+Rms error per step on the sealed runs, against the exact solution of the pair law:
+
+| Sealed run | one explicit step | 4 steps | 16 steps | pair only (0 sums) | **2 sums** |
+| --- | --- | --- | --- | --- | --- |
+| 1795 K, 15 s | 1.30 K | 0.26 K | 0.05 K | 0.70 K | **0.23 K** |
+| 1635 K, 20 s | 2.19 K | 0.41 K | 0.08 K | 1.01 K | **0.23 K** |
+| 1715 K, 30 s, 7 cells per side | 5.02 K | 0.84 K | 0.18 K | 2.58 K | **0.61 K** |
+| 1535 K, 60 s | 31.4 K | 3.2 K | 0.71 K | 9.3 K | **1.10 K** |
+| 1870 K, 60 s, 8 cells per side (size not trained on) | 49.0 K | 5.1 K | 1.1 K | 16.5 K | **4.4 K** |
+
+The carried 90% error bar covers 96.2% of the 192,300 test faces. Over whole furnace runs at two
+temperatures outside every split, rms distance of all cell temperatures from the resolved run:
+
+| Furnace | step | one explicit step | **message passing** |
+| --- | --- | --- | --- |
+| 1750 K (default) | 15 s | 9.4 K | **1.5 K** |
+| 1750 K | 60 s | 43.8 K | **3.8 K** |
+| 1605 K | 15 s | 35.0 K | **0.9 K** |
+| 1605 K | 60 s | 49.1 K | **2.0 K** |
+
+About 0.7 K of the 1750 K, 15 s gap is the chemistry's random draws: two resolved runs with 48 and
+64 small steps differ by that much. Validation case
+`glass_message_passing_conduction_matches_resolved` checks the 1750 K rows.
+
+**What it does not show.** This teacher is an illustrative linear pair law of two weights. For such
+a law, small explicit steps are the better tool: 16 of them cost the same computer time as the
+learned operator (3.0 s per furnace run each) and are more accurate. The operator is worth its cost
+when the pair law itself is expensive, which no scenario has yet. It is therefore opt-in and labelled
+`forced_for: "validation"`. The choice of two sums is also weak: it was made on three validation
+runs, before the sealed ones were read, and on the sealed runs one sum does better on four of the
+five and three sums on all five (2.6 K instead of 4.4 K on the largest lattice). The largest errors
+of a single cell are 30 K (1715 K run) and 37 K (1870 K run).
+
 **Recursive group lifting.** A v3 model with a `group_lift` block is a level of a population
 hierarchy: `ctx.lift` runs it on every group's members and makes each group an element of the next
 level. `trech-train-hierarchy` ([`hierarchy.py`](../../tools/torch/trech_torch/hierarchy.py)) trains

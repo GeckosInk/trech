@@ -4387,6 +4387,9 @@ static JSValue jsHookReact(JSContext* ctx, JSValueConst /*this_val*/, int argc,
 // A stage output `d_<field>_dt` is a rate contribution to both members
 // (integrated once over dt), `add_<field>` a direct increment (a neighbourhood
 // sum), `d_<pair field>_dt` / `set_<pair field>` drive the pair's own state,
+// `to_a_<x>` with `to_b_<x>` sends a message to each member: the engine sums
+// what every member receives and a later stage reads the sums as `a_<x>`/`b_<x>`
+// (message passing: the call then runs in passes, one per neighbour shell), and
 // anything else is an intermediate a higher-scale stage consumes.  The member
 // facts are read as `a_<name>`/`b_<name>` and the geometry through the reserved
 // `r`, `dx/dy/dz`, `ux/uy/uz` and `dt`.  Whether a field is equal-and-opposite
@@ -5037,6 +5040,21 @@ static JSValue jsHookInteract(JSContext* ctx, JSValueConst /*this_val*/,
                       JS_NewInt64(ctx, static_cast<std::int64_t>(run.limitedExchanges)));
     JS_SetPropertyStr(ctx, result, "minLimitFactor", JS_NewFloat64(ctx, run.minLimitFactor));
   }
+  // Additive: present only when some stage sent per-member messages.
+  if (!run.messageSums.empty()) {
+    JS_SetPropertyStr(ctx, result, "passes", JS_NewInt64(ctx, static_cast<std::int64_t>(run.passes)));
+    JSValue sums = JS_NewArray(ctx);
+    for (std::size_t i = 0; i < run.messageSums.size(); ++i) {
+      const auto& sum = run.messageSums[i];
+      JSValue item = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, item, "name", JS_NewString(ctx, sum.name.c_str()));
+      JS_SetPropertyStr(ctx, item, "senders", newStringArray(ctx, sum.senders));
+      JS_SetPropertyStr(ctx, item, "elementsIncomplete",
+                        JS_NewInt64(ctx, static_cast<std::int64_t>(sum.elementsIncomplete)));
+      JS_SetPropertyUint32(ctx, sums, static_cast<uint32_t>(i), item);
+    }
+    JS_SetPropertyStr(ctx, result, "messageSums", sums);
+  }
   JS_SetPropertyStr(ctx, result, "stagesRun", JS_NewInt32(ctx, run.stagesRun));
   JS_SetPropertyStr(ctx, result, "stagesExtrapolating",
                     JS_NewInt32(ctx, run.stagesExtrapolating));
@@ -5101,6 +5119,10 @@ static JSValue jsHookInteract(JSContext* ctx, JSValueConst /*this_val*/,
                       newStringArray(ctx, stage.intermediateOutputs));
     JS_SetPropertyStr(ctx, item, "unappliedFieldOutputs",
                       newStringArray(ctx, stage.unappliedFieldOutputs));
+    if (!run.messageSums.empty()) {
+      JS_SetPropertyStr(ctx, item, "messageOutputs", newStringArray(ctx, stage.messageOutputs));
+      JS_SetPropertyStr(ctx, item, "pass", JS_NewInt64(ctx, static_cast<std::int64_t>(stage.pass)));
+    }
     // Which material combination this stage served, and how many pairs of it
     // were actually evaluated.
     JS_SetPropertyStr(ctx, item, "pairKind",

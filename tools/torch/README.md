@@ -183,6 +183,13 @@ as a plain MLP (layers doubled, last layer subtracting) for `ctx.interact`, and 
 `conduction_pair_message.json` plus `conservative_build_record.json`. It also grades the message
 pair by pair against the teacher maps on held-out runs. The full-batch fit takes about 10 minutes
 on a laptop CPU.
+`build_glass_message_passing_conduction.py` trains conduction over a long step as three pair stages
+that pass messages (`ctx.interact`). It makes its own furnace runs, compares 0 to 3 message sums and
+writes the chosen stages to `data/glass_furnace_conduction_passes/`
+([method and results](../../docs/inference/ml_models.md#message-passing-between-elements)):
+`PYTHONPATH=tools/torch build/render-venv/bin/python
+tools/torch/build_glass_message_passing_conduction.py`, about 10 minutes. `--out DIR` tries a
+build without touching the committed models.
 
 **Error bars on separate runs.** `--calibration-runs DIR...` (disjoint from `--runs` and
 `--validation-runs`) set the carried `prediction_interval` at `--interval-coverage` (default

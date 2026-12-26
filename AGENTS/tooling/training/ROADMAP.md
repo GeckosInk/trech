@@ -19,7 +19,8 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Fresh-run recheck recipes for the particle observer (strict serial Geant4 harvests) and the spectrum models. ([detail](#ml-model-validation-2026-11-11))
 - **P2** · R2 · Register other loader formats in the trech-ml store (logistic stratifier, optics ridge, operator manifests). ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R3 · Migrate scenarios that hand-write `models[]` paths onto definitions + `modelEntry` with committed fallbacks. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
-- **P2** · R3 · Next set-network users: efflux/foam parcel operators, an MPNN where neighbour-of-neighbour structure matters, a conservative set operator through `ctx.interact`. The conservative operator landed 2026-12-08 (`glass_from_sand` `conduction_source=conservative_set`: one antisymmetric pair message, net heat 5.4e-17 of the heat moved). Still open: the efflux/foam parcel operators, an MPNN, and a conservative message whose inputs carry the members' neighbour sets (it reads only the pair today, so its readout is pairwise additive). ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
+- **P2** · R3 · Next set-network users: efflux/foam parcel operators, an MPNN where neighbour-of-neighbour structure matters, a conservative set operator through `ctx.interact`. The conservative operator landed 2026-12-08 (`glass_from_sand` `conduction_source=conservative_set`: one antisymmetric pair message, net heat 5.4e-17 of the heat moved). Message passing landed 2026-12-26 for the furnace's conduction over long steps (`conduction_source=message_passing`: `ctx.interact` stages that send, sum and read messages, with a conservative last stage). Still open: the efflux/foam parcel operators, on set networks or on message passing. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
+- **P3** · R2 · Message-passing conduction off its training range: 4.4 K rms per 60 s step on an 8-cell lattice (trained on 5–7), single cells off by 30 and 37 K on sealed runs, and 24 K rms on random 60 K cell noise at 60 s. The kept depth (two sums) came from three validation runs; on the sealed runs three sums do better on all five and one sum on four. Add larger lattices and rougher states to training, and choose the depth on more runs. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P3** · R2 · Basis output head beyond the CLI (landed 2026-12-05 in `trech-train-surrogate --basis-terms`): the JS `TRECH_ML.defineModel` `structure` cannot declare one, architecture searches never propose one, and there is no TorchScript twin (the C++ loader refuses a basis head on a module). Add a `structure.basis` spelling with its definition hash, let searches try term sets, and choose terms from data (for example inputs the target is measured linear in) rather than by the trainer's caller. ([detail](../../../docs/inference/ml_models.md#basis-output-head-linear-in-chosen-inputs))
 - **P3** · R2 · Usage of committed checkpoint copies outside any store is journalled only when `TRECH_MODEL_STORE` is set. ([detail](#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R2 · Particle-observer coverage holes and physical uncertainty calibration. (owned by the [engine/inference queue](../../engine/inference/ROADMAP.md#priority-queue))
@@ -121,8 +122,21 @@ dated record below, and queue its residuals in the same change.
     0.98 K). Net heat is 5.4e-17 of the heat moved (set path: 2.9e-3). Validation case
     `glass_conservative_set_conduction_matches_pair` 18/18 (suite run
     `out_glass_from_sand_conservative_set`).
-  - [ ] Residual: the message reads only its pair, so it cannot learn a response that is not
-    pairwise additive (an MPNN message over the members' neighbour sets would). It still names
+  - [x] (2026-12-26) Message passing: `ctx.interact` stages send each member a message
+    (`to_a_<x>`/`to_b_<x>`), the engine sums them per element, and a later stage reads the sums in
+    the next pass over the pairs. First user `glass_from_sand` `conduction_source=message_passing`
+    (`send_1`, `send_2`, `exchange`; `tools/torch/build_glass_message_passing_conduction.py`,
+    `data/glass_furnace_conduction_passes/build_record.json`), trained on pair conduction resolved
+    in many small steps. Validation loss with 0/1/2/3 sums: 0.0270 / 0.00066 / 0.00037 / 0.00050.
+    Sealed runs, rms per step, one explicit step against two sums: 1.30/0.23 K (15 s), 2.19/0.23
+    (20 s), 5.02/0.61 (30 s), 31.4/1.10 (60 s), 49.0/4.4 (60 s, untrained 8-cell lattice); face
+    rate R² 0.9988; the 90% interval covers 96.2%. Whole runs at the unused 1750 K: 1.5 K rms from
+    the resolved run at 15 s and 3.8 K at 60 s (one step: 9.4 and 43.8 K); net heat 8e-18 of the
+    heat moved. Case `glass_message_passing_conduction_matches_resolved` (20/20), CTest
+    `trech_message_passing_conduction`. For this two-weight law 16 explicit steps cost the same
+    (3.0 s a run) and are more accurate, so it stays opt-in and `forced_for: "validation"`.
+  - [ ] Residual of the conservative set message: it reads only its pair (message passing above
+    lifts that limit with other models). It still names
     cell materials (one-hot aux), like the set path. The full-batch fit takes about 10 min on CPU.
 - [x] Engine-side usage recording (2026-12-04). After each successful run the engine appends a
   `trech_model_usage_v1` line to `<store>/usage.jsonl` for every store holding a loaded model

@@ -63,8 +63,33 @@ class GenericSurrogate;
 //   * `d_p_dt`  -> a rate on the PAIR's own state, integrated over dt.
 //   * `set_p`   -> an assignment on the pair's own state, visible to
 //                  higher-scale stages within the same call.
+//   * `to_a_x` with `to_b_x` -> a MESSAGE to each member (2026-12-26): the
+//                  engine sums the messages every member receives over all its
+//                  pairs, and a later stage reads the two sums as `a_x`/`b_x`
+//                  (message passing, below).
 //   * anything else -> an INTERMEDIATE merged into the per-pair context for
 //                  higher-scale stages, exactly like a cascade stage output.
+//
+// Message passing. A pair law reads its own two members, so what it returns is
+// a sum of independent pair terms; a response that also depends on the members'
+// OTHER neighbours needs those neighbours' facts. A stage may therefore send a
+// message to each member, and any stage of the same or a higher band may read
+// the per-member sums. The engine then runs the stages in passes: a pass visits
+// every pair, and a stage runs only once every sum it reads is finished. Each
+// further pass reaches one neighbour shell further out. The last stage usually
+// writes an antisymmetric field, so the exchange stays equal and opposite
+// however far its inputs looked. The order of the passes follows from who reads
+// what, never from model names. Rules, all reported rather than guessed around:
+//   * a member's sum needs a message from EVERY pair it takes part in; when some
+//     pair could not send one (no model covers it, an input is missing) the
+//     member's sum is not available and stages reading it skip that pair
+//     (`messageSums[].elementsIncomplete`, `missingInputs`);
+//   * a sum cannot be read by a stage of a lower band than one of its senders,
+//     nor by a stage its senders depend on: that input counts as missing;
+//   * a message needs both directions, and a name that is not already a declared
+//     field or aux fact; otherwise it is an `unappliedFieldOutputs` entry.
+// Calls whose stages send no message run in a single pass, exactly as before.
+//
 // Each member's own facts are read with the reserved `a_`/`b_` prefixes
 // (`a_temperature_k`, `b_mass`); `lo_`/`hi_` give the smaller and larger of the
 // two members' values (`lo_melt_fraction`), facts of the unordered pair that do
@@ -175,6 +200,8 @@ struct PairStageTrace {
   std::vector<std::string> ratedPairFields;         // `d_p_dt`  -> pair state
   std::vector<std::string> assignedPairFields;      // `set_p`   -> pair state
   std::vector<std::string> intermediateOutputs;
+  std::vector<std::string> messageOutputs;  // x of `to_a_x`/`to_b_x`, summed per member
+  std::size_t pass = 0;                     // the pass this stage ran in (0 first)
   // Outputs that follow a field-directed pattern for a field the caller never
   // declared (including `set_<element field>`, which a many-to-one pair sum
   // cannot apply meaningfully).  They still enter the per-pair context under
@@ -209,6 +236,13 @@ struct PairStageTrace {
   bool jointMeasured = false;
   std::size_t pairsJointStarved = 0;
   double maxJointDistance = 0.0;
+};
+
+// One per-member message sum (`to_a_x`/`to_b_x`) of a call.
+struct PairMessageSum {
+  std::string name;
+  std::vector<std::string> senders;     // stages that send it, execution order
+  std::size_t elementsIncomplete = 0;   // members missing a message from some pair
 };
 
 // The caller's request.  `state`/`aux` are element-major dense blocks
@@ -318,6 +352,10 @@ struct PairInteractionResult {
   std::size_t starvedInferenceCount = 0;
   std::size_t scaleMismatchedInferenceCount = 0;
   std::vector<PairStageTrace> stages;  // executed (ascending-scale) order
+  // Message passing: passes over the pair list (1 when no stage reads a sum) and
+  // the sums the stages exchanged.
+  std::size_t passes = 1;
+  std::vector<PairMessageSum> messageSums;
   // Routing only: unnamed groups per canonical pair (`elementGroup[pair]`)
   // and that pair list, so a caller can map groups back to members.
   DomainRouting routing;
@@ -345,6 +383,9 @@ class PairInteraction {
   static std::string rateOutputName(const std::string& field);       // d_f_dt
   static std::string incrementOutputName(const std::string& field);  // add_f
   static std::string assignOutputName(const std::string& field);     // set_f
+  // Message to one member: messageOutputName(0, "load") == "to_a_load"; its
+  // per-member sum is read back as memberInputName(0, "load") == "a_load".
+  static std::string messageOutputName(int member, const std::string& name);
   // Member-qualified input name: memberInputName(0, "mass") == "a_mass".
   static std::string memberInputName(int member, const std::string& name);
   // Ordered member fact of the UNORDERED pair: boundInputName(false, "mass") == "lo_mass"

@@ -30,12 +30,13 @@ enum class OutputKind {
   kElementIncrement,  // add_<element field>  -> direct increment on both
   kPairRate,          // d_<pair field>_dt    -> rate on the pair's own state
   kPairAssign,        // set_<pair field>     -> assignment on the pair's state
+  kMessage,           // to_a_<x> / to_b_<x>  -> one member's message sum
   kIntermediate       // anything else        -> per-pair context only
 };
 
 struct OutputTarget {
   OutputKind kind = OutputKind::kIntermediate;
-  std::size_t index = 0;  // element/pair field index, or working slot
+  std::size_t index = 0;  // element/pair field index, working slot, or 2 * sum + member
 };
 
 struct PlannedStage {
@@ -43,6 +44,14 @@ struct PlannedStage {
   std::size_t traceIndex = 0;
   std::vector<InputSource> inputs;
   std::vector<OutputTarget> outputs;
+  std::size_t pass = 0;
+};
+
+// One per-member message sum: who sends it, and after which pass it is final.
+struct MessageSum {
+  std::string name;
+  std::vector<std::size_t> senders;  // planned indices
+  std::size_t lastSenderPass = 0;
 };
 
 // One pair to evaluate.  `link` is the index into the caller's declared link
@@ -108,6 +117,10 @@ std::string PairInteraction::incrementOutputName(const std::string& field) {
 
 std::string PairInteraction::assignOutputName(const std::string& field) {
   return "set_" + field;
+}
+
+std::string PairInteraction::messageOutputName(int member, const std::string& name) {
+  return (member == 0 ? "to_a_" : "to_b_") + name;
 }
 
 std::string PairInteraction::boundInputName(bool upper, const std::string& name) {
@@ -373,6 +386,30 @@ PairInteractionResult PairInteraction::interact(
     slotOf.emplace(boundInputName(true, request.auxNames[a]), boundBase + 2 * fieldCount + auxCount + a);
   }
 
+  // Per-member message sums: `to_a_x` with `to_b_x` from one model, read back as
+  // `a_x`/`b_x`. Two slots each, never seeded by shared context: a sum is only
+  // what this call's pairs sent. A name that is already a member fact is refused
+  // (the outputs then stay unapplied intermediates).
+  std::vector<MessageSum> sums;
+  std::unordered_map<std::string, std::size_t> sumOf;
+  for (const PairStage* stage : ordered) {
+    if (!stage->model || !stage->model->loaded()) continue;
+    const std::vector<std::string>& outputs = stage->model->outputNames();
+    for (const std::string& out : outputs) {
+      if (out.rfind("to_a_", 0) != 0 || out.size() == 5) continue;
+      const std::string name = out.substr(5);
+      if (std::find(outputs.begin(), outputs.end(), messageOutputName(1, name)) == outputs.end()) continue;
+      if (sumOf.count(name)) continue;
+      if (slotOf.count(memberInputName(0, name)) || slotOf.count(memberInputName(1, name))) continue;
+      slotOf.emplace(memberInputName(0, name), workingSize++);
+      slotOf.emplace(memberInputName(1, name), workingSize++);
+      sumOf.emplace(name, sums.size());
+      sums.push_back({name, {}, 0});
+    }
+  }
+  const std::size_t sumBase = factEnd;
+  const std::size_t sumEnd = workingSize;
+
   // ---- plan every stage, registering intermediates as they appear ---------
   std::vector<PlannedStage> planned;
   planned.reserve(ordered.size());
@@ -452,6 +489,21 @@ PairInteractionResult PairInteraction::interact(
           applied = true;
         }
       }
+      if (!applied && !sums.empty() && out.size() > 5 &&
+          (out.rfind("to_a_", 0) == 0 || out.rfind("to_b_", 0) == 0)) {
+        const auto sum = sumOf.find(out.substr(5));
+        const std::string partner = messageOutputName(out[3] == 'a' ? 1 : 0, out.substr(5));
+        if (sum != sumOf.end() &&
+            std::find(outputNames.begin(), outputNames.end(), partner) != outputNames.end()) {
+          target.kind = OutputKind::kMessage;
+          target.index = 2 * sum->second + (out[3] == 'a' ? 0 : 1);
+          if (out[3] == 'a') {
+            trace.messageOutputs.push_back(sum->first);
+            sums[sum->second].senders.push_back(planned.size());
+          }
+          applied = true;
+        }
+      }
       if (!applied) {
         // An intermediate: it gets a working slot under its literal name so
         // higher-scale stages consume it like a cascade stage output.
@@ -470,6 +522,7 @@ PairInteractionResult PairInteraction::interact(
         unapplied = unapplied || (out.rfind("d_", 0) == 0 && out.size() > 5 &&
                                   out.compare(out.size() - 3, 3, "_dt") == 0);
         unapplied = unapplied || (out.rfind("set_", 0) == 0 && out.size() > 4);
+        unapplied = unapplied || ((out.rfind("to_a_", 0) == 0 || out.rfind("to_b_", 0) == 0) && out.size() > 5);
         if (unapplied) {
           trace.unappliedFieldOutputs.push_back(out);
         }
@@ -528,7 +581,7 @@ PairInteractionResult PairInteraction::interact(
   std::fill(initialAvailable.begin(),
             initialAvailable.begin() + factEnd, 1);
   for (const auto& [name, slot] : slotOf) {
-    if (slot < factEnd) continue;
+    if (slot < sumEnd) continue;
     const auto fact = request.shared.find(name);
     if (fact != request.shared.end()) {
       initialWorking[slot] = fact->second;
@@ -574,6 +627,116 @@ PairInteractionResult PairInteraction::interact(
     router.plan(routed, pairs.size());
   }
   const bool routing = router.active();
+
+  // ---- message passing: which pass each stage runs in ---------------------
+  // A stage that reads a sum runs in a later pass than every stage that sends
+  // it; stages that share an intermediate or a pair field keep their order; the
+  // rivals of one routed set are decided together, so they share a pass.
+  std::size_t passCount = 1;
+  if (!sums.empty()) {
+    const std::size_t n = planned.size();
+    std::vector<std::vector<std::size_t>> readsOf(n);  // sums per stage
+    std::vector<unsigned char> sends(n * sums.size(), 0);
+    for (std::size_t m = 0; m < sums.size(); ++m)
+      for (std::size_t p : sums[m].senders) sends[p * sums.size() + m] = 1;
+    for (std::size_t p = 0; p < n; ++p) {
+      for (const InputSource& src : planned[p].inputs) {
+        if (src.constant || src.slot < sumBase || src.slot >= sumEnd) continue;
+        const std::size_t m = (src.slot - sumBase) / 2;
+        if (std::find(readsOf[p].begin(), readsOf[p].end(), m) == readsOf[p].end()) readsOf[p].push_back(m);
+      }
+    }
+    // Plain order: the later of two stages that touch one per-pair slot (at
+    // least one writing it) must not run in an earlier pass.
+    std::vector<unsigned char> after(n * n, 0);  // after[p*n+q]: q not before p
+    auto touches = [&](std::size_t p, std::size_t slot, bool write) {
+      if (write) {
+        for (const OutputTarget& out : planned[p].outputs)
+          if ((out.kind == OutputKind::kIntermediate || out.kind == OutputKind::kPairAssign) && out.index == slot) return true;
+        return false;
+      }
+      for (const InputSource& src : planned[p].inputs)
+        if (!src.constant && src.slot == slot) return true;
+      return false;
+    };
+    for (std::size_t p = 0; p < n; ++p) {
+      for (std::size_t q = p + 1; q < n; ++q) {
+        bool ordered2 = false;
+        for (std::size_t s = 0; s < workingSize && !ordered2; ++s) {
+          if (s >= pairFieldCount && s < sumEnd) { s = sumEnd - 1; continue; }
+          const bool pw = touches(p, s, true), qw = touches(q, s, true);
+          ordered2 = (pw && (qw || touches(q, s, false))) || (qw && touches(p, s, false));
+        }
+        if (ordered2) after[p * n + q] = 1;
+        if (routing && router.setOf(p) != DomainRouter::kNoSet && router.setOf(p) == router.setOf(q))
+          after[p * n + q] = after[q * n + p] = 1;
+      }
+    }
+    // What each stage leads to, through order and through sums. A sum whose
+    // sender depends on its reader, or sits in a higher band, cannot be read.
+    std::vector<unsigned char> leads = after;
+    for (std::size_t r = 0; r < n; ++r)
+      for (std::size_t m : readsOf[r])
+        for (std::size_t p : sums[m].senders) leads[p * n + r] = 1;
+    for (std::size_t k = 0; k < n; ++k)
+      for (std::size_t i = 0; i < n; ++i)
+        if (leads[i * n + k])
+          for (std::size_t j = 0; j < n; ++j) leads[i * n + j] |= leads[k * n + j];
+    for (std::size_t r = 0; r < n; ++r) {
+      std::vector<std::size_t>& reads = readsOf[r];
+      for (std::size_t i = 0; i < reads.size();) {
+        const MessageSum& sum = sums[reads[i]];
+        bool readable = true;
+        for (std::size_t p : sum.senders) {
+          readable = readable && p != r && !leads[r * n + p] &&
+                     static_cast<int>(planned[p].stage->scale) <= static_cast<int>(planned[r].stage->scale);
+        }
+        if (readable) { ++i; continue; }
+        for (InputSource& src : planned[r].inputs) {
+          if (!src.constant && src.slot >= sumBase && src.slot < sumEnd && (src.slot - sumBase) / 2 == reads[i])
+            src.available = false;
+        }
+        reads.erase(reads.begin() + static_cast<std::ptrdiff_t>(i));
+      }
+    }
+    // Longest path over the remaining (acyclic) dependencies.
+    for (std::size_t round = 0, changed = 1; changed != 0 && round <= n; ++round) {
+      changed = 0;
+      for (std::size_t r = 0; r < n; ++r) {
+        std::size_t pass = planned[r].pass;
+        for (std::size_t m : readsOf[r])
+          for (std::size_t p : sums[m].senders) pass = std::max(pass, planned[p].pass + 1);
+        for (std::size_t p = 0; p < n; ++p)
+          if (after[p * n + r]) pass = std::max(pass, planned[p].pass);
+        if (pass != planned[r].pass) { planned[r].pass = pass; changed = 1; }
+      }
+    }
+    for (std::size_t p = 0; p < n; ++p) {
+      passCount = std::max(passCount, planned[p].pass + 1);
+      result.stages[planned[p].traceIndex].pass = planned[p].pass;
+    }
+    for (MessageSum& sum : sums)
+      for (std::size_t p : sum.senders) sum.lastSenderPass = std::max(sum.lastSenderPass, planned[p].pass);
+  }
+  result.passes = passCount;
+  const std::size_t sumCount = sums.size();
+  std::vector<double> sumValue(elementCount * sumCount, 0.0);
+  std::vector<unsigned char> sumIncomplete(elementCount * sumCount, 0);
+  std::vector<unsigned char> sumSent(pairs.size() * sumCount, 0);
+  // What a pair carries from one pass to the next: its own state, the
+  // intermediates, its rates, and the routing and arbitration bookkeeping.
+  // Allocated only when there is a next pass.
+  struct PairCarry {
+    std::vector<double> values;
+    std::vector<unsigned char> available;
+    std::vector<double> rates;
+    bool touched = false;
+    DomainRouter::ElementState routed;
+    std::vector<unsigned char> stageRan;
+    std::vector<double> stageExtrapolation;
+    std::vector<std::vector<double>> stageY;
+  };
+  std::vector<PairCarry> carry(passCount > 1 ? pairs.size() : 0);
   auto fillInputs = [&](std::size_t q, std::vector<double>& out) {
     const PlannedStage& plan = planned[q];
     out.resize(plan.inputs.size());
@@ -690,6 +853,7 @@ PairInteractionResult PairInteraction::interact(
   std::vector<double> linkRates(request.links.size() * pairFieldCount, 0.0);
   std::vector<unsigned char> linkTouched(request.links.size(), 0);
 
+  for (std::size_t pass = 0; pass < passCount; ++pass) {
   for (std::size_t pairIndex = 0; pairIndex < pairs.size(); ++pairIndex) {
     const PairEntry& pair = pairs[pairIndex];
     std::size_t pairKind = kAnyElementKind;
@@ -763,11 +927,38 @@ PairInteractionResult PairInteraction::interact(
       working[boundBase + 2 * fieldCount + auxCount + a] = std::max(va, vb);
     }
 
-    if (routing) router.beginElement();
-    if (arbitrating) std::fill(stageRan.begin(), stageRan.end(), 0);
     bool touched = false;
+    if (pass == 0) {
+      if (routing) router.beginElement();
+      if (arbitrating) std::fill(stageRan.begin(), stageRan.end(), 0);
+    } else {
+      PairCarry& kept = carry[pairIndex];
+      std::copy_n(kept.values.begin(), pairFieldCount, working.begin());
+      std::copy_n(kept.available.begin(), pairFieldCount, available.begin());
+      std::copy(kept.values.begin() + static_cast<std::ptrdiff_t>(pairFieldCount), kept.values.end(),
+                working.begin() + static_cast<std::ptrdiff_t>(sumEnd));
+      std::copy(kept.available.begin() + static_cast<std::ptrdiff_t>(pairFieldCount), kept.available.end(),
+                available.begin() + static_cast<std::ptrdiff_t>(sumEnd));
+      pairRates = kept.rates;
+      touched = kept.touched;
+      if (routing) router.resume(kept.routed);
+      if (arbitrating) {
+        stageRan.swap(kept.stageRan);
+        stageExtrapolation.swap(kept.stageExtrapolation);
+        stageY.swap(kept.stageY);
+      }
+    }
+    for (std::size_t m = 0; m < sumCount; ++m) {
+      if (sums[m].lastSenderPass >= pass) continue;  // still being collected
+      const std::size_t ia = pair.a * sumCount + m, ib = pair.b * sumCount + m;
+      working[sumBase + 2 * m] = sumValue[ia];
+      working[sumBase + 2 * m + 1] = sumValue[ib];
+      available[sumBase + 2 * m] = sumIncomplete[ia] == 0;
+      available[sumBase + 2 * m + 1] = sumIncomplete[ib] == 0;
+    }
     for (std::size_t pi = 0; pi < planned.size(); ++pi) {
       const PlannedStage& plan = planned[pi];
+      if (plan.pass != pass) continue;
       if (plan.stage->pairKindIndex != kAnyElementKind &&
           plan.stage->pairKindIndex != pairKind) {
         continue;  // another material combination's interaction
@@ -853,6 +1044,12 @@ PairInteractionResult PairInteraction::interact(
             working[target.index] = value;
             available[target.index] = 1;
             break;
+          case OutputKind::kMessage: {
+            const std::size_t m = target.index / 2;
+            sumValue[(target.index % 2 == 0 ? pair.a : pair.b) * sumCount + m] += value;
+            sumSent[pairIndex * sumCount + m] = 1;
+            break;
+          }
         }
       }
       if (arbitrating) {
@@ -868,6 +1065,22 @@ PairInteractionResult PairInteraction::interact(
       touched = true;
       ++trace.pairsMatched;
       ++result.inferenceCount;
+    }
+    if (pass + 1 < passCount) {
+      PairCarry& kept = carry[pairIndex];
+      kept.values.assign(working.begin(), working.begin() + static_cast<std::ptrdiff_t>(pairFieldCount));
+      kept.values.insert(kept.values.end(), working.begin() + static_cast<std::ptrdiff_t>(sumEnd), working.end());
+      kept.available.assign(available.begin(), available.begin() + static_cast<std::ptrdiff_t>(pairFieldCount));
+      kept.available.insert(kept.available.end(), available.begin() + static_cast<std::ptrdiff_t>(sumEnd), available.end());
+      kept.rates = pairRates;
+      kept.touched = touched;
+      if (routing) kept.routed = router.suspend();
+      if (arbitrating) {
+        kept.stageRan = stageRan;
+        kept.stageExtrapolation = stageExtrapolation;
+        kept.stageY = stageY;
+      }
+      continue;
     }
     if (routing) router.endElement(pairIndex);
 
@@ -914,6 +1127,24 @@ PairInteractionResult PairInteraction::interact(
       rc.totals.insert(rc.totals.end(), total.begin(), total.end());
       for (const std::string& name : setFeatures[sIdx]) rc.features.push_back(contextValue(name));
     }
+  }
+    // A sum is final after its last sender's pass. A pair that sent nothing
+    // leaves both of its members' sums incomplete.
+    for (std::size_t m = 0; m < sumCount; ++m) {
+      if (sums[m].lastSenderPass != pass) continue;
+      for (std::size_t p = 0; p < pairs.size(); ++p) {
+        if (sumSent[p * sumCount + m]) continue;
+        sumIncomplete[pairs[p].a * sumCount + m] = 1;
+        sumIncomplete[pairs[p].b * sumCount + m] = 1;
+      }
+    }
+  }  // passes
+  for (std::size_t m = 0; m < sumCount; ++m) {
+    PairMessageSum sum;
+    sum.name = sums[m].name;
+    for (std::size_t p : sums[m].senders) sum.senders.push_back(planned[p].stage->name);
+    for (std::size_t e = 0; e < elementCount; ++e) sum.elementsIncomplete += sumIncomplete[e * sumCount + m];
+    result.messageSums.push_back(std::move(sum));
   }
 
   // ---- arbitration: a chosen candidate replaces the pair's set total --------
@@ -1063,6 +1294,7 @@ PairInteractionResult PairInteraction::interact(
     std::sort(trace.ratedPairFields.begin(), trace.ratedPairFields.end());
     std::sort(trace.assignedPairFields.begin(), trace.assignedPairFields.end());
     std::sort(trace.intermediateOutputs.begin(), trace.intermediateOutputs.end());
+    std::sort(trace.messageOutputs.begin(), trace.messageOutputs.end());
     std::sort(trace.unappliedFieldOutputs.begin(),
               trace.unappliedFieldOutputs.end());
     std::sort(trace.missingInputs.begin(), trace.missingInputs.end());

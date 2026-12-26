@@ -520,6 +520,14 @@ if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
       "$<TARGET_FILE:trech>")
   set_tests_properties(trech_glass_solid PROPERTIES TIMEOUT 400)
 endif()
+# Message-passing conduction of glass_from_sand: equal and opposite, linear, bounded reach, closer to
+# the exact step than one explicit step, and the engine runs the files as the builder does.
+if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
+  add_test(NAME trech_message_passing_conduction
+    COMMAND ${TRECH_ML_PYTHON} "${CMAKE_CURRENT_SOURCE_DIR}/test_message_passing_conduction.py"
+      "$<TARGET_FILE:trech>")
+  set_tests_properties(trech_message_passing_conduction PROPERTIES TIMEOUT 300)
+endif()
 # An unknown beam particle exits 1 instead of silently running electrons (serial and MT).
 if (TRECH_ENABLE_GEANT4 AND Python3_Interpreter_FOUND)
   add_test(NAME trech_beam_particle_refusal

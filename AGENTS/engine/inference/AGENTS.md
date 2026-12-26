@@ -336,9 +336,10 @@ operator path**: learned hazards, engine-owned seeded channel choice, availabili
 conservation and atomic mutation. Its channel choice is the pure `selectTransitionChannel`
 (`DiscreteTransition.hpp`), proved in Lean to fire channel `c` with probability `h·s_c/S`
 (`Trech.Methods.Transition`, [formal laws](../formal/AGENTS.md)); keep every draw going through it. **`PairInteraction`/`ctx.interact` is the pair/neighbour path**
-(mechanism shipped + tested 2026-08-15; **no scenario migrated onto it yet**): deterministic cell
+(shipped 2026-08-15; `glass_from_sand` conducts through it): deterministic cell
 list, canonical `(a,b)` enumeration, caller-declared symmetry applied equal-and-opposite,
-persistent bond state, `pairs × stages` accounting — the prerequisite for moving the MD force loop,
+persistent bond state, message passing between passes (`to_a_<x>`/`to_b_<x>`, 2026-12-26),
+`pairs × stages` accounting — the prerequisite for moving the MD force loop,
 the foam bond network and the PBF neighbourhood sums out of scenario JS. The first trained
 continuous operator now lives at
 `data/polyurethane_cascade/meso_reaction_operator.json`: a meso 27→8 MLP distilled from 115,437
@@ -387,7 +388,9 @@ separated its training population (`GenericSurrogate::routingDomain`, written by
 nearest rival (`elementsNearest`), and elements outside it stay untouched. Each element's unnamed
 group is its path of covering rivals, with id `d` + FNV-1a-32 of that path. `group_by: "declared"`
 opts out. `ctx.interact` routes canonical pairs the same way (see the arbitration list below); an unordered pair's routing features are the `lo_`/`hi_` member facts (the furnace's six pair conduction laws, routing domains measured from `build/glass_routing/pair_train_*`). `glass_from_sand.js` `grouping: "domain"` is the
-worked scenario (validation `glass_domain_routing_matches_declared`). Tests:
+worked scenario (validation `glass_domain_routing_matches_declared`), on its default 6-cell lattice
+only: at 5, 7 and 8 cells per side the measured domains leave gaps and 6–14% of the calls disagree
+with the declared materials ([roadmap](ROADMAP.md#priority-queue)). Tests:
 `trech_state_evolution`, `trech_discrete_transition`, `trech_js_runtime`, `trech_routing_domain`. Contract:
 [scenario hooks](../../../docs/engine/scenario_hooks.md).
 

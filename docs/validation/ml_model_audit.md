@@ -10,20 +10,20 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 
 | Measure | Count |
 | --- | ---: |
-| Models scanned | 68 |
-| Load under engine rules (`structure`) | 68 |
-| Finite on their trained domain | 68 |
+| Models scanned | 71 |
+| Load under engine rules (`structure`) | 71 |
+| Finite on their trained domain | 71 |
 | Failing a static gate | 0 |
-| Trust profile complete / partial / none | 32 / 8 / 28 |
-| Measured hull | 40 |
-| Occupancy histogram | 40 |
-| Joint reference | 32 |
-| Held-out R² | 40 |
-| Per-output measured σ (RMSE) | 40 |
-| Trained scale bands | 40 |
-| Calibrated prediction interval | 6 |
+| Trust profile complete / partial / none | 33 / 10 / 28 |
+| Measured hull | 43 |
+| Occupancy histogram | 43 |
+| Joint reference | 35 |
+| Held-out R² | 41 |
+| Per-output measured σ (RMSE) | 41 |
+| Trained scale bands | 43 |
+| Calibrated prediction interval | 7 |
 | Own holdout R²min below 0 (worse than the mean on some output) | 2 |
-| Labelled `measured:false` (distilled) | 38 |
+| Labelled `measured:false` (distilled) | 41 |
 
 ## Models
 
@@ -50,6 +50,9 @@ Static validation of every committed `generic_surrogate` model under `data/`, `p
 | `data/glass_cascade/nano_coarse_grain.json` | linear 2→2 | 6 | — | — | — | — | — | — | — | none | warn |
 | `data/glass_furnace_cascade/macro_furnace_response.json` | linear 5→4 | 24 | — | — | — | — | — | — | — | none | warn |
 | `data/glass_furnace_cascade/nano_batch_material_response.json` | linear 5→4 | 24 | — | — | — | — | — | — | — | none | warn |
+| `data/glass_furnace_conduction_passes/exchange.json` | mlp(hidden=152,48,silu/tanh)+basis(6) 19→1 | 9766 | yes | yes | yes | 0.9988 (192300) | yes | yes | false | complete | pass |
+| `data/glass_furnace_conduction_passes/send_1.json` | mlp(hidden=152,48,silu/tanh)+basis(12) 7→10 | 8844 | yes | yes | yes | — | — | yes | false | partial | warn |
+| `data/glass_furnace_conduction_passes/send_2.json` | mlp(hidden=152,48,silu/tanh)+basis(16) 17→10 | 10256 | yes | yes | yes | — | — | yes | false | partial | warn |
 | `data/glass_furnace_conduction_set/conduction_pair_message.json` | mlp(64x2,silu) 8→1 | 4801 | yes | yes | yes | 1.0000 (213300) | yes | yes | false | complete | pass |
 | `data/glass_furnace_conduction_set/conduction_set_batch_solid.json` | deepsets(6x5,phi=32-32,sum,rho=16,silu) 30→1 | 1793 | yes | yes | yes | 0.9998 (14717) | yes | yes | false | complete | pass |
 | `data/glass_furnace_conduction_set/conduction_set_glass.json` | deepsets(6x5,phi=32-32,sum,rho=16,silu) 30→1 | 1793 | yes | yes | yes | 0.9999 (5226) | yes | yes | false | complete | pass |

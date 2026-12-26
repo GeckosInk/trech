@@ -912,6 +912,207 @@ int main() {
            "a limit on a shared field refuses the request");
   }
 
+  // ---- message passing (2026-12-26) -----------------------------------------
+  {
+    using trech::ml::DimensionScale;
+    using trech::ml::PairInteraction;
+    using trech::ml::PairInteractionRequest;
+    using trech::ml::PairInteractionResult;
+    using trech::ml::PairSymmetry;
+    // A chain of six cells one unit apart, coupled to the nearest neighbour.
+    PairInteractionRequest chain;
+    chain.elementCount = 6;
+    chain.fields = {{"t", PairSymmetry::kAntisymmetric}};
+    chain.state = {1.0, 5.0, 2.0, 8.0, 3.0, 4.0};
+    for (int i = 0; i < 6; ++i) chain.positions.insert(chain.positions.end(), {double(i), 0.0, 0.0});
+    chain.cutoff = 1.1;
+    chain.dt = 0.5;
+    // p_i = sum_j (t_j - t_i); q_i = sum_j (p_j - p_i); the last stage exchanges
+    // 2 (t_b - t_a) + 3 (p_b - p_a) + 0.5 (q_b - q_a).
+    auto sendP = makeLinear("mp_p.json", {"a_t", "b_t"}, {"to_a_p", "to_b_p"}, {{-1, 1}, {1, -1}}, {0, 0});
+    auto sendQ = makeLinear("mp_q.json", {"a_p", "b_p"}, {"to_a_q", "to_b_q"}, {{-1, 1}, {1, -1}}, {0, 0});
+    auto flux = makeLinear("mp_f.json", {"a_t", "b_t", "a_p", "b_p", "a_q", "b_q"}, {"d_t_dt"},
+                           {{-2, 2, -3, 3, -0.5, 0.5}}, {0});
+    auto byHand = [](const std::vector<double>& t, double dt) {
+      const std::size_t n = t.size();
+      auto spread = [n](const std::vector<double>& v) {
+        std::vector<double> out(n, 0.0);
+        for (std::size_t i = 0; i + 1 < n; ++i) { out[i] += v[i + 1] - v[i]; out[i + 1] += v[i] - v[i + 1]; }
+        return out;
+      };
+      const std::vector<double> p1 = spread(t), q1 = spread(p1);
+      std::vector<double> next = t;
+      for (std::size_t i = 0; i + 1 < n; ++i) {
+        const double f = 2 * (t[i + 1] - t[i]) + 3 * (p1[i + 1] - p1[i]) + 0.5 * (q1[i + 1] - q1[i]);
+        next[i] += f * dt;
+        next[i + 1] -= f * dt;
+      }
+      return next;
+    };
+    PairInteraction op;  // registered last stage first: the passes follow who reads what
+    op.addStage("flux", DimensionScale::kMeso, flux.get());
+    op.addStage("send_q", DimensionScale::kMeso, sendQ.get());
+    op.addStage("send_p", DimensionScale::kMeso, sendP.get());
+    const PairInteractionResult run = op.interact(chain);
+    const std::vector<double> want = byHand(chain.state, chain.dt);
+    bool same = run.ran;
+    double total = 0.0;
+    for (std::size_t i = 0; i < 6; ++i) { same = same && approx(run.state[i], want[i], 1e-12); total += run.state[i]; }
+    expect(same, "three passes give the hand-computed chain, whatever the registration order");
+    expect(approx(total, 23.0, 1e-12), "the last pass's exchange keeps the total however far its inputs looked");
+    expect(run.passes == 3 && run.inferenceCount == 15 && run.stagesRun == 3, "5 pairs x 3 stages in 3 passes");
+    expect(run.messageSums.size() == 2 && run.messageSums[0].elementsIncomplete == 0 &&
+               run.messageSums[1].elementsIncomplete == 0 && run.messageSums[0].senders.size() == 1,
+           "both sums are reported complete with their senders");
+    bool traced = false;
+    for (const auto& stage : run.stages)
+      if (stage.model == "send_q") traced = stage.pass == 1 && stage.messageOutputs == std::vector<std::string>{"q"} &&
+                                           stage.unappliedFieldOutputs.empty() && stage.missingInputs.empty();
+    expect(traced, "the trace names the message and the pass");
+    // Reach: cell 0's change sees cells 0..3 (its pair, then one shell per sum), not cell 4.
+    auto moved = [&](std::size_t cell) {
+      PairInteractionRequest other = chain;
+      other.state[cell] += 1.0;
+      return op.interact(other).state[0] - run.state[0];
+    };
+    expect(std::abs(moved(3)) > 0.1 && moved(4) == 0.0 && moved(5) == 0.0,
+           "two sums reach two shells past the pair and no further");
+    // A shared fact with the sum's input name never stands in for it.
+    PairInteractionRequest seeded = chain;
+    seeded.shared["a_p"] = 100.0;
+    seeded.shared["b_p"] = -100.0;
+    expect(op.interact(seeded).state == run.state, "shared context cannot replace a message sum");
+    // No message, no pass: the single-pass call reports none.
+    auto plain = makeLinear("mp_plain.json", {"a_t", "b_t"}, {"d_t_dt"}, {{-2, 2}}, {0});
+    PairInteraction single;
+    single.addStage("plain", DimensionScale::kMeso, plain.get());
+    const PairInteractionResult one = single.interact(chain);
+    expect(one.passes == 1 && one.messageSums.empty() && one.stages[0].messageOutputs.empty(),
+           "a call without messages runs in one pass");
+
+    // Incomplete sums: only `x|x` pairs send, so every member of another pair has an
+    // incomplete sum and the pairs reading it are skipped, not given a partial sum.
+    PairInteractionRequest mixed = chain;
+    mixed.elementKindNames = {"x", "y"};
+    mixed.elementKindIndex = {0, 0, 0, 0, 1, 1};
+    mixed.pairKindNames = {"x|x"};
+    auto readP = makeLinear("mp_r.json", {"a_p", "b_p"}, {"d_t_dt"}, {{-1, 1}}, {0});
+    PairInteraction partial;
+    partial.addStage("send_p", DimensionScale::kMeso, sendP.get(), 0);
+    partial.addStage("read_p", DimensionScale::kMeso, readP.get());
+    const PairInteractionResult gaps = partial.interact(mixed);
+    // Pairs 0-1, 1-2, 2-3 send; 3-4 and 4-5 do not, so cells 3, 4 and 5 are incomplete.
+    std::size_t readPairs = 0;
+    bool named = false;
+    for (const auto& stage : gaps.stages) {
+      if (stage.model != "read_p") continue;
+      readPairs = stage.pairsMatched;
+      named = stage.missingInputs == std::vector<std::string>{"a_p", "b_p"};
+    }
+    expect(gaps.messageSums.size() == 1 && gaps.messageSums[0].elementsIncomplete == 3 && readPairs == 2 && named,
+           "a member missing one message has no sum, and its pairs are skipped and named");
+    expect(gaps.state[4] == mixed.state[4] && gaps.state[5] == mixed.state[5] && gaps.state[3] == mixed.state[3] &&
+               gaps.state[0] != mixed.state[0],
+           "no partial sum drives a state");
+
+    // Order rules: a lower band cannot read a higher band's sum, and two stages that
+    // need each other's sums both go without.
+    PairInteraction upsideDown;
+    upsideDown.addStage("send_p", DimensionScale::kMacro, sendP.get());
+    upsideDown.addStage("read_p", DimensionScale::kMicro, readP.get());
+    const PairInteractionResult refused = upsideDown.interact(chain);
+    expect(refused.state == chain.state && refused.stagesRun == 1 && refused.passes == 1,
+           "a sum from a higher band is a missing input");
+    auto pFromQ = makeLinear("mp_pq.json", {"a_q", "b_q"}, {"to_a_p", "to_b_p"}, {{1, 0}, {0, 1}}, {0, 0});
+    PairInteraction cycle;
+    cycle.addStage("p_from_q", DimensionScale::kMeso, pFromQ.get());
+    cycle.addStage("q_from_p", DimensionScale::kMeso, sendQ.get());
+    cycle.addStage("read_p", DimensionScale::kMeso, readP.get());
+    const PairInteractionResult circular = cycle.interact(chain);
+    expect(!circular.ran && circular.state == chain.state && circular.inferenceCount == 0,
+           "a circular dependency runs nothing and is reported as missing inputs");
+
+    // A name that is already a member fact, and a message without its partner, move nothing.
+    auto collide = makeLinear("mp_c.json", {"a_t", "b_t"}, {"to_a_t", "to_b_t"}, {{1, 0}, {0, 1}}, {0, 0});
+    auto half = makeLinear("mp_h.json", {"a_t", "b_t"}, {"to_a_z"}, {{1, 0}}, {0});
+    PairInteraction odd;
+    odd.addStage("collide", DimensionScale::kMeso, collide.get());
+    odd.addStage("half", DimensionScale::kMeso, half.get());
+    const PairInteractionResult unapplied = odd.interact(chain);
+    expect(unapplied.messageSums.empty() && unapplied.stages[0].unappliedFieldOutputs.size() == 2 &&
+               unapplied.stages[1].unappliedFieldOutputs == std::vector<std::string>{"to_a_z"} &&
+               unapplied.state == chain.state,
+           "a message named like a field, or sent one way, is reported and unused");
+
+    // What a pair carries between passes: an intermediate, its own state and its rate.
+    PairInteractionRequest bonded = chain;
+    bonded.cutoff = 0.0;
+    bonded.links = {{0, 1}, {1, 2}};
+    bonded.pairFields = {{"wear", 0.0, 100.0}, {"rest", 0.0, 100.0}};
+    bonded.pairState = {1.0, 10.0, 2.0, 20.0};
+    auto first = makeLinear("mp_b1.json", {"a_t", "b_t", "wear"}, {"to_a_p", "to_b_p", "mid", "set_rest", "d_wear_dt"},
+                            {{-1, 1, 0}, {1, -1, 0}, {0, 0, 10}, {0, 0, 5}, {0, 0, 1}}, {0, 0, 0, 0, 0});
+    auto second = makeLinear("mp_b2.json", {"a_p", "b_p", "mid", "rest"}, {"d_wear_dt", "d_t_dt"},
+                             {{1, 1, 1, 1}, {0, 0, 1, 1}}, {0, 0});
+    PairInteraction carried;
+    carried.addStage("first", DimensionScale::kMicro, first.get());
+    carried.addStage("second", DimensionScale::kMeso, second.get());
+    const PairInteractionResult bonds = carried.interact(bonded);
+    // t = 1,5,2: p = 4,-7,3. Bond 0: mid 10, rest 5, wear rate 1 + (4-7+15) = 13; bond 1: mid 20,
+    // rest 10, wear rate 2 + (-7+3+30) = 28. dt = 0.5.
+    expect(approx(bonds.pairState[0], 7.5) && approx(bonds.pairState[1], 5.0) && approx(bonds.pairState[2], 16.0) &&
+               approx(bonds.pairState[3], 10.0) && approx(bonds.state[0], 1.0 + 7.5) &&
+               approx(bonds.state[1], 5.0 - 7.5 + 15.0) && approx(bonds.state[2], 2.0 - 15.0),
+           "intermediates, assigned pair state and pair rates carry into the next pass");
+
+    // Routed rivals that read sums from inside their own band: both are scorable, each
+    // pair takes the law whose measured domain covers it, and groups count every pair once.
+    auto cold = makeLinear("mp_cold.json", {"a_p", "b_p", "a_mark", "b_mark"}, {"d_t_dt"}, {{-1, 1, 0, 0}}, {0}, 50.0,
+                           "\"routing_domain\":{\"features\":[\"hi_mark\"],\"min\":[0.0],\"max\":[0.4],\"scale\":[1.0]},");
+    auto hot = makeLinear("mp_hot.json", {"a_p", "b_p", "a_mark", "b_mark"}, {"d_t_dt"}, {{-2, 2, 0, 0}}, {0}, 50.0,
+                          "\"routing_domain\":{\"features\":[\"hi_mark\"],\"min\":[0.6],\"max\":[1.0],\"scale\":[1.0]},");
+    PairInteractionRequest routed = chain;
+    routed.auxNames = {"mark"};
+    routed.aux = {0.0, 0.1, 0.2, 0.9, 0.9, 0.8};
+    routed.routeByDomain = true;
+    PairInteraction rivalsOp;
+    rivalsOp.addStage("a_cold", DimensionScale::kMeso, cold.get());
+    rivalsOp.addStage("a_hot", DimensionScale::kMeso, hot.get());
+    rivalsOp.addStage("send_p", DimensionScale::kMeso, sendP.get());
+    const PairInteractionResult split = rivalsOp.interact(routed);
+    std::size_t grouped = 0;
+    for (const auto& group : split.routing.groups) grouped += group.elements;
+    // p = 4,-7,9,-11,6,-1: fluxes (b - a) x 1 on pairs 0-1, 1-2 and x 2 on 2-3, 3-4, 4-5.
+    const std::vector<double> f = {-11.0, 16.0, -40.0, 34.0, -14.0};
+    bool routedRight = split.routing.active && split.passes == 2 && grouped == 5 && split.routing.groups.size() == 2;
+    for (std::size_t i = 0; i < 6; ++i) {
+      const double gain = (i < 5 ? f[i] : 0.0) - (i > 0 ? f[i - 1] : 0.0);
+      routedRight = routedRight && approx(split.state[i], routed.state[i] + 0.5 * gain, 1e-12);
+    }
+    expect(routedRight, "rivals that read message sums are routed pair by pair in a later pass");
+    // Arbitration sees candidates produced in a later pass, and its choice applies.
+    auto warm = makeLinear("mp_warm.json", {"a_p", "b_p"}, {"d_t_dt"}, {{-5, 5}}, {0}, 50.0);
+    auto mild = makeLinear("mp_mild.json", {"a_p", "b_p"}, {"d_t_dt"}, {{-1, 1}}, {0}, 50.0);
+    PairInteraction contested;
+    contested.addStage("mild", DimensionScale::kMeso, mild.get());
+    contested.addStage("send_p", DimensionScale::kMeso, sendP.get());
+    contested.addStage("warm", DimensionScale::kMeso, warm.get());
+    PairInteractionRequest judged = chain;
+    judged.routeByDomain = true;
+    std::size_t offered = 0;
+    judged.arbitrateRivals = [&](const std::vector<trech::ml::PairLink>&, const std::vector<std::string>&,
+                                 std::vector<trech::ml::RivalCandidates>& sets) {
+      for (auto& set : sets) { offered += set.elements.size(); set.choice.assign(set.elements.size(), 0); }
+    };
+    PairInteraction mildOnly;
+    mildOnly.addStage("mild", DimensionScale::kMeso, mild.get());
+    mildOnly.addStage("send_p", DimensionScale::kMeso, sendP.get());
+    const PairInteractionResult chosen = contested.interact(judged), alone = mildOnly.interact(chain);
+    bool matches = offered == 5;
+    for (std::size_t i = 0; i < 6; ++i) matches = matches && approx(chosen.state[i], alone.state[i], 1e-12);
+    expect(matches, "an arbitrated choice between rivals of a later pass replaces their sum");
+  }
+
   if (failures == 0) {
     std::printf("test_pair_interaction: OK\n");
   }

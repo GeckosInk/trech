@@ -110,6 +110,20 @@ class DomainRouter {
   bool admits(std::size_t stage, Fill&& fill, Value&& value,
               GenericSurrogate::Workspace& workspace);
   void endElement(std::size_t element);
+  // An element decided over several visits (message passing runs every pair once
+  // per pass): suspend() hands over the decisions made so far, resume() takes
+  // them up again in place of beginElement().
+  struct ElementState {
+    std::vector<unsigned char> decided;
+    std::vector<unsigned char> admitted;
+    std::vector<std::string> path;
+  };
+  ElementState suspend() const { return {decided_, admitted_, path_}; }
+  void resume(const ElementState& state) {
+    decided_ = state.decided;
+    admitted_ = state.admitted;
+    path_ = state.path;
+  }
   DomainRouting finish();
 
  private:

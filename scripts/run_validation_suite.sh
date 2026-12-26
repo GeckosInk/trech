@@ -511,6 +511,24 @@ if [[ "${SKIP_SCENARIOS}" != "1" ]]; then
     trech_run examples/scenarios/glass_from_sand/glass_from_sand.js \
       --param conduction_source='"conservative_set"' --param grouping='"declared"' \
       --output "${RUNS_DIR}/out_glass_from_sand_conservative_set" >/dev/null 2>&1
+    # Message-passing conduction against conduction resolved in many small steps, at two step lengths.
+    CONDUCTION_PIDS=()
+    conduction_run() {  # name, sub-steps per tick, then extra parameters
+      local out="${RUNS_DIR}/out_glass_from_sand_conduction_$1" sub="$2"; shift 2
+      rm -rf "${out}"
+      (trech_run examples/scenarios/glass_from_sand/glass_from_sand.js \
+        --param grouping='"declared"' --param engine_field_evolution=false \
+        --param emit_training_rows=true --param sub_steps_per_tick="${sub}" \
+        "$@" --output "${out}" >/dev/null 2>&1) &
+      CONDUCTION_PIDS+=("$!")
+    }
+    conduction_run 15s_resolved 4 --param conduction_inner_steps=64
+    conduction_run 15s_one_step 4
+    conduction_run 15s_passes 4 --param conduction_source='"message_passing"'
+    conduction_run 60s_resolved 1 --param conduction_inner_steps=256
+    conduction_run 60s_one_step 1
+    conduction_run 60s_passes 1 --param conduction_source='"message_passing"'
+    for conduction_pid in "${CONDUCTION_PIDS[@]}"; do wait "${conduction_pid}"; done
     rm -rf "${RUNS_DIR}/out_glass_from_sand_domain"
     trech_run examples/scenarios/glass_from_sand/glass_from_sand.js \
       --param grouping='"domain"' \
