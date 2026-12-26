@@ -631,7 +631,9 @@ PairInteractionResult PairInteraction::interact(
   // ---- message passing: which pass each stage runs in ---------------------
   // A stage that reads a sum runs in a later pass than every stage that sends
   // it; stages that share an intermediate or a pair field keep their order; the
-  // rivals of one routed set are decided together, so they share a pass.
+  // rivals of one routed set are decided together, so they share a pass. Numbers
+  // start at 0 and rise only when a sum is not finished yet, which gives the
+  // fewest passes (Trech.Methods.MessagePassing, sweeps_le and fixed_is_schedule).
   std::size_t passCount = 1;
   if (!sums.empty()) {
     const std::size_t n = planned.size();

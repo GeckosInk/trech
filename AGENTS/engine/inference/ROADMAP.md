@@ -28,7 +28,8 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R3 · A frozen arbiter opens a run on error laws that remember only the calm end of the runs they learned from (their learners forget: 0.97 per call, about 98 calls). On the lamp one cell next to the heater decides the first interval: persistence's law promises 0.002 K there, inside its support, and is off by 2.5 K, where conduction is off by 0.7 K. Which of the two wins flips with an unrelated candidate, and that alone doubles or halves the lamp's frozen error. Laws that never forget are no answer as they stand (furnace 14 to 31 K against 5 to 11 K). Next: a memory that keeps openings without slowing the laws down, for example a stratified buffer by recent change, graded on both scenarios at the 16 held-out temperatures. ([detail](#comparing-only-laws-that-hold-2026-12-25))
 - **P3** · R3 · A restored arbiter's trust in a method on unseen contexts is one decision for the whole learned run; it cannot say *where* the method stops being better. On independent retrainings without the learned operator it can still end 1.7 in log RMSE behind the best fixed choice on the lamp (0.18 on average). Scoring transfer on a second learning condition was measured on 2026-12-25 and is worse than the whole run: one new condition is one sample. It would take a campaign over many conditions, so that transfer is scored on many new ones. ([detail](#comparing-only-laws-that-hold-2026-12-25))
 - **P2** · R3 · The domain learner's joint support test measures distance on each domain's own spread, while its box test uses the larger of the domain's and the population's. A feature a domain met at one value then makes any other value infinitely far: in the field error laws 4 to 20 % of (domain, feature) pairs have under a thousandth of the population's spread, and remoteness reaches 10¹⁶. Measuring both alike changed frozen results by −9 to +5 % on the furnace and under 1 % on the lamp (one learning run each), but it moves every learner in the engine, so switching it on everywhere needs the furnace, lamp, efflux and chemistry learner records re-pinned and graded together. Try it first in the arbiter's error laws only, where `supportGaps` proved harmless. ([detail](#comparing-only-laws-that-hold-2026-12-25))
-- **P1** · R3 · Domain routing is right only on the lattice it was measured on. The furnace's default `grouping: "domain"` agrees with the declared materials on every call at 6 cells per side, but on 87.6% at 5, 86.4% at 7 and 94.3% at 8 (1750 K, 2026-12-26), and the product follows: 0, 770 and 263 glass units against 760, 603 and 785 with declared grouping. The operators' measured domains are boxes over the discrete fractions one lattice can produce (glass silica in sixths of six cells), so a cell at 0.82–0.86 falls between two laws or into the wrong one. The pair-conduction laws miss 9–12% of pairs on 7 cells the same way. The nearest-rival rule covers only a thin gap. Measure the domains on several lattice sizes, or widen that rule with the distance reported, and require agreement on a held-out size. ([detail](AGENTS.md))
+- **P2** · R3 · Routing at the edges of the furnace's measured ranges. On sizes and temperatures the ranges were not measured on, 7 of 36 furnaces still end up to 2% off in glass (488 against 480 units at worst). What is left: a cell within about 1e-4 of half melted falls between the batch and melt laws, and a few states no measured run contains (a glass cell not fully molten, which gets the melt law unless it is nearly molten; a cold cell holding glass). Measure those states, or give the two laws at a shared boundary the same rate there. ([detail](#routing-on-every-lattice-size-2026-12-26))
+- **P3** · R3 · The furnace's routing ranges are measured from rows the scenario itself labelled with a material, so the engine learns where the author drew the line, not where the physics changes. Derive the populations without labels (`ctx.detectDomains` or `ctx.learnDomains` groups over the same rows) and compare. ([detail](#routing-on-every-lattice-size-2026-12-26))
 - **P2** · R3 · The engine does not choose how to resolve a conduction step. `glass_from_sand` offers one explicit pair step, several (`conduction_inner_steps`) and message passing, and a parameter picks. Let `ctx.interact` own the choice: estimate each candidate's step error (for example one step against two halves), arbitrate with `MethodArbiter`, and count cost, so a long step refines itself or takes the learned operator only where that is worth it. ([detail](../../tooling/training/ROADMAP.md#js-model-definitions-and-checkpoint-store-2026-11-10))
 - **P2** · R3 · No scenario feeds `ctx.interact` `reference_pairs`. `glass_from_sand` routes its pair laws by domain, but they never overlap, so nothing is arbitrated. Give a routed pair family (the lava lamp parcels or the furnace conduction cells) two covering laws, and grade its rivals against pair evidence that is not one of them. Evidence for neighbour pairs must name them explicitly, because only links have a stable order. ([detail](AGENTS.md))
 - **P2** · R3 · No scenario feeds `reference_hazards` to `ctx.react`: hazard-rival arbitration is exercised only by `trech_discrete_transition` and `trech_js_runtime`. Give a chemistry family two candidate hazard laws for one channel and grade them against an evidence source that is not one of the rivals (held-out Geant4-derived or measured transition rates). ([detail](AGENTS.md))
@@ -60,6 +61,36 @@ dated record below, and queue its residuals in the same change.
 - **P2** · R2 · Default-on, override-on-demand: infer the relevant behaviour from context without per-scenario model declarations; the per-material selection mechanism exists, trained chains do not. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 - **P2** · R2 · Observer physical validation: measured references and varied density/geometry/source context; other families and general chemistry/state dynamics. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 - **P2** · R2 · Turn distilled/illustrative maps into Geant4-trained response models (the 2026-10-18 change removed fabricated inputs only). ([detail](#2026-10-18--real-input-dependencies-and-continued-3d-replay-parity))
+
+<a name="routing-on-every-lattice-size-2026-12-26"></a>
+
+## Routing on every lattice size (2026-12-26)
+
+- [x] Fault. With `grouping: "domain"` the furnace was right only on 6 cells per side. Of 21 furnaces
+  (4–10 cells per side at 1600, 1750 and 1850 K) 18 made another product than with declared materials,
+  and as few as 83% of the cell and pair calls agreed. Five cells per side made no glass cell.
+- [x] Cause. The operators' ranges were measured on that one size. A cell holds a whole number of
+  batches, so each size shows its own few glass fractions: 0.80 then 0.90 on 6, 0.857 on 7. Cells
+  of other sizes fell between two laws.
+- [x] Second fault, smaller. The nearest-law rule measured each law in its own spread. A law met at a
+  single value has no spread, so it was never nearest. Rivals now share one unit per fact, the
+  width of their combined range. A fact that is not a number no longer counts as covered.
+- [x] `tools/torch/build_glass_routing_domains.py` measures the 16 operator files on 4, 6, 7 and 9
+  cells per side at eight temperatures. On 36 furnaces at sizes (5, 8, 10, 11, 12) or temperatures
+  it did not measure, at least 99.99% of the cell calls and 99.97% of the pair calls agree, and 29
+  make exactly the same product.
+- [x] What did the work: the wider measurement. With it, the earlier rule also reaches about the same
+  agreement; with the new rule alone and the old ranges, sizes 5, 7, 8 and 10 stay wrong. The shared
+  unit decides only inside the thin gaps that remain.
+- [x] The 2026-11-20 records below rejected a shared unit once: it sent glass cells to the batch law.
+  Those cells had melt fractions a since-fixed fault had pushed down, which no operator run reaches.
+  Rechecked: the learned-law run where it happened now agrees on every cell and pair. For such a
+  cell (glass silica 0.95) both rules give the melt law up to a melt fraction of 0.8 at least; at
+  0.95 and above the shared unit gives the glass law, the earlier rule still the melt law.
+- [x] The default furnace (6 cells, 1750 K) emits the same records at a pinned compute budget, except
+  the count of cells served by the nearest law: 8 before, 0 now.
+- [x] Suite cases `glass_domain_routing_matches_declared_5_cells` and `_10_cells`; law
+  `route.rival_ranges`; `trech_state_evolution` has the single-value law and the non-finite fact.
 
 <a name="comparing-only-laws-that-hold-2026-12-25"></a>
 
@@ -398,7 +429,8 @@ outside the rest. Doing it showed a different fault first.
     shadow RMSE of 0.34, and less CO2 released.
   - Declared labels had hidden the same states.
   - A probe was not kept: measuring every rival's gap overflow in a set-common unit routed those
-    glass cells to the batch law instead.
+    glass cells to the batch law instead. (Adopted on 2026-12-26 with wider ranges:
+    [record](#routing-on-every-lattice-size-2026-12-26).)
 - [x] Fix: a learned law that stands in for an operator drives a field only on the cells whose
   operator rates it. `TRECH_DOMAIN_LEARNING.applyRates` takes a per-field `mask`.
   `operatorRatesField` builds it from the shadow call's own report: the routed group path per

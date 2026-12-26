@@ -115,6 +115,6 @@
       "melt_fraction",
       "glass_silica_fraction"
     ],
-    "measured_by": "trech-measure-routing-domain over the scenario's own teacher harvest (emit_training_rows) at 1500/1600/1700/1750/1880 K; the block lives in the model JSON"
+    "measured_by": "tools/torch/build_glass_routing_domains.py: the scenario's own teacher harvest (emit_training_rows) on 4, 6, 7 and 9 cells per side at eight temperatures from 1500 to 1880 K; the block lives in the model JSON"
   }
 }

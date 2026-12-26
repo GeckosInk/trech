@@ -529,6 +529,20 @@ if [[ "${SKIP_SCENARIOS}" != "1" ]]; then
     conduction_run 60s_one_step 1
     conduction_run 60s_passes 1 --param conduction_source='"message_passing"'
     for conduction_pid in "${CONDUCTION_PIDS[@]}"; do wait "${conduction_pid}"; done
+    # Domain routing on lattice sizes its ranges were not measured on, beside declared materials.
+    LATTICE_PIDS=()
+    for cells in 5 10; do
+      for grouping in declared domain; do
+        lattice_out="${RUNS_DIR}/out_glass_from_sand_lattice_${cells}_${grouping}"
+        rm -rf "${lattice_out}"
+        (trech_run examples/scenarios/glass_from_sand/glass_from_sand.js \
+          --param cells_per_side="${cells}" --param grouping="\"${grouping}\"" \
+          --param engine_field_evolution=false \
+          --output "${lattice_out}" >/dev/null 2>&1) &
+        LATTICE_PIDS+=("$!")
+      done
+    done
+    for lattice_pid in "${LATTICE_PIDS[@]}"; do wait "${lattice_pid}"; done
     rm -rf "${RUNS_DIR}/out_glass_from_sand_domain"
     trech_run examples/scenarios/glass_from_sand/glass_from_sand.js \
       --param grouping='"domain"' \

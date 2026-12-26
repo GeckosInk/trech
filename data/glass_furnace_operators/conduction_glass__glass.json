@@ -43,8 +43,8 @@
     "min": [
       1.0,
       1.0,
-      0.9,
-      0.9
+      0.8529411764705882,
+      0.8529411764705882
     ],
     "max": [
       1.0,
@@ -55,23 +55,31 @@
     "scale": [
       1e-09,
       1e-09,
-      0.02208480066605127,
-      0.02208480066605127
+      0.0581558017674798,
+      0.040585883670272827
     ],
-    "n_rows": 285233,
+    "n_rows": 170262,
     "source": {
-      "runs": [
-        "build/glass_routing/pair_train_1500",
-        "build/glass_routing/pair_train_1600",
-        "build/glass_routing/pair_train_1700",
-        "build/glass_routing/pair_train_1750",
-        "build/glass_routing/pair_train_1880",
-        "build/glass_routing/pair_train_high_1600",
-        "build/glass_routing/pair_train_high_1880"
+      "measured_by": "tools/torch/build_glass_routing_domains.py",
+      "cells_per_side": [
+        4,
+        6,
+        7,
+        9
+      ],
+      "furnace_temperature_k": [
+        1500,
+        1540,
+        1600,
+        1640,
+        1700,
+        1780,
+        1840,
+        1880
       ],
       "source": "hook_emits",
-      "tag": "pair_state_sample_glass__glass",
-      "expand": "samples"
+      "expand": "samples",
+      "tag": "pair_state_sample_glass__glass"
     }
   }
 }

@@ -125,6 +125,18 @@ void DomainRouter::noteValue(const std::string& name, double v) {
   values_.emplace_back(name, v);
 }
 
+// One unit per fact for all rivals (Trech.Methods.DomainRoute): the envelope's width.
+double DomainRouter::overflow(std::size_t set, const std::string& name, double v, double lo,
+                              double hi) const {
+  if (!std::isfinite(v)) return std::numeric_limits<double>::infinity();
+  const double beyond = std::max(0.0, std::max(lo - v, v - hi));
+  if (beyond == 0.0) return 0.0;
+  for (const EnvelopeFeature& feature : envelope_[set]) {
+    if (feature.name == name && feature.hi > feature.lo) return beyond / (feature.hi - feature.lo);
+  }
+  return beyond;  // every rival met this fact at one and the same value
+}
+
 void DomainRouter::decide(std::size_t set, const std::vector<Verdict>& verdicts,
                           bool inEnvelope) {
   decided_[set] = 1;

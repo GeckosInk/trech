@@ -48,3 +48,5 @@ public import Trech.Methods.ErrorReading
 public import Trech.Methods.EvidenceStart
 public import Trech.Methods.DetailedBalance
 public import Trech.Methods.Welford
+public import Trech.Methods.MessagePassing
+public import Trech.Methods.DomainRoute

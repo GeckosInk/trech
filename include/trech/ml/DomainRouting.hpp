@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -47,10 +48,19 @@ namespace trech::ml {
 // Measured ranges come from finite samples, so neighbouring regimes leave thin
 // gaps at their boundary. An element no rival covers but that lies inside the
 // rivals' combined envelope (per feature, the union of their measured ranges)
-// is in such a gap: the single nearest rival runs on it (smallest overflow in
-// each model's own scale units) and it is counted as `elementsNearest`; the
-// stage trace still reports it as an out-of-domain inference. An element
-// outside the envelope belongs to no trained regime and is left untouched.
+// is in such a gap: the single nearest rival runs on it and it is counted as
+// `elementsNearest`; the stage trace still reports it as an out-of-domain
+// inference. An element outside the envelope, or with a fact that is not a
+// finite number, belongs to no trained regime and is left untouched.
+//
+// Nearest compares rivals, so all of them are measured in ONE unit per fact:
+// the width of the envelope along it (2026-12-26). Each law's own spread, used
+// before, made the choice depend on how widely a law had been sampled: a law
+// trained at one value has a spread of zero, and no element, however close,
+// could be nearest to it. With a shared unit two laws divide the gap between
+// them at its midpoint, so an element is given the wrong one only while it is
+// within half a gap of the true boundary, and measuring more shrinks the gap
+// (Trech.Methods.DomainRoute, formal/Trech/Methods/DomainRoute.lean).
 
 struct DomainRouterStage {
   std::string name;
@@ -130,13 +140,16 @@ class DomainRouter {
   struct Verdict {
     bool scorable = false;
     bool covered = false;
-    double distance = 0.0;  // overflow beyond the member's own ranges, scale units
+    double distance = 0.0;  // overflow beyond the member's own ranges, shared units
   };
   struct EnvelopeFeature {
     std::string name;
     double lo = 0.0;
     double hi = 0.0;
   };
+  // How far `v` lies beyond [lo, hi], in units of the envelope's width along
+  // `name`; infinite when `v` is not a finite number.
+  double overflow(std::size_t set, const std::string& name, double v, double lo, double hi) const;
   void decide(std::size_t set, const std::vector<Verdict>& verdicts, bool inEnvelope);
   void noteValue(const std::string& name, double v);
 
@@ -180,9 +193,7 @@ bool DomainRouter::admits(std::size_t stage, Fill&& fill, Value&& value,
           break;
         }
         noteValue(routing.features[f], v);
-        const double below = routing.min[f] - v;
-        const double above = v - routing.max[f];
-        routingOverflow += std::max(0.0, std::max(below, above)) / routing.scale[f];
+        routingOverflow += overflow(set, routing.features[f], v, routing.min[f], routing.max[f]);
       }
       if (!routable) continue;
       for (std::size_t i = 0; i < x_.size(); ++i) noteValue(model.inputNames()[i], x_[i]);
@@ -191,7 +202,13 @@ bool DomainRouter::admits(std::size_t stage, Fill&& fill, Value&& value,
       Verdict& verdict = verdicts[m];
       verdict.scorable = true;
       verdict.covered = cov.inDomain && !jointStarved && routingOverflow == 0.0;
-      verdict.distance = cov.extrapolation + routingOverflow;
+      verdict.distance = routingOverflow;
+      for (std::size_t i = 0; i < x_.size() && !cov.inDomain; ++i) {
+        const std::string& input = model.inputNames()[i];
+        if (std::find(cov.outOfDomainInputs.begin(), cov.outOfDomainInputs.end(), input) == cov.outOfDomainInputs.end()) continue;
+        double lo = 0.0, hi = 0.0;
+        verdict.distance += model.inputRange(i, &lo, &hi) ? overflow(set, input, x_[i], lo, hi) : cov.extrapolation;
+      }
       if (jointStarved && cov.jointRadius > 0.0) {
         verdict.distance += (cov.jointDistance - cov.jointRadius) / cov.jointRadius;
       }
@@ -199,7 +216,7 @@ bool DomainRouter::admits(std::size_t stage, Fill&& fill, Value&& value,
     bool inEnvelope = true;
     for (const EnvelopeFeature& feature : envelope_[set]) {
       for (const auto& [name, v] : values_) {
-        if (name == feature.name && (v < feature.lo || v > feature.hi)) inEnvelope = false;
+        if (name == feature.name && !(v >= feature.lo && v <= feature.hi)) inEnvelope = false;
       }
     }
     decide(set, verdicts, inEnvelope);

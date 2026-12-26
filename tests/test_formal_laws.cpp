@@ -2370,6 +2370,257 @@ void pairConservation() {
   expect(nonFinite);
 }
 
+// A one-layer model with named inputs and outputs; `weights` is output-major.
+void loadLinearModel(trech::ml::GenericSurrogate& model, const std::filesystem::path& path,
+                     const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
+                     const std::vector<std::vector<double>>& weights, const std::vector<double>& bias,
+                     const nlohmann::json& routingDomain = nullptr) {
+  nlohmann::json file = {{"model", "generic_surrogate_v1"}, {"input_features", inputs}, {"output_features", outputs},
+                         {"input_domain", {{"standardized_radius", std::vector<double>(inputs.size(), 1e6)}}},
+                         {"layers", {{{"weights", weights}, {"bias", bias}, {"activation", "none"}}}}};
+  if (!routingDomain.is_null()) file["routing_domain"] = routingDomain;
+  std::ofstream(path) << file.dump();
+  if (!model.load(path.string())) throw std::runtime_error("model rejected: " + model.note());
+}
+
+// Trech.Methods.MessagePassing: ctx.interact stages that send, sum and read messages.
+void messagePassing() {
+  namespace ml = trech::ml;
+  const trech::test::TemporaryDirectory fixture;
+  const std::size_t n = 10;
+  std::vector<double> start(n);
+  for (std::size_t i = 0; i < n; ++i) start[i] = 300.0 + 41.0 * std::sin(1.0 + 2.3 * static_cast<double>(i));
+
+  // `depth` message sums on a chain, then an antisymmetric exchange that reads the last one.
+  const auto chain = [&](std::size_t depth) {
+    std::vector<std::unique_ptr<ml::GenericSurrogate>> models;
+    for (std::size_t k = 0; k <= depth; ++k) {
+      models.push_back(std::make_unique<ml::GenericSurrogate>());
+      const bool last = k == depth;
+      const std::string read = k == 0 ? "x" : "s" + std::to_string(k), sent = "s" + std::to_string(k + 1);
+      const std::vector<std::string> inputs = {"a_" + read, "b_" + read};
+      const auto file = fixture.path() / ("chain_" + std::to_string(depth) + "_" + std::to_string(k) + ".json");
+      if (last) loadLinearModel(*models.back(), file, inputs, {"d_x_dt"}, {{-0.07, 0.07}}, {0.0});
+      else loadLinearModel(*models.back(), file, inputs, {"to_a_" + sent, "to_b_" + sent}, {{0.3, 0.41}, {0.41, 0.3}}, {0.1, 0.1});
+    }
+    return models;
+  };
+  const auto run = [&](std::size_t depth, const std::vector<double>& x, const std::vector<std::size_t>& place) {
+    const auto models = chain(depth);
+    ml::PairInteraction interaction;
+    // Added in reverse: the order of the passes must come from the messages.
+    for (std::size_t k = models.size(); k-- > 0;) interaction.addStage("stage" + std::to_string(k), ml::DimensionScale::kMicro, models[k].get());
+    ml::PairInteractionRequest request;
+    request.elementCount = n;
+    request.fields = {{"x"}};
+    for (std::size_t i = 0; i + 1 < n; ++i) request.links.push_back({place[i], place[i + 1]});
+    request.state = x;
+    request.dt = 0.2;
+    return interaction.interact(request);
+  };
+  std::vector<std::size_t> inOrder(n);
+  std::iota(inOrder.begin(), inOrder.end(), 0);
+
+  // Reach: after `depth` sums, an element's receipt depends on elements at most depth + 1 pairs
+  // away (its partners are one pair away). Moving element 0 changes exactly elements 0..depth+1.
+  // (The law is an upper bound; these weights leave no response that cancels to zero inside it.)
+  std::vector<double> changed, within;
+  for (std::size_t depth = 0; depth <= 3; ++depth) {
+    auto moved = start;
+    moved[0] += 25.0;
+    const auto before = run(depth, start, inOrder), after = run(depth, moved, inOrder);
+    if (before.passes != depth + 1) throw std::runtime_error("each message sum must add one pass");
+    for (std::size_t i = 1; i < n; ++i) {
+      changed.push_back(before.state[i] != after.state[i] ? 1.0 : 0.0);
+      within.push_back(i <= depth + 1 ? 1.0 : 0.0);
+    }
+  }
+  expect(formal::checkAgreement("messages.reach", "Trech.Methods.MessagePassing.exchange_eq_of_agree", changed, within, 0.0, 0.0));
+  // Negative control: a claimed reach of one pair (what a pair law alone has) is wrong with sums.
+  std::vector<double> pairOnly;
+  for (std::size_t depth = 0; depth <= 3; ++depth)
+    for (std::size_t i = 1; i < n; ++i) pairOnly.push_back(i <= 1 ? 1.0 : 0.0);
+  expect(formal::checkAgreement("messages.reach_negative_control", "", changed, pairOnly, 0.0, 0.0), false);
+
+  const auto exchanged = run(3, start, inOrder);
+  expect(formal::checkConservedTotal("messages.exchange_conserves_total", "Trech.Methods.MessagePassing.receipts_sum_zero",
+                                     start, exchanged.state, 1e-15));
+
+  // Renumbering: the same chain with its elements numbered differently.
+  std::vector<std::size_t> place = inOrder;
+  std::mt19937 shuffle(20261226);
+  std::shuffle(place.begin(), place.end(), shuffle);
+  std::vector<double> scattered(n), gathered(n);
+  for (std::size_t i = 0; i < n; ++i) scattered[place[i]] = start[i];
+  const auto renumbered = run(3, scattered, place);
+  for (std::size_t i = 0; i < n; ++i) gathered[i] = renumbered.state[place[i]];
+  expect(formal::checkAgreement("messages.renumbering", "Trech.Methods.MessagePassing.run_relabel", gathered, exchanged.state, 0.0, 1e-14));
+  if (place == inOrder || renumbered.state == exchanged.state) throw std::runtime_error("the renumbering must move elements");
+
+  // Passes: random stages that each send one sum and read a random subset of the sums of the
+  // stages before them in a hidden order. Every pass must equal the longest chain of messages
+  // that leads to the stage: valid, and in no valid order lower.
+  std::vector<double> passes, longest, listed;
+  std::mt19937 random(7);
+  for (int trial = 0; trial < 25; ++trial) {
+    const std::size_t stages = 2 + random() % 6;
+    std::vector<std::size_t> depth(stages, 0), name(stages);
+    std::iota(name.begin(), name.end(), 0);
+    std::shuffle(name.begin(), name.end(), random);
+    std::vector<std::unique_ptr<ml::GenericSurrogate>> models(stages);
+    for (std::size_t s = 0; s < stages; ++s) {
+      std::vector<std::string> inputs = {"a_x"};
+      std::vector<double> weights = {1.0};
+      for (std::size_t p = 0; p < s; ++p) {
+        if (random() % 3 != 0) continue;
+        inputs.push_back((random() % 2 ? "a_m" : "b_m") + std::to_string(p));
+        weights.push_back(0.5);
+        depth[s] = std::max(depth[s], depth[p] + 1);
+      }
+      const std::string m = "m" + std::to_string(s);
+      models[name[s]] = std::make_unique<ml::GenericSurrogate>();
+      loadLinearModel(*models[name[s]], fixture.path() / ("random_" + std::to_string(trial) + "_" + m + ".json"), inputs,
+                      {"to_a_" + m, "to_b_" + m}, {weights, weights}, {0.0, 0.0});
+    }
+    ml::PairInteraction interaction;
+    for (std::size_t k = 0; k < stages; ++k) interaction.addStage("n" + std::to_string(k), ml::DimensionScale::kMicro, models[k].get());
+    ml::PairInteractionRequest request;
+    request.elementCount = 3;
+    request.fields = {{"x"}};
+    request.links = {{0, 1}, {1, 2}};
+    request.state = {1.0, 2.0, 3.0};
+    request.dt = 1.0;
+    const auto result = interaction.interact(request);
+    std::vector<std::size_t> hidden(stages);
+    for (std::size_t s = 0; s < stages; ++s) hidden[name[s]] = s;
+    for (const auto& trace : result.stages) {
+      const std::size_t k = std::stoul(trace.model.substr(1));
+      passes.push_back(static_cast<double>(trace.pass));
+      longest.push_back(static_cast<double>(depth[hidden[k]]));
+      listed.push_back(static_cast<double>(k));
+      if (trace.pairsMatched != 2) throw std::runtime_error("every stage of a valid order must run on every pair");
+    }
+  }
+  expect(formal::checkAgreement("messages.fewest_passes", "Trech.Methods.MessagePassing.sweeps_le", passes, longest, 0.0, 0.0));
+  expect(formal::checkAgreement("messages.listed_order_negative_control", "", passes, listed, 0.0, 0.0), false);
+}
+
+// Trech.Methods.DomainRoute: which rival law serves an element (DomainRouter).
+void domainRoute() {
+  namespace ml = trech::ml;
+  const trech::test::TemporaryDirectory fixture;
+  struct Law { std::vector<double> lo, hi, scale; };
+  int files = 0;
+  // Route every row of facts through rivals that differ only in their measured ranges; the answer
+  // is the index of the one law that ran, -1 when none did.
+  const auto route = [&](const std::vector<Law>& laws, const std::vector<std::vector<double>>& facts) {
+    const std::size_t width = laws[0].lo.size();
+    std::vector<std::string> names;
+    for (std::size_t f = 0; f < width; ++f) names.push_back("fact" + std::to_string(f));
+    std::vector<std::unique_ptr<ml::GenericSurrogate>> models;
+    ml::StateEvolution evolution;
+    for (std::size_t k = 0; k < laws.size(); ++k) {
+      models.push_back(std::make_unique<ml::GenericSurrogate>());
+      loadLinearModel(*models.back(), fixture.path() / ("law_" + std::to_string(files++) + ".json"), {"t"}, {"d_y_dt"}, {{0.0}},
+                      {std::pow(10.0, static_cast<double>(k))},
+                      {{"features", names}, {"min", laws[k].lo}, {"max", laws[k].hi}, {"scale", laws[k].scale}});
+      evolution.addStage("law" + std::to_string(k), ml::DimensionScale::kMeso, models.back().get());
+    }
+    ml::EvolutionRequest request;
+    request.fields = {{"y"}};
+    request.auxNames = {"t"};
+    for (const auto& name : names) request.auxNames.push_back(name);
+    request.elementCount = facts.size();
+    request.state.assign(facts.size(), 0.0);
+    for (const auto& row : facts) {
+      request.aux.push_back(0.0);
+      request.aux.insert(request.aux.end(), row.begin(), row.end());
+    }
+    request.dt = 1.0;
+    request.routeByDomain = true;
+    const auto result = evolution.evolve(request);
+    std::vector<double> chosen;
+    for (double y : result.state) chosen.push_back(y == 0.0 ? -1.0 : std::log10(y));
+    return chosen;
+  };
+  const char* midpoint = "Trech.Methods.DomainRoute.nearest_iff_midpoint";
+
+  // One fact. The upper law met the fact at 0.9 only, so its own spread is the 1e-9 floor.
+  std::vector<Law> laws = {{{0.0}, {0.8}, {0.25}}, {{0.9}, {0.9}, {1e-9}}};
+  std::vector<std::vector<double>> facts;
+  std::vector<double> expected, ownUnits;
+  for (int i = 0; i <= 100; ++i) {
+    const double x = -0.01 + 0.0098 * i;
+    facts.push_back({x});
+    const bool inside = x >= 0.0 && x <= 0.9;
+    expected.push_back(!inside ? -1.0 : (x < 0.85 ? 0.0 : 1.0));
+    ownUnits.push_back(!inside ? -1.0 : (x < 0.9 ? 0.0 : 1.0));
+  }
+  const auto chosen = route(laws, facts);
+  expect(formal::checkAgreement("domain_route.midpoint", midpoint, chosen, expected, 0.0, 0.0));
+  // Negative control: the rule used before 2026-12-26, each law measured in its own spread.
+  expect(formal::checkAgreement("domain_route.own_unit_negative_control", "", chosen, ownUnits, 0.0, 0.0), false);
+
+  // The same elements with the fact in another unit (scale 37, offset -5) are routed the same.
+  auto converted = laws;
+  for (auto& law : converted) {
+    law.lo[0] = 37.0 * law.lo[0] - 5.0;
+    law.hi[0] = 37.0 * law.hi[0] - 5.0;
+  }
+  auto convertedFacts = facts;
+  for (auto& row : convertedFacts) row[0] = 37.0 * row[0] - 5.0;
+  expect(formal::checkAgreement("domain_route.unit_free", "Trech.Methods.DomainRoute.distance_rescale",
+                                route(converted, convertedFacts), chosen, 0.0, 0.0));
+
+  // Three laws over two facts: separate boxes, random elements. The engine's choice is the law the
+  // stated distance picks; a covered element gets the law that covers it.
+  laws = {{{0.0, 0.0}, {0.4, 0.45}, {0.1, 1e-9}}, {{0.55, 0.05}, {1.0, 0.5}, {0.02, 0.3}}, {{0.2, 0.6}, {0.8, 1.0}, {5.0, 0.01}}};
+  facts.clear();
+  expected.clear();
+  std::vector<double> served, serving;
+  std::mt19937 random(11);
+  std::uniform_real_distribution<double> anywhere(-0.05, 1.05);
+  for (int i = 0; i < 400; ++i) {
+    const std::vector<double> x = {anywhere(random), anywhere(random)};
+    facts.push_back(x);
+    double best = std::numeric_limits<double>::infinity(), which = -1.0;
+    for (std::size_t k = 0; k < laws.size(); ++k) {
+      double distance = 0.0;  // both combined ranges are [0, 1], so the shared units are 1
+      for (std::size_t f = 0; f < 2; ++f) distance += std::max(0.0, std::max(laws[k].lo[f] - x[f], x[f] - laws[k].hi[f]));
+      if (distance < best) { best = distance; which = static_cast<double>(k); }
+    }
+    const bool inside = x[0] >= 0.0 && x[0] <= 1.0 && x[1] >= 0.0 && x[1] <= 1.0;
+    expected.push_back(inside ? which : -1.0);
+    if (best == 0.0) serving.push_back(which);
+  }
+  const auto placed = route(laws, facts);
+  for (std::size_t i = 0; i < facts.size(); ++i) {
+    for (std::size_t k = 0; k < laws.size(); ++k) {
+      if (facts[i][0] >= laws[k].lo[0] && facts[i][0] <= laws[k].hi[0] && facts[i][1] >= laws[k].lo[1] && facts[i][1] <= laws[k].hi[1])
+        served.push_back(placed[i]);
+    }
+  }
+  if (serving.size() < 50 || serving.size() > 350) throw std::runtime_error("the elements must fall both inside and between the laws");
+  expect(formal::checkAgreement("domain_route.shared_unit_nearest", "Trech.Methods.DomainRoute.nearest_serves", placed, expected, 0.0, 0.0));
+  expect(formal::checkAgreement("domain_route.covered_is_served", "Trech.Methods.DomainRoute.nearest_serves", served, serving, 0.0, 0.0));
+
+  // More rows never take an element away, and an element outside the combined range gets no law.
+  auto widened = laws;
+  widened[0].hi[0] = 0.45;
+  const auto after = route(widened, facts);
+  std::vector<double> kept, had;
+  for (std::size_t i = 0; i < facts.size(); ++i) {
+    if (facts[i][0] >= 0.0 && facts[i][0] <= 0.4 && facts[i][1] >= 0.0 && facts[i][1] <= 0.45) {
+      kept.push_back(after[i]);
+      had.push_back(placed[i]);
+    }
+  }
+  expect(formal::checkAgreement("domain_route.widening_keeps", "Trech.Methods.DomainRoute.widen_covers", kept, had, 0.0, 0.0));
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  expect(formal::checkAgreement("domain_route.outside_gets_none", "Trech.Methods.DomainRoute.outside_combined_range",
+                                route(laws, {{1.2, 0.5}, {0.3, -0.1}, {nan, 0.2}, {0.3, 0.2}}), {-1.0, -1.0, -1.0, 0.0}, 0.0, 0.0));
+}
+
 void evolvePairs() {
   // Trech.Methods.Evolve on the engine's StateEvolution::evolve: one constant-rate stage drives
   // bounded fields across both bounds and an unbounded field; the classic step must stay within
@@ -5470,6 +5721,8 @@ int main(int argc, char** argv) {
     detailedBalancePairs();
     welfordPairs();
     pairConservation();
+  messagePassing();
+  domainRoute();
     evolvePairs();
     bandPairs();
     cascadePairs();

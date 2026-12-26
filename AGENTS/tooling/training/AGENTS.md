@@ -62,8 +62,8 @@ Read the root principles and the parent handbook first; then open only the subca
   each stage as a basis-head `generic_surrogate_v2` (`send_1`, `send_2`, `exchange`, `build_record.json`
   in `data/glass_furnace_conduction_passes/`). It runs the engine itself (13/3/9/5 whole-run splits),
   fits 0–3 sums in parallel processes and takes the fewest within 10% of the best validation loss.
-  About 10 minutes on a laptop. Teacher runs use `grouping="declared"`, because domain routing is
-  wrong off the 6-cell lattice. If the chosen depth changes, update `CONDUCTION_PASS_MODELS` in the
+  About 10 minutes on a laptop. Teacher runs use `grouping="declared"`, so that no routing error
+  can enter the teacher. If the chosen depth changes, update `CONDUCTION_PASS_MODELS` in the
   scenario. CTest `trech_message_passing_conduction` checks the committed files and engine/Python
   parity; the sealed test runs must not be used to tune anything (four earlier ones were, and were
   moved into training).
@@ -158,6 +158,11 @@ Read the root principles and the parent handbook first; then open only the subca
   model with its row count and repository-relative source runs, refuses features that are
   already inputs and never touches the weights. The engine uses it only for domain routing
   ([engine inference handbook](../../engine/inference/AGENTS.md)). Test: `trech_routing_domain`.
+  [`build_glass_routing_domains.py`](../../../tools/torch/build_glass_routing_domains.py) does this for
+  the furnace's 16 operator files on four lattice sizes and eight temperatures, then grades the
+  engine's routing on sizes and temperatures it did not measure (`--check-only` only grades; about
+  4 minutes with `--jobs 6`). Rerun it when the furnace's cell contents or operators change, then
+  refresh the model audit and re-check reports, because the model files change.
 
 - **Bounded fraction targets:** `trech-train-surrogate --logit-outputs ...` fits finite targets
   strictly inside (0,1), exporting v2 `sigmoid` inverse links after destandardisation. It does

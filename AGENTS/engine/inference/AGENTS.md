@@ -385,12 +385,18 @@ the element's current context, including the lower bands' intermediates. That co
 optional measured `routing_domain`: facts the law does not read, such as the phase fraction that
 separated its training population (`GenericSurrogate::routingDomain`, written by
 `trech-measure-routing-domain`). Elements in a thin gap inside the rivals' combined envelope run the
-nearest rival (`elementsNearest`), and elements outside it stay untouched. Each element's unnamed
+nearest rival (`elementsNearest`). Nearest sums the overflow per fact in one unit shared by the
+rivals, the envelope's width (since 2026-12-26, law `route.rival_ranges`,
+`Trech.Methods.DomainRoute`); the block's own `scale` is loaded but no longer read by the router.
+Elements outside the envelope, or with a non-finite fact, stay untouched. Each element's unnamed
 group is its path of covering rivals, with id `d` + FNV-1a-32 of that path. `group_by: "declared"`
-opts out. `ctx.interact` routes canonical pairs the same way (see the arbitration list below); an unordered pair's routing features are the `lo_`/`hi_` member facts (the furnace's six pair conduction laws, routing domains measured from `build/glass_routing/pair_train_*`). `glass_from_sand.js` `grouping: "domain"` is the
-worked scenario (validation `glass_domain_routing_matches_declared`), on its default 6-cell lattice
-only: at 5, 7 and 8 cells per side the measured domains leave gaps and 6–14% of the calls disagree
-with the declared materials ([roadmap](ROADMAP.md#priority-queue)). Tests:
+opts out. `ctx.interact` routes canonical pairs the same way (see the arbitration list below); an unordered pair's routing features are the `lo_`/`hi_` member facts (the furnace's six pair conduction laws). `glass_from_sand.js` `grouping: "domain"` is the
+worked scenario (validation `glass_domain_routing_matches_declared`, also at 1820 K and on 5 and 10
+cells per side). Its ranges are measured on 4, 6, 7 and 9 cells per side at eight temperatures by
+`tools/torch/build_glass_routing_domains.py`, which grades sizes and temperatures it did not
+measure in `data/glass_furnace_operators/routing_build_record.json` (cell calls ≥ 0.9999, pair
+calls ≥ 0.9997). Measure a routing domain over every value its facts can take in use: until
+2026-12-26 one lattice size was used, and other sizes fell between the laws. Tests:
 `trech_state_evolution`, `trech_discrete_transition`, `trech_js_runtime`, `trech_routing_domain`. Contract:
 [scenario hooks](../../../docs/engine/scenario_hooks.md).
 

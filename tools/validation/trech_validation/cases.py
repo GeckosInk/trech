@@ -56,6 +56,7 @@ RUN_GLASS_FROM_SAND = "out_glass_from_sand"
 RUN_GLASS_FROM_SAND_REFERENCE = "out_glass_from_sand_reference"
 RUN_GLASS_FROM_SAND_SET_CONDUCTION = "out_glass_from_sand_set_conduction"
 RUN_GLASS_FROM_SAND_CONSERVATIVE_SET = "out_glass_from_sand_conservative_set"
+RUN_GLASS_FROM_SAND_LATTICE = "out_glass_from_sand_lattice"  # + _<cells per side>_<declared|domain>
 RUN_GLASS_FROM_SAND_CONDUCTION = "out_glass_from_sand_conduction"  # + _<15s|60s>_<resolved|one_step|passes>
 RUN_GLASS_FROM_SAND_DOMAIN = "out_glass_from_sand_domain"
 RUN_GLASS_FROM_SAND_HOT = "out_glass_from_sand_hot"
@@ -6505,6 +6506,47 @@ class GlassDomainRoutingAtTransition(GlassDomainRoutingMatchesDeclared):
     exact_observables = True
 
 
+class GlassDomainRoutingCoarseLattice(GlassDomainRoutingMatchesDeclared):
+    """Routing on a lattice size that no routing domain was measured on (5 cells per side)."""
+
+    name = "glass_domain_routing_matches_declared_5_cells"
+    cells_per_side = 5
+    description = (
+        "The same comparison on 5 cells per side. A cell holds a whole number of batches, so each "
+        "lattice size reaches other glass fractions; the routing domains are measured on 4, 6, 7 "
+        "and 9 cells per side only (tools/torch/build_glass_routing_domains.py). Until 2026-12-26 "
+        "they were measured on 6 alone, and this furnace then formed no glass cell at all. The "
+        "routed run must agree with the declared materials (>= 0.999 of the cell and pair calls), "
+        "keep the created product within the scenario's tolerances and pass every scenario check."
+    )
+    declared_run = f"{RUN_GLASS_FROM_SAND_LATTICE}_5_declared"
+    routed_run = f"{RUN_GLASS_FROM_SAND_LATTICE}_5_domain"
+
+    def evaluate(self, ctx: "RunContext") -> CaseResult:
+        result = super().evaluate(ctx)
+        if result.status == "skip":
+            return result
+        # Both runs must really be on the lattice this case names, one that was not measured.
+        for alias in (self.declared_run, self.routed_run):
+            cells = (_last_emit_payload(_need_run(ctx, alias), "glass_furnace_scenario") or {}).get("cells")
+            if cells != self.cells_per_side**3:
+                result.status = "fail"
+                result.summary = f"{alias} ran on {cells} cells, not {self.cells_per_side**3}; {result.summary}"
+        return result
+
+
+class GlassDomainRoutingFineLattice(GlassDomainRoutingCoarseLattice):
+    name = "glass_domain_routing_matches_declared_10_cells"
+    cells_per_side = 10
+    description = (
+        "The same comparison on 10 cells per side, finer than every lattice the routing domains "
+        "were measured on. Until 2026-12-26 its formed glass matched no thermal law, stopped "
+        "exchanging heat with the furnace, and the run made 210 units of glass instead of 640."
+    )
+    declared_run = f"{RUN_GLASS_FROM_SAND_LATTICE}_10_declared"
+    routed_run = f"{RUN_GLASS_FROM_SAND_LATTICE}_10_domain"
+
+
 class GlassDomainLearningUnlabelled(ValidationCase):
     """Online response domains of the furnace thermal law, learned without labels."""
 
@@ -7319,6 +7361,8 @@ ALL_CASES: List[ValidationCase] = [
     GlassMessagePassingConductionMatchesResolved(),
     GlassDomainRoutingMatchesDeclared(),
     GlassDomainRoutingAtTransition(),
+    GlassDomainRoutingCoarseLattice(),
+    GlassDomainRoutingFineLattice(),
     GlassDomainLearningUnlabelled(),
     GlassDomainLearnerDeployHeldOut(),
     GlassChemistryLearnerDeployHeldOut(),

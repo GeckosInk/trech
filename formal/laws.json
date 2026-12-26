@@ -1198,6 +1198,82 @@
           "process.reaction_net_split"
         ]
       }
+    },
+    {
+      "id": "pair.message_passing",
+      "role": "method_property",
+      "statement": "When pair stages send messages that the engine sums per element, an exchange read after k sums depends only on elements at most k pairs away from one of its two members; applied with opposite signs it keeps the total however far it looked; renumbering the elements renumbers the result; and the engine's pass numbers put every stage after all the stages whose sums it reads, in the fewest passes any valid order allows.",
+      "lean": {
+        "file": "formal/Trech/Methods/MessagePassing.lean",
+        "declarations": [
+          "Trech.Methods.MessagePassing.run_eq_of_agree",
+          "Trech.Methods.MessagePassing.exchange_eq_of_agree",
+          "Trech.Methods.MessagePassing.receipts_sum_zero",
+          "Trech.Methods.MessagePassing.pass_relabel",
+          "Trech.Methods.MessagePassing.run_relabel",
+          "Trech.Methods.MessagePassing.sweep_le",
+          "Trech.Methods.MessagePassing.sweeps_le",
+          "Trech.Methods.MessagePassing.fixed_is_schedule"
+        ]
+      },
+      "classic": [
+        {
+          "path": "src/ml/PairInteraction.cpp",
+          "cites": "Trech.Methods.MessagePassing"
+        }
+      ],
+      "conformance": {
+        "test": "tests/test_formal_laws.cpp",
+        "checks": [
+          "messages.reach",
+          "messages.exchange_conserves_total",
+          "messages.renumbering",
+          "messages.fewest_passes"
+        ]
+      }
+    },
+    {
+      "id": "route.rival_ranges",
+      "role": "method_property",
+      "statement": "An element is served by the rival law whose measured ranges are nearest, every fact in one unit shared by the rivals: distance zero is exactly coverage, so a covered element is served by a law that covers it; the choice does not depend on what a fact is measured in; two laws divide a gap at its midpoint, so an element gets the wrong one only within half a gap of the true boundary; with a law's own spread as its unit, a law measured at one value could never be nearest. Widening a range takes no element away, and an element outside the combined range is covered by none.",
+      "lean": {
+        "file": "formal/Trech/Methods/DomainRoute.lean",
+        "declarations": [
+          "Trech.Methods.DomainRoute.beyond_nonneg",
+          "Trech.Methods.DomainRoute.beyond_eq_zero_iff",
+          "Trech.Methods.DomainRoute.distance_nonneg",
+          "Trech.Methods.DomainRoute.distance_eq_zero_iff",
+          "Trech.Methods.DomainRoute.nearest_serves",
+          "Trech.Methods.DomainRoute.distance_rescale",
+          "Trech.Methods.DomainRoute.nearest_iff_midpoint",
+          "Trech.Methods.DomainRoute.wrong_only_near_boundary",
+          "Trech.Methods.DomainRoute.narrower_gap",
+          "Trech.Methods.DomainRoute.own_unit_shuts_out",
+          "Trech.Methods.DomainRoute.widen_covers",
+          "Trech.Methods.DomainRoute.outside_combined_range"
+        ]
+      },
+      "classic": [
+        {
+          "path": "src/ml/DomainRouting.cpp",
+          "cites": "Trech.Methods.DomainRoute"
+        },
+        {
+          "path": "include/trech/ml/DomainRouting.hpp",
+          "cites": "Trech.Methods.DomainRoute"
+        }
+      ],
+      "conformance": {
+        "test": "tests/test_formal_laws.cpp",
+        "checks": [
+          "domain_route.midpoint",
+          "domain_route.unit_free",
+          "domain_route.shared_unit_nearest",
+          "domain_route.covered_is_served",
+          "domain_route.widening_keeps",
+          "domain_route.outside_gets_none"
+        ]
+      }
     }
   ]
 }

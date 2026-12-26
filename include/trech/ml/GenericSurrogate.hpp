@@ -194,6 +194,8 @@ class GenericSurrogate {
   // tell which elements a law was trained for; never by prediction.
   //   {"features": [...], "min": [...], "max": [...], "scale": [...]}  (raw
   //   units; scale optional, default max - min, floored at a tiny positive).
+  // The router measures distances in one unit shared by the rival laws, not
+  // in `scale`, which describes the rows' own spread for readers of the file.
   // Present but malformed fails the load.
   struct RoutingDomain {
     std::vector<std::string> features;

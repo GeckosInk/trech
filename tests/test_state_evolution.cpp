@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -615,6 +616,43 @@ int main() {
     expect(blind.routing.sets.size() == 1 && blind.routing.sets[0].elementsUnscorable == 4 &&
                approx(blind.state[0], 0.0),
            "a missing routing feature leaves the element unscorable and untouched");
+  }
+
+  // In a gap the rivals' distances share one unit per fact (the span of the rivals' combined
+  // range). The first law met `share` at one value only, so its own spread is the 1e-9 floor:
+  // measured in that unit it could never be the nearest, however close the element is.
+  {
+    auto formed = makeLinear("se_route_point.json", {"t"}, {"d_x_dt"}, {{0.0}}, {1.0}, 3.0,
+                             "\"routing_domain\":{\"features\":[\"share\"],\"min\":[0.9],\"max\":[0.9],\"scale\":[1e-9]},");
+    auto molten = makeLinear("se_route_wide.json", {"t"}, {"d_x_dt"}, {{0.0}}, {2.0}, 3.0,
+                             "\"routing_domain\":{\"features\":[\"share\"],\"min\":[0],\"max\":[0.8],\"scale\":[0.25]},");
+    StateEvolution op;
+    op.addStage("formed_law", DimensionScale::kMeso, formed.get());
+    op.addStage("molten_law", DimensionScale::kMeso, molten.get());
+    EvolutionRequest req;
+    req.fields.push_back({"x"});
+    req.auxNames = {"share", "t"};
+    req.elementCount = 4;
+    req.state = {0.0, 0.0, 0.0, 0.0};
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    req.aux = {0.87, 0.0,   0.82, 0.0,   nan, 0.0,   0.4, 0.0};
+    req.dt = 1.0;
+    req.routeByDomain = true;
+    const EvolutionResult r = op.evolve(req);
+    expect(approx(r.state[0], 1.0) && approx(r.state[1], 2.0),
+           "a gap element runs the law whose range is nearer in shared units");
+    expect(approx(r.state[2], 0.0) && r.routing.sets.size() == 1 && r.routing.sets[0].elementsUncovered == 1,
+           "a fact that is not a number belongs to no trained regime");
+    expect(approx(r.state[3], 2.0) && r.routing.sets[0].elementsNearest == 2 &&
+               r.routing.sets[0].elementsOverlapping == 0,
+           "only the two gap elements are counted as nearest");
+    // An input that is not a number is no nearer to one law than to another.
+    req.aux = {0.4, nan,   0.4, 0.0,   0.9, nan,   0.4, 0.0};
+    req.state = {0.0, 0.0, 0.0, 0.0};
+    const EvolutionResult blind = op.evolve(req);
+    expect(approx(blind.state[0], 0.0) && approx(blind.state[2], 0.0) &&
+               blind.routing.sets[0].elementsUncovered == 2,
+           "an input that is not a number leaves the element untouched");
   }
 
   // Rival arbitration: two meso laws cover the SAME elements for the same rate.

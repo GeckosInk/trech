@@ -41,37 +41,45 @@
       "hi_glass_silica_fraction"
     ],
     "min": [
-      0.5032642143250979,
+      0.5028485247821406,
       1.0,
       0.0,
-      0.9
+      0.8529411764705882
     ],
     "max": [
       1.0,
       1.0,
-      0.8,
+      0.8484848484848485,
       1.0
     ],
     "scale": [
-      0.03077053778073839,
+      0.011568495574900991,
       1e-09,
-      0.16413002199797322,
-      0.03242008563890391
+      0.28085176750581614,
+      0.05574120138845031
     ],
-    "n_rows": 56070,
+    "n_rows": 61653,
     "source": {
-      "runs": [
-        "build/glass_routing/pair_train_1500",
-        "build/glass_routing/pair_train_1600",
-        "build/glass_routing/pair_train_1700",
-        "build/glass_routing/pair_train_1750",
-        "build/glass_routing/pair_train_1880",
-        "build/glass_routing/pair_train_high_1600",
-        "build/glass_routing/pair_train_high_1880"
+      "measured_by": "tools/torch/build_glass_routing_domains.py",
+      "cells_per_side": [
+        4,
+        6,
+        7,
+        9
+      ],
+      "furnace_temperature_k": [
+        1500,
+        1540,
+        1600,
+        1640,
+        1700,
+        1780,
+        1840,
+        1880
       ],
       "source": "hook_emits",
-      "tag": "pair_state_sample_glass__melt",
-      "expand": "samples"
+      "expand": "samples",
+      "tag": "pair_state_sample_glass__melt"
     }
   }
 }

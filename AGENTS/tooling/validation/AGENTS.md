@@ -26,8 +26,9 @@ explains coverage, the phase results and why this remains teacher evidence.
 
 The [multi-scale domain study](../../../docs/inference/multiscale_domain_study.md) includes the named
 TorchScript atomic replay, density/lineage results and the independently sampled recursive
-observer recipe. The suite's furnace regressions include the 1820 K routing pair
-and the high-precision inventory check. For an isolated suite run, set `RIDGE_MODEL` and
+observer recipe. The suite's furnace regressions include the 1820 K routing pair,
+routing on two lattice sizes its ranges were not measured on (5 and 10 cells per side, since
+2026-12-26) and the high-precision inventory check. For an isolated suite run, set `RIDGE_MODEL` and
 `REPORT_OPTICS_MD` / `REPORT_OPTICS_JSON` / `REPORT_OPTICS_TXT` alongside the main report
 paths. The optics demo consumes the exported ridge from that run.
 

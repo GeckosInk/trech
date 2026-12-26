@@ -10,9 +10,11 @@ and writes it into the model as
     "routing_domain": {"features": [...], "min": [...], "max": [...], "scale": [...],
                        "n_rows": N, "source": {...}}
 
-``scale`` is the rows' standard deviation (floored at 1 % of the span, or 1e-9 when constant), so
-the engine measures a gap element's overflow in units of the population's own spread. The block
-is measured, never authored: every number comes from the rows, and the source runs, tag and
+``scale`` is the rows' standard deviation (floored at 1 % of the span, or 1e-9 when constant). It
+describes the population; the engine's router does not use it (since 2026-12-26 it measures how far
+an element lies outside each rival law in one unit they share). Harvest the rows over every value
+the facts can take in use, not over one setting of the system. The block is measured, never
+authored: every number comes from the rows, and the source runs, tag and
 row count are recorded beside it. The model's weights and every other key are left unchanged.
 
     trech-measure-routing-domain --runs build/glass_routing/run_* --source hook_emits \\

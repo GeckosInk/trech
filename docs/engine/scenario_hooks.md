@@ -603,8 +603,16 @@ load. Changing either after startup requires a restart.
     Prediction never reads it.
   - Measured ranges leave thin gaps between neighbouring regimes. An element no rival covers but
     inside the rivals' combined envelope (per feature, the union of their ranges) runs the single
-    nearest rival, by overflow in each model's own scale units, and is counted as
-    `elementsNearest`. An element outside the envelope belongs to no trained regime.
+    nearest rival and is counted as `elementsNearest`. Nearest adds up how far the element lies
+    beyond each of the rival's ranges, every feature measured in one unit shared by all rivals: the
+    width of the envelope along it. Two rivals therefore meet at the middle of a gap. (Until
+    2026-12-26 each rival used its own spread, so one trained at a single value, whose spread is
+    zero, could never be nearest.) An element outside the envelope, or with a feature that is not
+    a finite number, belongs to no trained regime.
+  - Measure the ranges over everything the feature can do in use, not over one setting. Example:
+    a furnace cell holds a whole number of batches, so a 6-cell lattice only ever shows 0.80 and
+    then 0.90 of its silica in glass, and a 7-cell lattice's 0.857 fell in between. Measured on
+    four lattice sizes the two ranges end at 0.848 and start at 0.853.
   - The check runs band by band in execution order, so a meso decision reads the intermediates
     the nano band just inferred for that element.
   - Rivals trained on the same regime both cover and both contribute unless evidence

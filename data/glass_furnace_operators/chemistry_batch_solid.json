@@ -49,25 +49,35 @@
       0.0
     ],
     "max": [
-      0.4919679389101764,
+      0.49994231228098074,
       0.0
     ],
     "scale": [
-      0.0193771915968033,
+      0.024060181817635598,
       1e-09
     ],
-    "n_rows": 39792,
+    "n_rows": 406932,
     "source": {
-      "runs": [
-        "build/glass_routing/train_1500",
-        "build/glass_routing/train_1600",
-        "build/glass_routing/train_1700",
-        "build/glass_routing/train_1750",
-        "build/glass_routing/train_1880"
+      "measured_by": "tools/torch/build_glass_routing_domains.py",
+      "cells_per_side": [
+        4,
+        6,
+        7,
+        9
+      ],
+      "furnace_temperature_k": [
+        1500,
+        1540,
+        1600,
+        1640,
+        1700,
+        1780,
+        1840,
+        1880
       ],
       "source": "hook_emits",
-      "tag": "chemistry_sample_batch_solid",
-      "expand": "samples"
+      "expand": "samples",
+      "tag": "chemistry_sample_batch_solid"
     }
   }
 }

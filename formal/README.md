@@ -34,6 +34,8 @@ Contract: [formal-laws handbook](../AGENTS/engine/formal/AGENTS.md).
 | [`Trech/Methods/Group.lean`](Trech/Methods/Group.lean) | `Trech.Methods.Group` | [`GroupHierarchy.cpp`](../src/ml/GroupHierarchy.cpp) (group assembly of `ctx.lift`, its recursion to any depth and its lineage flags) |
 | [`Trech/Methods/LeastSquares.lean`](Trech/Methods/LeastSquares.lean) | `Trech.Methods.LeastSquares` | [`LeastSquaresStatistics.hpp`](../include/trech/ml/LeastSquaresStatistics.hpp), called by [`DomainLearner.cpp`](../src/ml/DomainLearner.cpp) (split score) |
 | [`Trech/Methods/PairInteraction.lean`](Trech/Methods/PairInteraction.lean) | `Trech.Methods.PairInteraction` | [`PairInteraction.cpp`](../src/ml/PairInteraction.cpp) (antisymmetric exchange) |
+| [`Trech/Methods/MessagePassing.lean`](Trech/Methods/MessagePassing.lean) | `Trech.Methods.MessagePassing` | [`PairInteraction.cpp`](../src/ml/PairInteraction.cpp) (messages between pair stages: reach, conservation, passes) |
+| [`Trech/Methods/DomainRoute.lean`](Trech/Methods/DomainRoute.lean) | `Trech.Methods.DomainRoute` | [`DomainRouting.cpp`](../src/ml/DomainRouting.cpp) (which rival law serves an element) |
 | [`Trech/Methods/Arbiter.lean`](Trech/Methods/Arbiter.lean) | `Trech.Methods.Arbiter` | [`MethodArbiter.cpp`](../src/ml/MethodArbiter.cpp) |
 | [`Trech/Methods/Band.lean`](Trech/Methods/Band.lean) | `Trech.Methods.Band` | [`StateEvolution.cpp`](../src/ml/StateEvolution.cpp) (stage order inside a `ctx.evolve` scale band) |
 | [`Trech/Methods/Route.lean`](Trech/Methods/Route.lean) | `Trech.Methods.Route` | [`DomainLearner.cpp`](../src/ml/DomainLearner.cpp) (domain routing, splits and merges of `ctx.learnDomains`) |

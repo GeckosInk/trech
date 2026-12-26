@@ -1,0 +1,792 @@
+{
+ "schema": "trech_glass_routing_domains_v1",
+ "tool": "tools/torch/build_glass_routing_domains.py",
+ "measured": [
+  {
+   "tag": "thermal_sample_batch_solid",
+   "n_rows": 407540,
+   "models": [
+    "data/glass_furnace_operators/thermal_batch_solid.json",
+    "data/glass_furnace_operators_trained/thermal_batch_solid.json"
+   ],
+   "ranges": {
+    "melt_fraction": [
+     0.0,
+     0.49999622157107654
+    ],
+    "glass_silica_fraction": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "tag": "chemistry_sample_batch_solid",
+   "n_rows": 406932,
+   "models": [
+    "data/glass_furnace_operators/chemistry_batch_solid.json",
+    "data/glass_furnace_operators_trained/chemistry_batch_solid.json"
+   ],
+   "ranges": {
+    "melt_fraction": [
+     0.0,
+     0.49994231228098074
+    ],
+    "glass_silica_fraction": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "tag": "thermal_sample_melt",
+   "n_rows": 130457,
+   "models": [
+    "data/glass_furnace_operators/thermal_melt.json",
+    "data/glass_furnace_operators_trained/thermal_melt.json"
+   ],
+   "ranges": {
+    "melt_fraction": [
+     0.5001276860448074,
+     1.0
+    ],
+    "glass_silica_fraction": [
+     0.0,
+     0.8484848484848485
+    ]
+   }
+  },
+  {
+   "tag": "chemistry_sample_melt",
+   "n_rows": 131065,
+   "models": [
+    "data/glass_furnace_operators/chemistry_melt.json",
+    "data/glass_furnace_operators_trained/chemistry_melt.json"
+   ],
+   "ranges": {
+    "melt_fraction": [
+     0.5000026567027829,
+     1.0
+    ],
+    "glass_silica_fraction": [
+     0.0,
+     0.8484848484848485
+    ]
+   }
+  },
+  {
+   "tag": "thermal_sample_glass",
+   "n_rows": 114803,
+   "models": [
+    "data/glass_furnace_operators/thermal_glass.json",
+    "data/glass_furnace_operators_trained/thermal_glass.json"
+   ],
+   "ranges": {
+    "melt_fraction": [
+     1.0,
+     1.0
+    ],
+    "glass_silica_fraction": [
+     0.8529411764705882,
+     1.0
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_batch_solid__batch_solid",
+   "n_rows": 741931,
+   "models": [
+    "data/glass_furnace_operators/conduction_batch_solid__batch_solid.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     0.0,
+     0.4991046764669173
+    ],
+    "hi_melt_fraction": [
+     0.0,
+     0.4999536078825363
+    ],
+    "lo_glass_silica_fraction": [
+     0.0,
+     0.0
+    ],
+    "hi_glass_silica_fraction": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_batch_solid__glass",
+   "n_rows": 429,
+   "models": [
+    "data/glass_furnace_operators/conduction_batch_solid__glass.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     0.0,
+     0.49973575465805414
+    ],
+    "hi_melt_fraction": [
+     1.0,
+     1.0
+    ],
+    "lo_glass_silica_fraction": [
+     0.0,
+     0.0
+    ],
+    "hi_glass_silica_fraction": [
+     0.8529411764705882,
+     1.0
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_batch_solid__melt",
+   "n_rows": 59975,
+   "models": [
+    "data/glass_furnace_operators/conduction_batch_solid__melt.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     0.0,
+     0.49997581956784287
+    ],
+    "hi_melt_fraction": [
+     0.5000149921934214,
+     1.0
+    ],
+    "lo_glass_silica_fraction": [
+     0.0,
+     0.0
+    ],
+    "hi_glass_silica_fraction": [
+     0.0,
+     0.8333333333333334
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_glass__glass",
+   "n_rows": 170262,
+   "models": [
+    "data/glass_furnace_operators/conduction_glass__glass.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     1.0,
+     1.0
+    ],
+    "hi_melt_fraction": [
+     1.0,
+     1.0
+    ],
+    "lo_glass_silica_fraction": [
+     0.8529411764705882,
+     1.0
+    ],
+    "hi_glass_silica_fraction": [
+     0.8529411764705882,
+     1.0
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_glass__melt",
+   "n_rows": 61653,
+   "models": [
+    "data/glass_furnace_operators/conduction_glass__melt.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     0.5028485247821406,
+     1.0
+    ],
+    "hi_melt_fraction": [
+     1.0,
+     1.0
+    ],
+    "lo_glass_silica_fraction": [
+     0.0,
+     0.8484848484848485
+    ],
+    "hi_glass_silica_fraction": [
+     0.8529411764705882,
+     1.0
+    ]
+   }
+  },
+  {
+   "tag": "pair_state_sample_melt__melt",
+   "n_rows": 189750,
+   "models": [
+    "data/glass_furnace_operators/conduction_melt__melt.json"
+   ],
+   "ranges": {
+    "lo_melt_fraction": [
+     0.5000032874400089,
+     1.0
+    ],
+    "hi_melt_fraction": [
+     0.5004344699576359,
+     1.0
+    ],
+    "lo_glass_silica_fraction": [
+     0.0,
+     0.8333333333333334
+    ],
+    "hi_glass_silica_fraction": [
+     0.0,
+     0.8484848484848485
+    ]
+   }
+  }
+ ],
+ "held_out_sizes": [
+  {
+   "cells_per_side": 5,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 380,
+   "glass_units_declared": 380,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 8,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 304,
+   "glass_units_declared": 304,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 10,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 3642,
+   "pairs_in_gap": 7,
+   "disagreements": {
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 1,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 2
+   },
+   "glass_units": 394,
+   "glass_units_declared": 394,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 11,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 4972,
+   "pairs_in_gap": 6,
+   "disagreements": {},
+   "glass_units": 382,
+   "glass_units_declared": 382,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 12,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 6646,
+   "pairs_in_gap": 3,
+   "disagreements": {},
+   "glass_units": 357,
+   "glass_units_declared": 357,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 5,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 413,
+   "glass_units_declared": 413,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 8,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 38,
+   "pairs_in_gap": 83,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 11,
+    "thermal_melt -> thermal_batch_solid": 10,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 17,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 13,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 1
+   },
+   "glass_units": 536,
+   "glass_units_declared": 536,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 10,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 1033,
+   "pairs_in_gap": 54,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 2,
+    "thermal_melt -> thermal_batch_solid": 14,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 10,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 4
+   },
+   "glass_units": 534,
+   "glass_units_declared": 533,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 11,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 4540,
+   "pairs_in_gap": 4,
+   "disagreements": {
+    "conduction_glass_melt -> conduction_batch_solid_glass": 3
+   },
+   "glass_units": 488,
+   "glass_units_declared": 480,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 12,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 7841,
+   "pairs_in_gap": 6,
+   "disagreements": {
+    "conduction_glass_melt -> conduction_batch_solid_glass": 3
+   },
+   "glass_units": 489,
+   "glass_units_declared": 492,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 5,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 19,
+   "pairs_in_gap": 19,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 2,
+    "thermal_melt -> thermal_batch_solid": 4,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 6,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 1
+   },
+   "glass_units": 760,
+   "glass_units_declared": 760,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 8,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 785,
+   "glass_units_declared": 785,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 10,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 9,
+   "pairs_in_gap": 5,
+   "disagreements": {},
+   "glass_units": 640,
+   "glass_units_declared": 640,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 11,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 527,
+   "pairs_in_gap": 12,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 1,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 2,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 1,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 1
+   },
+   "glass_units": 632,
+   "glass_units_declared": 630,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 12,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 2926,
+   "pairs_in_gap": 8,
+   "disagreements": {
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 1,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 1
+   },
+   "glass_units": 619,
+   "glass_units_declared": 619,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 5,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 0.9998,
+   "cells_in_gap": 2,
+   "pairs_in_gap": 61,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 1,
+    "thermal_melt -> thermal_batch_solid": 1,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 3,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 2,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 25
+   },
+   "glass_units": 760,
+   "glass_units_declared": 760,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 8,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 808,
+   "glass_units_declared": 808,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 10,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 53,
+   "pairs_in_gap": 3,
+   "disagreements": {
+    "conduction_glass_melt -> conduction_batch_solid_glass": 3
+   },
+   "glass_units": 832,
+   "glass_units_declared": 832,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 11,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 445,
+   "pairs_in_gap": 10,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 1,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 2
+   },
+   "glass_units": 781,
+   "glass_units_declared": 781,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 12,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 1167,
+   "pairs_in_gap": 21,
+   "disagreements": {
+    "thermal_glass -> thermal_melt": 2,
+    "thermal_melt -> thermal_batch_solid": 1,
+    "conduction_batch_solid_glass -> conduction_batch_solid_melt": 2,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 4,
+    "conduction_glass_melt -> conduction_melt_melt": 7
+   },
+   "glass_units": 719,
+   "glass_units_declared": 719,
+   "same_product": false,
+   "same_thermal": false
+  }
+ ],
+ "measured_sizes_new_temperatures": [
+  {
+   "cells_per_side": 4,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 0.9997,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 24,
+   "disagreements": {
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 24
+   },
+   "glass_units": 411,
+   "glass_units_declared": 411,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 6,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 324,
+   "glass_units_declared": 324,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 7,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 294,
+   "glass_units_declared": 294,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 9,
+   "furnace_temperature_k": 1560,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 3070,
+   "pairs_in_gap": 73,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 3,
+    "thermal_melt -> thermal_batch_solid": 20,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 22,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 1,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 2
+   },
+   "glass_units": 380,
+   "glass_units_declared": 382,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 4,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 464,
+   "glass_units_declared": 464,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 6,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 101,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 474,
+   "glass_units_declared": 474,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 7,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 588,
+   "glass_units_declared": 588,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 9,
+   "furnace_temperature_k": 1650,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 2,
+   "pairs_in_gap": 6,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 1,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 2,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 3
+   },
+   "glass_units": 477,
+   "glass_units_declared": 477,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 4,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 504,
+   "glass_units_declared": 504,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 6,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 648,
+   "glass_units_declared": 648,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 7,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 0.9999,
+   "pair_agreement": 0.9998,
+   "cells_in_gap": 131,
+   "pairs_in_gap": 269,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 17,
+    "thermal_melt -> thermal_batch_solid": 44,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 69,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 12,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 1,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 7
+   },
+   "glass_units": 603,
+   "glass_units_declared": 603,
+   "same_product": true,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 9,
+   "furnace_temperature_k": 1750,
+   "cell_agreement": 0.9999,
+   "pair_agreement": 0.9999,
+   "cells_in_gap": 162,
+   "pairs_in_gap": 287,
+   "disagreements": {
+    "chemistry_batch_solid -> chemistry_melt": 22,
+    "thermal_melt -> thermal_batch_solid": 53,
+    "conduction_batch_solid_batch_solid -> conduction_batch_solid_melt": 80,
+    "conduction_batch_solid_melt -> conduction_melt_melt": 26,
+    "conduction_glass_melt -> conduction_batch_solid_glass": 2,
+    "conduction_melt_melt -> conduction_batch_solid_melt": 13
+   },
+   "glass_units": 720,
+   "glass_units_declared": 720,
+   "same_product": false,
+   "same_thermal": false
+  },
+  {
+   "cells_per_side": 4,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 732,
+   "glass_units_declared": 732,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 6,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 0,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 648,
+   "glass_units_declared": 648,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 7,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 328,
+   "pairs_in_gap": 0,
+   "disagreements": {},
+   "glass_units": 742,
+   "glass_units_declared": 742,
+   "same_product": true,
+   "same_thermal": true
+  },
+  {
+   "cells_per_side": 9,
+   "furnace_temperature_k": 1820,
+   "cell_agreement": 1,
+   "pair_agreement": 1,
+   "cells_in_gap": 1,
+   "pairs_in_gap": 1,
+   "disagreements": {},
+   "glass_units": 720,
+   "glass_units_declared": 720,
+   "same_product": true,
+   "same_thermal": true
+  }
+ ]
+}

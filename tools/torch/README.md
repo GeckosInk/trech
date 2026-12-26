@@ -436,6 +436,20 @@ PYTHONPATH=tools/torch python -m trech_torch.routing_domain --runs build/glass_r
   --model data/glass_furnace_operators_trained/thermal_melt.json
 ```
 
+Take the rows from every setting the law will meet. A furnace cell holds a whole number of batches,
+so one lattice size only shows a few glass fractions. Ranges measured on 6 cells per side left the
+cells of other sizes between two laws, and a 5-cell furnace then made no glass at all.
+[`build_glass_routing_domains.py`](build_glass_routing_domains.py) therefore measures the furnace's 16
+operator files on four sizes and eight temperatures, and then checks sizes and temperatures it did
+not measure against declared materials. It takes about 4 minutes with `--jobs 6`:
+
+```bash
+PYTHONPATH=tools/torch build/render-venv/bin/python tools/torch/build_glass_routing_domains.py --jobs 6
+```
+
+Its [record](../../data/glass_furnace_operators/routing_build_record.json) lists the measured ranges
+and, per check run, how often the engine's choice agreed and whether the product was the same.
+
 ## Online domain learner states
 
 `python -m trech_torch.domain_learner extract` copies an online learner's state

@@ -42,36 +42,44 @@
     ],
     "min": [
       0.0,
-      0.5002531322162883,
+      0.5000149921934214,
       0.0,
       0.0
     ],
     "max": [
-      0.4999897751636534,
+      0.49997581956784287,
       1.0,
       0.0,
-      0.8
+      0.8333333333333334
     ],
     "scale": [
-      0.06429736511286131,
-      0.07642818724646937,
+      0.0628721509134098,
+      0.07714497694540577,
       1e-09,
-      0.07017759375482673
+      0.11682228888584276
     ],
-    "n_rows": 51098,
+    "n_rows": 59975,
     "source": {
-      "runs": [
-        "build/glass_routing/pair_train_1500",
-        "build/glass_routing/pair_train_1600",
-        "build/glass_routing/pair_train_1700",
-        "build/glass_routing/pair_train_1750",
-        "build/glass_routing/pair_train_1880",
-        "build/glass_routing/pair_train_high_1600",
-        "build/glass_routing/pair_train_high_1880"
+      "measured_by": "tools/torch/build_glass_routing_domains.py",
+      "cells_per_side": [
+        4,
+        6,
+        7,
+        9
+      ],
+      "furnace_temperature_k": [
+        1500,
+        1540,
+        1600,
+        1640,
+        1700,
+        1780,
+        1840,
+        1880
       ],
       "source": "hook_emits",
-      "tag": "pair_state_sample_batch_solid__melt",
-      "expand": "samples"
+      "expand": "samples",
+      "tag": "pair_state_sample_batch_solid__melt"
     }
   }
 }
