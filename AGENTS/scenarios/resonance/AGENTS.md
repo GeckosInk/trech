@@ -95,10 +95,34 @@ stacks. A spiral readout has no n + 1 samples, so pass `grid=n` to `acquire_radi
 `radial_noise_sigma`, or the receiver noise takes the wrong scale. Iterative / Cartesian /
 cylinder: 16³ 0.977 / 0.976 / 0.976, 24³ 0.970 / 0.973 / 0.969, 48³ 0.988 / 0.986 / 0.989, 64³
 0.986 / 0.987 / 0.989, 96³ 0.987 / 0.988 / 0.990 in 3–4 iterations, with 1, 2, 6, 11 and 24
-interleaves per partition. The object has no off-resonance, which favours long spiral readouts.
+interleaves per partition. This comparison has no off-resonance, which favours long spiral readouts (next block).
 
 `--partition-rotation golden` turns partition q by q golden angles (π/φ for spokes, 2π/φ for
 interleaves) and `--stack-acceleration R` keeps 1/R of the shots; both apply to either stack. Golden
 rotation gains 0.002–0.003 on undersampled stars and nothing at R = 1. On undersampled spirals it is
 mixed (48³: −0.016 at R = 2, +0.135 at R = 3). A golden fraction of the arm gap was tried and did no
 better.
+
+`--off-resonance-size` (2026-12-26, [`scripts/mr_off_resonance.py`](../../../scripts/mr_off_resonance.py),
+`off_resonance_comparison`) repeats Cartesian, aligned stars and aligned spirals in the field the
+object's own tissues disturb. Rules to keep:
+
+- The field is computed: `OFF_RESONANCE["susceptibility_ppm"]` → `susceptibility_field_ppm` (dipole
+  kernel, Lorentz-corrected, padded) → `shim` (signal-weighted constant and three gradients). Do not
+  declare a field shape. The phantom gains one air cavity here only; the other comparisons keep theirs.
+- A reconstruction reads the field map it measured (`field_map` from the same stack at a second
+  echo), never the true field. `corrected_with_true_field` is the labelled exception. It is not an upper
+  bound: it averages the true field per voxel, and the smoothed map can score slightly higher.
+- `FrequencySegments` needs evenly spaced frequencies: `StackModel` uses the spacing to write E^H E
+  as `count` convolution kernels. It bounds |c_l| (`LARGEST`), or NUFFT error is amplified.
+- `StackEncoder`/`StackModel` separate slices along kz, so they need the same shots on every
+  partition and refuse golden rotation. The kooshball is not covered.
+- Map smoothing (0.75 voxels) was chosen from seven widths on this phantom's score at 1.5 and 3 T.
+  Unsmoothed maps (10 Hz median error) make 10 and 15 ms spirals worse than no correction.
+- `receive`, `encode_cartesian` and `least_squares_image` are shared by all comparisons; the split
+  left every earlier record and archive byte-identical.
+
+Measured at 48³, 1.5 T, volume / within 30 mm of the cavity: Cartesian 0.977 / 0.931 (0.986 / 0.974
+in a uniform field); 5 ms spirals 0.970 / 0.804 ignored, 0.971 / 0.855 corrected. The remaining loss
+is dephasing inside voxels before and during the readout. Fat's shift defeats a one-frequency map
+wherever fat and water share a voxel (48³), and is corrected at 96³.

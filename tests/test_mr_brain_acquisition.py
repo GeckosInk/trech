@@ -26,7 +26,11 @@ the protocol implies. These checks need only numpy (no Geant4 run):
   image like the stack of stars with a fraction of its excitations;
 - the gridded non-uniform FFT (mr_nufft) matches the direct sums to 1e-6 of the largest value
   on off-grid samples (2D and 3D, odd and even grids), its adjoint is the exact adjoint, and the
-  comparisons record that check and reconstruct the same images as the direct sums.
+  comparisons record that check and reconstruct the same images as the direct sums;
+- off resonance (mr_off_resonance): a magnetised sphere disturbs the field as magnetostatics says,
+  disturbed samples equal explicit voxel sums, the slice-by-slice model equals a dense matrix, a
+  uniform offset moves a Cartesian image by whole pixels and blurs a spiral until it is modelled, a
+  measured field map needs smoothing, and near an air cavity spirals lose more than spokes.
 """
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import mr_nufft  # noqa: E402
+import mr_off_resonance as off  # noqa: E402
 import run_magnetic_resonance_brain as mr  # noqa: E402
 
 QUIET = dict(mr.PROTOCOL, noise_fraction=0.0, readout_decay_ms=1e12)
@@ -586,6 +591,165 @@ class AcquisitionTests(unittest.TestCase):
             mr_nufft.RadialNufft(k, np.arange(4.0), (1, 0)).forward(np.zeros((3, 3)))
         with self.assertRaisesRegex(ValueError, "radial method"):
             mr.encode_radial(np.zeros((4, 4)), np.arange(4.0), k, "fast")
+
+
+class OffResonanceTests(unittest.TestCase):
+    PROTON = {"csf": 1.0, "grey": 0.82, "white": 0.7, "fat": 0.9, "muscle": 0.75, "skull": 0.12, "air": 0.0}
+
+    @staticmethod
+    def spirals(n, readout_ms=5.0):
+        return mr.stack_of_spirals_encoding(n, 180.0, QUIET, spiral=dict(mr.SPIRAL, max_readout_ms=readout_ms))
+
+    def test_sphere_disturbs_the_field_like_a_dipole(self):
+        n, radius, chi = 48, 9.0, -9.4
+        axis = np.arange(n) - n / 2 + 0.5
+        x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+        r = np.sqrt(x ** 2 + y ** 2 + z ** 2)
+        field = off.susceptibility_field_ppm(np.where(r < radius, chi, 0.0))
+        volume = np.count_nonzero(r < radius) / (4.0 / 3.0 * np.pi * radius ** 3)     # the voxelised sphere's
+        dipole = chi / 3.0 * volume * (radius / r) ** 3 * (3.0 * (z / r) ** 2 - 1.0)
+        outside = (r > radius + 2.0) & (r < 20.0)
+        self.assertLess(np.abs(field - dipole)[outside].max(), 0.06 * np.abs(dipole[outside]).max())
+        self.assertLess(np.abs(field[r < radius - 3.0]).max(), 0.03 * abs(chi))       # no net field inside
+        # Only differences of susceptibility matter.
+        np.testing.assert_allclose(off.susceptibility_field_ppm(np.where(r < radius, chi, 0.0) + 5.0), field, atol=1e-12)
+
+    def test_shim_removes_the_centre_frequency_and_gradients(self):
+        axis = mr.scanner_axis(12, 180.0)
+        x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+        weight = np.where(x ** 2 + y ** 2 + z ** 2 < 70.0 ** 2, 1.0, 0.0)
+        bump = np.exp(-((x - 20.0) ** 2 + y ** 2 + z ** 2) / 900.0)
+        left = off.shim(3.0 + 0.01 * x - 0.02 * y + 0.03 * z + bump, weight, axis)
+        np.testing.assert_allclose(left, off.shim(bump, weight, axis), atol=1e-12)
+        for term in (1.0, x, y, z):
+            self.assertAlmostEqual(float(np.sum(weight * left * term)), 0.0, places=6)
+
+    def test_frequency_segments_meet_their_tolerance(self):
+        times = 5e-3 + np.arange(313) * 16e-6
+        for low, high in ((-200.0, 300.0), (-900.0, 900.0), (40.0, 40.0)):
+            for tolerance in (1e-4, 1e-6):
+                segments = off.FrequencySegments(times, low, high, tolerance)
+                self.assertLessEqual(segments.max_error, tolerance)
+                self.assertLessEqual(np.abs(segments.table).max(), off.FrequencySegments.LARGEST * 1.001)
+                f = np.random.default_rng(1).uniform(low, high, 50)
+                sums = sum(segments.modulation[l][:, None] * segments.weights(f, l)[None, :] for l in range(segments.count))
+                np.testing.assert_allclose(sums, np.exp(-2j * np.pi * np.outer(times, f)), atol=2.0 * tolerance)
+        self.assertEqual(off.FrequencySegments(times, 40.0, 40.0).count, 1)
+        with self.assertRaises(ValueError):
+            off.FrequencySegments(times, 1.0, 0.0)
+
+    def test_disturbed_samples_and_the_slice_model_equal_dense_sums(self):
+        n = 8
+        k, _, times, _ = self.spirals(n)
+        rng = np.random.default_rng(3)
+        fine = mr.scanner_axis(n, 180.0, 2)
+        rho, field = rng.uniform(0.0, 1.0, (2 * n,) * 3), rng.uniform(-150.0, 220.0, (2 * n,) * 3)
+
+        def dense(axis, frequencies):
+            r = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1).reshape(-1, 3) * 1e-3
+            shots = np.tile(times, k.shape[0])
+            return np.exp(-2j * np.pi * (k.reshape(-1, 3) @ r.T + np.outer(shots, frequencies.ravel())))
+
+        samples = off.encode_off_resonance(off.StackEncoder(k, fine, n).forward, rho, field, times)
+        exact = (dense(fine, field) @ rho.ravel()).reshape(samples.shape)
+        self.assertLess(np.abs(samples - exact).max(), 3e-6 * np.abs(exact).max())
+        axis, coarse = mr.scanner_axis(n, 180.0), rng.uniform(-150.0, 220.0, (n,) * 3)
+        model, e = off.StackModel(k, axis, times, coarse, 1e-7), dense(axis, coarse)
+        x = rng.standard_normal((n,) * 3) + 1j * rng.standard_normal((n,) * 3)
+        y = e @ x.ravel()
+        back = (e.conj().T @ y).reshape(x.shape)
+        self.assertLess(np.abs(model.adjoint(y.reshape(samples.shape)) - back).max(), 1e-6 * np.abs(back).max())
+        self.assertLess(np.abs(model.normal(x) - back).max(), 1e-6 * np.abs(back).max())
+
+    def test_slice_model_without_off_resonance_is_the_3d_reconstruction(self):
+        n = 12
+        k, weights, times, _ = mr.stack_of_stars_encoding(n, 180.0)
+        fine, axis = mr.scanner_axis(n, 180.0, 2), mr.scanner_axis(n, 180.0)
+        rho = np.array([self.PROTON[mr.LAB_TISSUE[i]] for i in range(7)])[mr.build_phantom_3d(n, 180.0, axis=fine)]
+        samples = mr.acquire_radial_3d(rho, fine, k, times)
+        np.testing.assert_allclose(off.StackEncoder(k, fine, n).forward(rho), mr.encode_radial(rho, fine, k),
+                                   atol=1e-6 * np.abs(samples).max())
+        sigma = mr.radial_noise_sigma(samples, 3)
+        model = off.StackModel(k, axis, times, np.zeros((n,) * 3))
+        ours, record = mr.least_squares_image(model.adjoint(samples), model.normal, samples, sigma)
+        theirs, reference = mr.reconstruct_radial_iterative(samples, k, axis, sigma)
+        self.assertEqual(record["iterations"], reference["iterations"])
+        np.testing.assert_allclose(ours, theirs, atol=1e-5)
+
+    def test_slice_model_refuses_turned_partitions(self):
+        k, _, times, _ = mr.stack_of_stars_encoding(8, 180.0, rotation="golden")
+        with self.assertRaises(ValueError):
+            off.StackModel(k, mr.scanner_axis(8, 180.0), times, np.zeros((8,) * 3))
+
+    def test_uniform_offset_moves_cartesian_by_pixels_and_blurs_an_unmodelled_spiral(self):
+        n = 16
+        axis = mr.scanner_axis(n, 180.0)
+        rho = mr.block_mean(np.array([self.PROTON[mr.LAB_TISSUE[i]] for i in range(7)])[
+            mr.build_phantom_3d(n, 180.0, axis=mr.scanner_axis(n, 180.0, 2))], 2)
+        # One pixel's share of the bandwidth moves the image by one pixel along the readout: the phase
+        # -2 pi f t of an offset f grows with t exactly as that of a position f / (gamma_bar Gx) does.
+        offset = np.full(rho.shape, QUIET["readout_bandwidth_hz"] / n)
+        times = mr.encoding(n, 180.0, QUIET)["readout_times_s"]
+        moved = np.abs(np.fft.fftshift(np.fft.ifftn(np.fft.ifftshift(off.encode_off_resonance(
+            lambda image: mr.encode_cartesian(image, 180.0, n, QUIET), rho, offset, times, 0)))))
+        np.testing.assert_allclose(moved, np.roll(rho, 1, axis=0), atol=1e-5)
+        k, _, times, _ = self.spirals(n)
+        field = np.full(rho.shape, 300.0)
+        samples = off.encode_off_resonance(off.StackEncoder(k, axis, n).forward, rho, field, times)
+        corr = {}
+        for name, assumed in (("ignored", np.zeros_like(field)), ("modelled", field)):
+            model = off.StackModel(k, axis, times, assumed)
+            image, _ = mr.least_squares_image(model.adjoint(samples), model.normal, samples, 0.0, max_iterations=12)
+            corr[name] = np.corrcoef(rho.ravel(), image.ravel())[0, 1]
+        self.assertGreater(corr["modelled"], 0.99)
+        self.assertLess(corr["ignored"], corr["modelled"] - 0.05)
+
+    def test_field_map_recovers_a_smooth_field_and_smoothing_beats_its_noise(self):
+        n, step = 24, 1e-3
+        axis = np.arange(n) - n / 2
+        x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+        inside = x ** 2 + y ** 2 + z ** 2 < 100.0
+        field = 80.0 * np.exp(-((x - 4.0) ** 2 + y ** 2 + z ** 2) / 60.0) - 20.0
+        first = inside * np.exp(0.3j * y)
+        second = first * np.exp(-2j * np.pi * field * step)
+        np.testing.assert_allclose(off.field_map(first, second, step, floor=0.0)[inside], field[inside], atol=1e-9)
+        rng = np.random.default_rng(5)
+        noisy = [image + 0.05 * (rng.standard_normal(image.shape) + 1j * rng.standard_normal(image.shape))
+                 for image in (first, second)]
+        error = {s: float(np.median(np.abs(off.field_map(*noisy, step, s) - field)[inside])) for s in (0.0, 0.75)}
+        self.assertLess(error[0.75], 0.5 * error[0.0])
+
+    def test_near_an_air_cavity_spirals_lose_more_than_spokes_and_a_field_map_helps(self):
+        n = 24
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "off.npz"
+            result = mr.off_resonance_comparison(n, 180.0, self.PROTON, 1.0, archive, 1.5, [5.0])
+            with np.load(archive) as arrays:
+                self.assertEqual(arrays["tissue_field/field_hz"].shape, (n,) * 3)
+                truth = arrays["phantom"]
+                image = arrays["tissue_field/stack_of_spirals_5ms/corrected"]
+                self.assertAlmostEqual(np.corrcoef(truth.ravel(), image.ravel())[0, 1],
+                                       result["conditions"]["tissue_field"]["stack_of_spirals_5ms"]["corrected"]["phantom_corr"])
+        uniform, tissue = result["uniform_field"], result["conditions"]["tissue_field"]
+        fat = result["conditions"]["tissue_field_and_fat_shift"]
+        near = lambda record: record["near_cavity_corr"]  # noqa: E731
+        lost = {name: near(uniform[name]) - near(tissue[name]["uncorrected"]) for name in ("stack_of_stars", "stack_of_spirals_5ms")}
+        lost["cartesian"] = near(uniform["cartesian"]) - near(tissue["cartesian"])
+        self.assertGreater(lost["cartesian"], 0.03)     # signal lost before any readout: no trajectory escapes it
+        self.assertGreater(lost["stack_of_spirals_5ms"], lost["stack_of_stars"] + 0.02)
+        spiral = tissue["stack_of_spirals_5ms"]
+        self.assertGreater(near(spiral["corrected"]), near(spiral["uncorrected"]) + 0.01)
+        self.assertLess(near(spiral["corrected"]), near(tissue["stack_of_stars"]["uncorrected"]))
+        self.assertLess(fat["stack_of_spirals_5ms"]["uncorrected"]["phantom_corr"],
+                        spiral["uncorrected"]["phantom_corr"] - 0.02)
+        # Most of the head stays within 1 ppm, and the largest errors sit at the air (a few ppm).
+        self.assertGreater(tissue["field_hz"]["within_1ppm_fraction"], 0.95)
+        ppm = 1.5 * mr.GAMMA_BAR_HZ_PER_T * 1e-6
+        self.assertTrue(2.0 * ppm < max(-tissue["field_hz"]["min"], tissue["field_hz"]["max"]) < 9.4 * ppm)
+        self.assertLess(fat["field_hz"]["min"], -3.0 * ppm)
+        self.assertEqual(result["excitations"], {"cartesian": 576, "stack_of_stars": 912, "stack_of_spirals_5ms": 48})
+        with self.assertRaises(ValueError):
+            mr.off_resonance_comparison(n, 180.0, self.PROTON, 1.0, Path("unused"), 0.0)
 
 
 if __name__ == "__main__":

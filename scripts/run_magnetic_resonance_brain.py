@@ -39,6 +39,8 @@ Geant4-computed proton (1H) number density:
      conjugate-gradient least squares stopped at the declared noise level. Radial samples are
      encoded and back-projected with a gridded non-uniform FFT (mr_nufft.py), checked against
      the direct voxel sums on four spokes every run; --radial-encoding direct uses the sums.
+     --off-resonance-size compares the trajectories again in the field the head's own tissues disturb
+     (mr_off_resonance.py), without and with correction by a measured field map.
 
 Honest scope: the anatomy (which tissue sits where) is a digital phantom we define
 (BrainWeb-inspired); the per-tissue brightness is Geant4-derived; the imaging
@@ -61,12 +63,14 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional, Sequence
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mr_nufft import DEFAULT_OVERSAMPLING, DEFAULT_WIDTH, RadialNufft  # noqa: E402
+from mr_off_resonance import (StackEncoder, StackModel, encode_off_resonance, field_map, shim,  # noqa: E402
+                              susceptibility_field_ppm)
 
 # How radial samples are encoded and back-projected: "nufft" (gridded non-uniform FFT, the
 # default since 2026-12-14) or "direct" (explicit voxel sums, the reference; n^6 in 3D).
@@ -115,6 +119,26 @@ PROTOCOL = {
 SPIRAL = {
     "max_slew_t_per_m_per_s": 120.0,    # a common clinical limit
     "max_readout_ms": 5.0,              # interleaves are added until each reads out this fast
+}
+# What disturbs the field in the off-resonance comparison: how strongly each tissue magnetises
+# (volume susceptibility, ppm, SI) and how much slower fat's protons precess than water's. The field
+# itself is computed from these and the anatomy, never declared.
+# Water and air: Liu et al., J. Magn. Reson. Imaging 42, 23 (2015), who put brain tissue within
+# 0.1 ppm of water, so grey and white matter, CSF and muscle take water's value. Fat: 0.29 ppm above
+# water, head-and-neck fatty tissue (PMC7612304; other fats 0.19 to 0.57). Skull: no value could be
+# read from a source, so it takes water's. Fat's shift: Haskell et al., arXiv 2205.01028.
+OFF_RESONANCE = {
+    "susceptibility_ppm": {"air": 0.37, "csf": -9.035, "grey": -9.035, "white": -9.035,
+                           "muscle": -9.035, "skull": -9.035, "fat": -9.035 + 0.29},
+    "fat_shift_ppm": -3.5,
+    # The phantom has no air inside the head. Real heads do, and their sinuses cause most of the field
+    # error, so this comparison opens one cavity behind the forehead ([x, y, z] mm).
+    "air_cavity_mm": {"centre": (0.0, 62.0, -22.0), "semi_axes": (14.0, 9.0, 11.0)},
+    "near_cavity_mm": 30.0,             # radius around its centre that is also graded on its own
+    "field_map_range_ppm": 7.8,         # the two echoes are as far apart as +-this allows without wrapping
+    # Averaging the map's phase over neighbours. Unsmoothed, its noise (10 Hz) spoils readouts of 10 ms
+    # and more; much smoother, it no longer follows the field near the cavity.
+    "field_map_smoothing_voxels": 0.75,
 }
 # Rotation between neighbouring partitions of a stack: the golden angle of full spokes and of
 # spiral interleaves (pi and 2 pi over the golden ratio), which never repeats an angle.
@@ -340,6 +364,37 @@ def receiver_noise_sigma(peak: float, n: int, dims: int, protocol: dict = PROTOC
     return float(protocol["noise_fraction"] * peak * scale)
 
 
+def receive(samples: np.ndarray, decay: np.ndarray, n: int, dims: int, protocol: dict = PROTOCOL,
+            seed: int = RECEIVER_SEED) -> np.ndarray:
+    """What the receiver records of noise-free `samples` of an n-pixel-wide grid: the uniform readout
+    `decay` (shaped to broadcast) and fixed-seed complex noise (`receiver_noise_sigma`)."""
+    samples = samples * decay
+    noise = receiver_noise_sigma(np.abs(samples).max(), n, dims, protocol)
+    rng = np.random.default_rng(seed)
+    return samples + noise * (rng.standard_normal(samples.shape) + 1j * rng.standard_normal(samples.shape))
+
+
+def readout_decay(times_s: np.ndarray, protocol: dict = PROTOCOL) -> np.ndarray:
+    return np.exp(-times_s / (protocol["readout_decay_ms"] * 1e-3))
+
+
+def encode_cartesian(rho: np.ndarray, fov_mm: float, n: int, protocol: dict = PROTOCOL,
+                     gradient_scale: float = 1.0) -> np.ndarray:
+    """Noise- and decay-free spin-warp samples: 2D S[phase n, readout m], 3D S[readout m, phase p, q]."""
+    enc = encoding(n, fov_mm, protocol)
+    pos = scanner_axis(n, fov_mm, rho.shape[0] // n)
+    gamma = GAMMA_BAR_HZ_PER_T * gradient_scale
+    kx = gamma * enc["gx_t_per_m"] * enc["readout_steps"] * enc["dwell_s"]
+    kp = gamma * enc["phase_step_t_per_m"] * enc["phase_steps"] * enc["tau_s"]
+    ex = encoding_matrix(kx, pos)
+    ep = encoding_matrix(kp, pos)
+    if rho.ndim == 2:          # [y, x]
+        return ep @ rho @ ex.T
+    k = np.tensordot(ex, rho, axes=(1, 0))             # [m, y, z]
+    k = np.tensordot(k, ep, axes=(1, 1))               # [m, z, p]
+    return np.tensordot(k, ep, axes=(1, 1))            # [m, p, q]
+
+
 def acquire(rho: np.ndarray, fov_mm: float, n: int, protocol: dict = PROTOCOL,
             gradient_scale: float = 1.0, seed: int = RECEIVER_SEED) -> np.ndarray:
     """Spin-warp acquisition of a 2D [y, x] or 3D [x, y, z] proton-density object.
@@ -350,26 +405,10 @@ def acquire(rho: np.ndarray, fov_mm: float, n: int, protocol: dict = PROTOCOL,
     sum rho * exp(-2 pi i gamma_bar (Gx x t + Gy_n y tau [+ Gz_q z tau])), times the uniform
     readout decay exp(-t / T2*), plus fixed-seed complex receiver noise. `gradient_scale` makes
     the physical gradients differ from the nominal ones the reconstruction assumes."""
-    enc = encoding(n, fov_mm, protocol)
-    oversample = rho.shape[0] // n
-    pos = scanner_axis(n, fov_mm, oversample)
-    gamma = GAMMA_BAR_HZ_PER_T * gradient_scale
-    kx = gamma * enc["gx_t_per_m"] * enc["readout_steps"] * enc["dwell_s"]
-    kp = gamma * enc["phase_step_t_per_m"] * enc["phase_steps"] * enc["tau_s"]
-    ex = encoding_matrix(kx, pos)
-    ep = encoding_matrix(kp, pos)
-    decay = np.exp(-enc["readout_times_s"] / (protocol["readout_decay_ms"] * 1e-3))
-    if rho.ndim == 2:          # [y, x] -> S[phase n, readout m]
-        k = ep @ rho @ ex.T
-        k *= decay[None, :]
-    else:                      # [x, y, z] -> S[readout m, phase p, phase q]
-        k = np.tensordot(ex, rho, axes=(1, 0))         # [m, y, z]
-        k = np.tensordot(k, ep, axes=(1, 1))           # [m, z, p]
-        k = np.tensordot(k, ep, axes=(1, 1))           # [m, p, q]
-        k *= decay[:, None, None]
-    rng = np.random.default_rng(seed)
-    noise = receiver_noise_sigma(np.abs(k).max(), n, k.ndim, protocol)
-    return k + noise * (rng.standard_normal(k.shape) + 1j * rng.standard_normal(k.shape))
+    decay = readout_decay(encoding(n, fov_mm, protocol)["readout_times_s"], protocol)
+    along_readout = decay[None, :] if rho.ndim == 2 else decay[:, None, None]
+    return receive(encode_cartesian(rho, fov_mm, n, protocol, gradient_scale), along_readout, n, rho.ndim,
+                   protocol, seed)
 
 
 def reconstruct(k: np.ndarray) -> np.ndarray:
@@ -452,10 +491,7 @@ def acquire_radial(rho: np.ndarray, axis_mm: np.ndarray, kxy: np.ndarray,
 def reconstruct_radial(samples: np.ndarray, kxy: np.ndarray, weights: np.ndarray,
                        axis_mm: np.ndarray, method: str = "nufft") -> np.ndarray:
     """Density-compensated adjoint on the scanner grid, returned as a normalised magnitude."""
-    image = radial_normal_adjoint(samples * weights, kxy, axis_mm, method)
-    magnitude = np.abs(image)
-    peak = magnitude.max()
-    return magnitude / peak if peak > 0 else magnitude
+    return normalised_magnitude(radial_normal_adjoint(samples * weights, kxy, axis_mm, method))
 
 
 def radial_normal_adjoint(samples: np.ndarray, k_per_m: np.ndarray, axis_mm: np.ndarray,
@@ -498,28 +534,15 @@ def radial_toeplitz_kernel(k_per_m: np.ndarray, axis_mm: np.ndarray, method: str
     return np.fft.fftn(circulant)
 
 
-def reconstruct_radial_iterative(samples: np.ndarray, k_per_m: np.ndarray, axis_mm: np.ndarray,
-                                 noise_sigma: float, max_iterations: int = 200,
-                                 method: str = "nufft") -> tuple[np.ndarray, dict]:
-    """Least-squares radial reconstruction by conjugate gradients on E^H E x = E^H y.
+def least_squares_image(rhs: np.ndarray, normal: Callable[[np.ndarray], np.ndarray], samples: np.ndarray,
+                        noise_sigma: float, max_iterations: int = 200) -> tuple[np.ndarray, dict]:
+    """Conjugate gradients on E^H E x = E^H y (`rhs`), with `normal` applying E^H E.
 
-    E^H E is applied through `radial_toeplitz_kernel` (two FFTs of (2n)^D per iteration). Least
-    squares without density weights is the maximum-likelihood image for the white receiver noise,
-    and conjugate gradients regularise by stopping early: the iteration stops by the discrepancy
-    principle, as soon as the data residual |E x - y|^2 falls to the expected noise energy
+    Least squares without density weights is the maximum-likelihood image for the white receiver
+    noise, and conjugate gradients regularise by stopping early: the iteration stops by the
+    discrepancy principle, as soon as the data residual |E x - y|^2 falls to the expected noise energy
     2 sigma^2 per complex sample (`noise_sigma` per component, the level the protocol declares),
     and never uses the object. Returns the normalised magnitude and the stopping record."""
-    dims = k_per_m.shape[-1]
-    size = axis_mm.size
-    rhs = radial_normal_adjoint(samples, k_per_m, axis_mm, method)
-    spectrum = radial_toeplitz_kernel(k_per_m, axis_mm, method)
-    crop = (slice(0, size),) * dims
-
-    def normal(x: np.ndarray) -> np.ndarray:
-        padded = np.zeros((2 * size,) * dims, dtype=complex)
-        padded[crop] = x
-        return np.fft.ifftn(spectrum * np.fft.fftn(padded))[crop]
-
     data_energy = float(np.vdot(samples, samples).real)
     noise_energy = 2.0 * noise_sigma ** 2 * samples.size
     x = np.zeros_like(rhs)
@@ -544,11 +567,34 @@ def reconstruct_radial_iterative(samples: np.ndarray, k_per_m: np.ndarray, axis_
     else:
         if rr > 0.0:
             stopped = "max_iterations"
-    magnitude = np.abs(x)
-    peak = magnitude.max()
     record = {"iterations": iterations, "stopped_by": stopped,
               "residual_to_noise": misfit / noise_energy if noise_energy > 0 else None}
-    return (magnitude / peak if peak > 0 else magnitude), record
+    return normalised_magnitude(x), record
+
+
+def normalised_magnitude(image: np.ndarray) -> np.ndarray:
+    magnitude = np.abs(image)
+    peak = magnitude.max()
+    return magnitude / peak if peak > 0 else magnitude
+
+
+def reconstruct_radial_iterative(samples: np.ndarray, k_per_m: np.ndarray, axis_mm: np.ndarray,
+                                 noise_sigma: float, max_iterations: int = 200,
+                                 method: str = "nufft") -> tuple[np.ndarray, dict]:
+    """Least-squares radial reconstruction (`least_squares_image`), with E^H E applied through
+    `radial_toeplitz_kernel` (two FFTs of (2n)^D per iteration)."""
+    dims = k_per_m.shape[-1]
+    size = axis_mm.size
+    rhs = radial_normal_adjoint(samples, k_per_m, axis_mm, method)
+    spectrum = radial_toeplitz_kernel(k_per_m, axis_mm, method)
+    crop = (slice(0, size),) * dims
+
+    def normal(x: np.ndarray) -> np.ndarray:
+        padded = np.zeros((2 * size,) * dims, dtype=complex)
+        padded[crop] = x
+        return np.fft.ifftn(spectrum * np.fft.fftn(padded))[crop]
+
+    return least_squares_image(rhs, normal, samples, noise_sigma, max_iterations)
 
 
 def radial_noise_sigma(samples: np.ndarray, dims: int = 2, protocol: dict = PROTOCOL,
@@ -672,20 +718,14 @@ def acquire_radial_3d(rho: np.ndarray, axis_mm: np.ndarray, kxyz: np.ndarray,
     The receiver noise is the Cartesian 3D acquisition's per-sample level on the same grid
     (`receiver_noise_sigma`; until 2026-12-16 it omitted the 3D scale, about 4x the Cartesian
     noise per sample at 96^3)."""
-    samples = encode_radial(rho, axis_mm, kxyz, method)
-    samples *= np.exp(-times_s / (protocol["readout_decay_ms"] * 1e-3))
-    rng = np.random.default_rng(seed)
-    noise = receiver_noise_sigma(np.abs(samples).max(), grid or kxyz.shape[1] - 1, 3, protocol)
-    return samples + noise * (rng.standard_normal(samples.shape) + 1j * rng.standard_normal(samples.shape))
+    return receive(encode_radial(rho, axis_mm, kxyz, method), readout_decay(times_s, protocol),
+                   grid or kxyz.shape[1] - 1, 3, protocol, seed)
 
 
 def reconstruct_radial_3d(samples: np.ndarray, kxyz: np.ndarray, weights: np.ndarray,
                           axis_mm: np.ndarray, method: str = "nufft") -> np.ndarray:
     """Density-compensated 3D adjoint on the scanner grid ([x, y, z]), as a normalised magnitude."""
-    image = radial_normal_adjoint(samples * weights, kxyz, axis_mm, method)
-    magnitude = np.abs(image)
-    peak = magnitude.max()
-    return magnitude / peak if peak > 0 else magnitude
+    return normalised_magnitude(radial_normal_adjoint(samples * weights, kxyz, axis_mm, method))
 
 
 def radial_comparison_3d(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
@@ -975,6 +1015,118 @@ def stack_of_spirals_comparison(n: int, fov_mm: float, proton: dict, ref: float,
     return stack_comparison("spirals", n, fov_mm, proton, ref, archive, method, rotation, acceleration)
 
 
+def off_resonance_object(n: int, fov_mm: float, proton: dict, ref: float) -> dict:
+    """The volumetric phantom with one air cavity, on the object grid, and the field error its own
+    tissues cause (ppm, relative to water at the shimmed centre frequency; the magnet points along z)."""
+    axis = scanner_axis(n, fov_mm, PROTOCOL["object_oversample"])
+    lab = build_phantom_3d(n, fov_mm, axis=axis)
+    cavity = OFF_RESONANCE["air_cavity_mm"]
+    grids = np.meshgrid(axis, axis, axis, indexing="ij", sparse=True)
+    lab[sum(((g - c) / a) ** 2 for g, c, a in zip(grids, cavity["centre"], cavity["semi_axes"])) <= 1.0] = LAB["air"]
+    tissues = [LAB_TISSUE[i] for i in range(len(LAB))]
+    rho = np.array([proton.get(t, 0.0) / ref for t in tissues])[lab]
+    chi = np.array([OFF_RESONANCE["susceptibility_ppm"][t] for t in tissues])[lab]
+    return {"axis_mm": axis, "lab": lab, "rho": rho,
+            "field_ppm": shim(susceptibility_field_ppm(chi), rho, axis)}
+
+
+def off_resonance_comparison(n: int, fov_mm: float, proton: dict, ref: float, archive: Path,
+                             tesla: float = 1.5, spiral_readouts_ms: Sequence[float] = (5.0,)) -> dict:
+    """Cartesian, stack-of-stars and stack-of-spirals acquisitions of one head in the field its own
+    tissues disturb, against the same acquisitions in a uniform field.
+
+    Each stack is reconstructed twice from its disturbed samples: as if the field were uniform, and
+    with a field map measured by repeating the same stack at a slightly later echo. No reconstruction
+    reads the true field, except `corrected_with_true_field`, which shows what a perfect map would give.
+    "tissue_field" lets fat precess at water's frequency; "tissue_field_and_fat_shift" does not."""
+    if not np.isfinite(tesla) or tesla <= 0:
+        raise ValueError("off-resonance needs a finite positive field strength")
+    thing = off_resonance_object(n, fov_mm, proton, ref)
+    rho, fine, axis = thing["rho"], thing["axis_mm"], scanner_axis(n, fov_mm)
+    over = PROTOCOL["object_oversample"]
+    truth, lit = block_mean(rho, over), rho > 0
+    hz_per_ppm = tesla * GAMMA_BAR_HZ_PER_T * 1e-6
+    echo_step = 1.0 / (2.0 * OFF_RESONANCE["field_map_range_ppm"] * hz_per_ppm)
+    cavity = OFF_RESONANCE["air_cavity_mm"]
+    grids = np.meshgrid(axis, axis, axis, indexing="ij", sparse=True)
+    near = sum((g - c) ** 2 for g, c in zip(grids, cavity["centre"])) <= OFF_RESONANCE["near_cavity_mm"] ** 2
+
+    def score(image: np.ndarray) -> dict:
+        return {"phantom_corr": float(np.corrcoef(truth.ravel(), image.ravel())[0, 1]),
+                "near_cavity_corr": float(np.corrcoef(truth[near], image[near])[0, 1])}
+
+    times_c = encoding(n, fov_mm)["readout_times_s"]
+    decay_c = readout_decay(times_c)[:, None, None]
+    stacks = {"stack_of_stars": stack_of_stars_encoding(n, fov_mm)}
+    for readout in spiral_readouts_ms:
+        stacks[f"stack_of_spirals_{readout:g}ms"] = stack_of_spirals_encoding(
+            n, fov_mm, spiral=dict(SPIRAL, max_readout_ms=float(readout)))
+
+    arrays = {"phantom": truth, "axis_mm": axis}
+    uniform = {"cartesian": score(reconstruct(acquire(rho, fov_mm, n)))}
+    ready = {}
+    for name, (k, weights, times, _) in stacks.items():
+        encoder = StackEncoder(k, fine, n)
+        level = StackModel(k, axis, times, np.zeros((n,) * 3))
+        samples = receive(encoder.forward(rho), readout_decay(times), n, 3)
+        image, solve = least_squares_image(level.adjoint(samples), level.normal, samples,
+                                           radial_noise_sigma(samples, 3, grid=n))
+        uniform[name] = dict(solve, **score(image), adjoint=score(normalised_magnitude(level.adjoint(samples * weights))))
+        ready[name] = (encoder, level)
+
+    conditions = {}
+    for condition, shift in (("tissue_field", 0.0), ("tissue_field_and_fat_shift", OFF_RESONANCE["fat_shift_ppm"])):
+        field = hz_per_ppm * (thing["field_ppm"] + np.where(thing["lab"] == LAB["fat"], shift, 0.0))
+        signal = block_mean(rho, over)
+        true_map = block_mean(rho * field, over) / np.where(signal > 0, signal, 1.0)
+        cartesian = reconstruct(receive(encode_off_resonance(
+            lambda image: encode_cartesian(image, fov_mm, n), rho, field, times_c, 0), decay_c, n, 3))
+        arrays[f"{condition}/field_hz"] = true_map
+        arrays[f"{condition}/cartesian"] = cartesian
+        record = {
+            "field_hz": {"min": float(field[lit].min()), "max": float(field[lit].max()),
+                         "rms": float(np.sqrt(np.mean(field[lit] ** 2))),
+                         "within_1ppm_fraction": float(np.mean(np.abs(field[lit]) <= hz_per_ppm))},
+            "cartesian": score(cartesian),
+        }
+        for name, (k, weights, times, _) in stacks.items():
+            encoder, level = ready[name]
+            echoes = [receive(encode_off_resonance(encoder.forward, rho, field, times + later),
+                              readout_decay(times + later), n, 3, seed=RECEIVER_SEED + index)
+                      for index, later in enumerate((0.0, echo_step))]
+            measured = field_map(level.adjoint(echoes[0] * weights), level.adjoint(echoes[1] * weights), echo_step,
+                                 OFF_RESONANCE["field_map_smoothing_voxels"])
+            sigma = radial_noise_sigma(echoes[0], 3, grid=n)
+            result = {}
+            for label, model in (("uncorrected", level), ("corrected", StackModel(k, axis, times, measured)),
+                                 ("corrected_with_true_field", StackModel(k, axis, times, true_map))):
+                image, solve = least_squares_image(model.adjoint(echoes[0]), model.normal, echoes[0], sigma)
+                result[label] = dict(solve, **score(image), segments=model.segments.count, adjoint=score(
+                    normalised_magnitude(model.adjoint(echoes[0] * weights))))
+                arrays[f"{condition}/{name}/{label}"] = image
+            error = (measured - true_map)[truth > 0.3]
+            arrays[f"{condition}/{name}/field_map_hz"] = measured
+            record[name] = dict(result, field_map={"rms_error_hz": float(np.sqrt(np.mean(error ** 2))),
+                                                   "median_abs_error_hz": float(np.median(np.abs(error)))})
+        conditions[condition] = record
+    np.savez_compressed(archive, **arrays)
+    return {
+        "role": "validation", "grid": n, "object_grid": n * over, "fov_mm": fov_mm, "b0_tesla": float(tesla),
+        "declared": OFF_RESONANCE,
+        "field_source": "dipole field of the object's own susceptibility map, after centre-frequency and linear shims",
+        "echo_time_ms": PROTOCOL["echo_time_ms"], "field_map_echo_step_ms": echo_step * 1e3,
+        "excitations": dict({"cartesian": n * n}, **{name: int(k.shape[0]) for name, (k, *_) in stacks.items()}),
+        "field_map_excitations": {name: int(k.shape[0]) for name, (k, *_) in stacks.items()},
+        "readout_ms": dict({"cartesian": float(np.ptp(times_c) * 1e3)},
+                           **{name: float(np.ptp(times) * 1e3) for name, (_, _, times, _) in stacks.items()}),
+        "uniform_field": uniform, "conditions": conditions, "archive": archive.name,
+    }
+
+
+def _pair(score: dict) -> str:
+    return f"{score['phantom_corr']:.4f} / {score['near_cavity_corr']:.4f}"
+
+
 def _encoding_note(radial: dict) -> str:
     check = radial["encoding"].get("check")
     if not check:
@@ -1116,6 +1268,13 @@ def main() -> int:
                          "or turned by the golden angle from one partition to the next")
     ap.add_argument("--stack-acceleration", type=float, default=1.0,
                     help="undersample a stack: keep 1/R of its spokes or interleaves (default 1: Nyquist)")
+    ap.add_argument("--off-resonance-size", type=int,
+                    help="also compare Cartesian, stack-of-stars and stack-of-spirals images of a head with an air "
+                         "cavity in the field its tissues disturb, on an even grid (at least 8)")
+    ap.add_argument("--off-resonance-tesla", type=float, default=1.5,
+                    help="field strength of the off-resonance comparison (default 1.5)")
+    ap.add_argument("--off-resonance-readout-ms", type=float, nargs="+", default=[SPIRAL["max_readout_ms"]],
+                    help="longest spiral readouts to compare: a longer one needs fewer excitations and blurs more")
     ap.add_argument("--radial-encoding", choices=RADIAL_METHODS, default="nufft",
                     help="radial encoding and adjoint: the gridded non-uniform FFT (default) or the "
                          "direct voxel sums it is checked against (n^6 in 3D: 48 takes about 15 s)")
@@ -1140,6 +1299,13 @@ def main() -> int:
         for size, encode, _ in stacks.values():
             if size is not None:
                 encode(size, args.fov_mm, **stack_options)
+        if args.off_resonance_size is not None:
+            if not (np.isfinite(args.off_resonance_tesla) and args.off_resonance_tesla > 0):
+                raise ValueError("--off-resonance-tesla must be a finite positive field strength")
+            for readout in args.off_resonance_readout_ms:
+                if not (np.isfinite(readout) and readout > 0):
+                    raise ValueError("--off-resonance-readout-ms needs finite positive durations")
+                stack_of_spirals_encoding(args.off_resonance_size, args.fov_mm, spiral=dict(SPIRAL, max_readout_ms=readout))
     except ValueError as exc:
         ap.error(str(exc))
     RUN_FLAGS[:] = ["--strict-config"] if args.strict_config else []
@@ -1321,6 +1487,10 @@ def main() -> int:
         if size is not None:
             payload[name + "_comparison"] = compare(size, args.fov_mm, proton, ref, out_run / f"mr_brain_{name}.npz",
                                                     args.radial_encoding, **stack_options)
+    if args.off_resonance_size is not None:
+        payload["off_resonance_comparison"] = off_resonance_comparison(
+            args.off_resonance_size, args.fov_mm, proton, ref, out_run / "mr_brain_off_resonance.npz",
+            args.off_resonance_tesla, args.off_resonance_readout_ms)
     emit = {"hook": "driver", "tag": "mr_brain_image", "event_id": -1,
             "step_index": -1, "payload": payload}
     (out_run / "trech_hook_emits.jsonl").write_text(json.dumps(emit) + "\n")
@@ -1353,6 +1523,16 @@ def main() -> int:
                   f"cylinder {stack['cartesian_within_cylinder_corr']:.4f}), iterative "
                   f"{stack['iterative']['phantom_corr']:.4f}; {stack['excitations']} excitations against "
                   f"{stack['cartesian_excitations']}; {_encoding_note(stack)}; archive {out_run / stack['archive']}")
+    if "off_resonance_comparison" in payload:
+        off = payload["off_resonance_comparison"]
+        for condition, record in off["conditions"].items():
+            print(f"off-resonance {off['b0_tesla']:g} T, {condition}: field {record['field_hz']['min']:.0f} to "
+                  f"{record['field_hz']['max']:.0f} Hz; r over the volume / near the air cavity")
+            print(f"  {'cartesian':24s} uniform {_pair(off['uniform_field']['cartesian'])}  disturbed {_pair(record['cartesian'])}")
+            for name in off["field_map_excitations"]:
+                print(f"  {name:24s} uniform {_pair(off['uniform_field'][name])}  disturbed "
+                      f"{_pair(record[name]['uncorrected'])}  corrected {_pair(record[name]['corrected'])}  "
+                      f"({off['excitations'][name]} excitations, field map as many again)")
     return 0
 
 

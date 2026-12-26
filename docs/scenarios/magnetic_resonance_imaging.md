@@ -338,15 +338,94 @@ With the Geant4-derived proton densities (2026-12-23, one Apple-silicon core):
 
 The spirals come within 0.003 of what their coverage allows, with 4 to 16 times fewer excitations
 than the Cartesian volume and 6 to 26 times fewer than the stack of stars. The 96³ run takes 26 s
-and 5.5 GB. **What this does not show:** the simulated magnet is perfectly uniform. A real one is
-not, and a spiral's long, curved readout blurs where the field is off, more than a spoke's. That
-effect is not modelled yet, so these results favour spirals.
+and 5.5 GB. **What this table does not show:** its magnet is perfectly uniform, which favours
+spirals. The [next section](#a-field-the-head-disturbs) repeats the comparison without that favour.
 
 The archive is `mr_brain_stack_of_spirals.npz`, and the `stack_of_spirals_comparison` block in
 `mr_brain_image.json` reports the readout time and the gradient and slew actually reached, next to
 their limits. The tests recompute both limits from the sampled positions, check that the arms are
 one step apart and that the weights add up to the sampled disc, compare samples with direct voxel
 sums, and place an off-centre point.
+
+### A field the head disturbs
+
+A scanner's field is only uniform until someone lies in it. Tissue magnetises slightly and air does
+not, so the field bends where the two meet, above all around the sinuses. A proton in a field that
+is off by a little precesses at a slightly wrong rate: it is *off resonance* by f Hz. Every sample
+taken t seconds after the excitation then carries an extra phase of f · t turns. A short readout
+barely notices. A spiral that reads for 5 ms turns 100 Hz into half a turn between its first and
+last sample, and the image blurs.
+
+```bash
+build/render-venv/bin/python scripts/run_magnetic_resonance_brain.py --off-resonance-size 48
+```
+
+`--off-resonance-size` (since 2026-12-26) images one head with three trajectories, each in a uniform
+field and in the field that head itself disturbs. `--off-resonance-tesla` sets the magnet (1.5 T by
+default), and `--off-resonance-readout-ms 5 10 20` compares several spiral lengths.
+
+**The field error is computed, not declared.** The driver declares how strongly each tissue
+magnetises (its *susceptibility*, in `OFF_RESONANCE`) and applies the law of a small magnetic dipole
+to the anatomy. It then subtracts the average and the three linear gradients, as a scanner's
+centre-frequency and shim adjustments do.
+
+- The values are water −9.035 ppm and air +0.37 ppm
+  ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC4406874)), with brain tissue within 0.1 ppm of water,
+  and fat 0.29 ppm above water ([head-and-neck study](https://pmc.ncbi.nlm.nih.gov/articles/PMC7612304)).
+  No sourced value for skull was found, so it takes water's.
+- The phantom had no air inside the head. This comparison opens one cavity the size of a sinus
+  behind the forehead (28 × 18 × 22 mm).
+- At 1.5 T the error runs from −201 to +303 Hz. 98.6% of the head stays within 1 ppm (64 Hz), and the
+  extremes, 3 to 5 ppm, touch the cavity. A
+  [review of off-resonance](https://arxiv.org/abs/2205.01028) gives under 1 ppm for most of the brain and
+  about 2 ppm at air interfaces, so this cavity is on the hard side.
+
+**The correction uses a measured map.** Each stack is acquired twice, the second time 1 ms later. The
+phase a voxel gains in between gives its frequency. The reconstruction then includes that frequency
+in its model of every sample. It never reads the true field. The price is a second scan.
+
+Results at 48³ with the Geant4-derived proton densities. Each cell gives the correlation with the
+phantom over the whole volume, then within 30 mm of the cavity's centre:
+
+| 1.5 T | Excitations | Uniform field | Disturbed, ignored | Disturbed, corrected |
+| --- | ---: | --- | --- | --- |
+| Cartesian (0.8 ms readout) | 2,304 | 0.986 / 0.974 | 0.977 / 0.931 | – |
+| Stars (0.8 ms) | 3,648 | 0.989 / 0.980 | 0.979 / 0.916 | 0.980 / 0.920 |
+| Spirals, 5 ms | 288 | 0.987 / 0.974 | 0.970 / 0.804 | 0.971 / 0.855 |
+| Spirals, 10 ms | 144 | 0.985 / 0.967 | 0.964 / 0.741 | 0.965 / 0.797 |
+| Spirals, 15 ms | 96 | 0.985 / 0.966 | 0.961 / 0.686 | 0.963 / 0.757 |
+
+- **Every trajectory loses signal at the cavity.** The field changes so fast there that protons
+  inside one voxel fall out of step before the readout starts, 5 ms after the excitation. The
+  Cartesian image drops from 0.974 to 0.931 near the cavity for this reason alone, and no
+  reconstruction can bring that signal back.
+- **Spirals pay for their speed near air.** They lose four times as much there as the Cartesian
+  image, and more with every extra millisecond. Correction recovers 0.05 to 0.07 but does not catch
+  up. Far from the cavity the difference is small, which is why the whole-volume numbers look mild.
+- **At 3 T everything doubles.** The field error scales with the magnet: near the cavity the
+  Cartesian image falls to 0.822, and the 5 ms spirals to 0.660, or 0.725 corrected.
+- **Finer grids suffer less.** At 96³ the corrected 5 ms spirals reach 0.928 near the cavity against
+  0.964 for Cartesian, because the field changes less across a smaller voxel.
+- **The map must be smoothed.** A voxel's raw map is off by about 10 Hz, and over a 15 ms readout that
+  error does more harm than the field: the corrected image fell from 0.961 to 0.903 over the volume.
+  Averaging the phase over neighbours (a Gaussian of 0.75 voxels, chosen from seven widths on this
+  phantom) removes most of the noise. Using the object's true field instead of the map gives about
+  the same images, so the map no longer limits the result.
+
+**Fat is a harder case.** Protons in fat precess 3.5 ppm slower than in water, 224 Hz at 1.5 T. The runs above
+ignore that. With it, the 5 ms spirals drop to 0.918 over the volume, and correction barely helps
+(0.922); at 10 ms and longer it makes the image worse. The scalp's fat is thinner than a voxel here, so one voxel
+holds both frequencies and no single map value is right. At 96³, where voxels are finer than the fat,
+correction works (0.953 to 0.975). Clinical spiral scans suppress fat or separate it from
+water for the same reason.
+
+The `off_resonance_comparison` block of `mr_brain_image.json` holds every number for both cases
+(`tissue_field`, `tissue_field_and_fat_shift`), and `mr_brain_off_resonance.npz` the images and field
+maps. A run takes about 25 s at 48³, and about 4 minutes and 4 GB at 96³.
+[`mr_off_resonance.py`](../../scripts/mr_off_resonance.py) splits the extra phase into a few Fourier
+transforms, and handles each slice on its own. The tests compare it with explicit sums over every voxel, the
+dipole field of a magnetised sphere with magnetostatics, and a uniform offset with the whole-pixel
+shift it must cause in a Cartesian image.
 
 ### One receiver noise level
 
@@ -370,6 +449,6 @@ The README brain GIF and the catalog thumbnail were rendered with the earlier FF
 acquisition; recapturing them is a gated media task. T1/T2-weighted sequences (they need a
 Geant4-anchored relaxation proxy), real BrainWeb ingestion, the remaining 3D reconstruction
 loss from 48³ up (0.010–0.014 below the within-the-ball reference, which the stack of stars
-shows to be the kooshball's sampling), grids beyond 96³ (memory), and a non-uniform magnetic field (which blurs
-spirals most) are queued in the
+shows to be the kooshball's sampling), grids beyond 96³ (memory), and separating fat from water
+off resonance are queued in the
 [resonance roadmap](../../AGENTS/scenarios/resonance/ROADMAP.md#priority-queue).
