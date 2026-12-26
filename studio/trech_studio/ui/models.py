@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 
 from ..engine import models as bridge
 from ..models import (
-    Checkpoint, CheckpointComparison, Inspection, PrunePlan, Registry, SORT_KEYS, compare_checkpoints, definition_kind, discover_definition_files, job_command, human_bytes,
+    Checkpoint, CheckpointComparison, Inspection, PrunePlan, Registry, SORT_KEYS, compare_checkpoints, definition_kind, describe_inference_entry,
+    discover_definition_files, inference_size, job_command, human_bytes,
     ml_include_line, model_entry_snippet, new_definition_source, parse_inspection, parse_prune, relative_time,
 )
 from .code_editor import _JsEditor, _JsHighlighter
@@ -225,6 +226,8 @@ class ModelsPanel(QWidget):
         self.tree.currentItemChanged.connect(self._show_details)
         self.pin_button = QPushButton("Pin"); self.pin_button.clicked.connect(self.toggle_pin)
         self.activate_button = QPushButton("Activate"); self.activate_button.clicked.connect(self.activate_selected)
+        self.accept_button = QPushButton("Accept ▶"); self.accept_button.clicked.connect(self.accept_selected)
+        self.accept_button.setToolTip("Run the inference jobs this checkpoint must pass before it can become active")
         self.delete_button = QPushButton("Delete…"); self.delete_button.clicked.connect(self.delete_selected)
         self.prune_button = QPushButton("Free space…"); self.prune_button.clicked.connect(self.open_prune)
         self.verify_button = QPushButton("Verify"); self.verify_button.clicked.connect(self.verify)
@@ -241,7 +244,7 @@ class ModelsPanel(QWidget):
         # Set by the main window: () -> (path of the visible scenario source or None, its text).
         self.scenario_source: Callable[[], tuple] = lambda: (None, "")
         actions = QHBoxLayout()
-        for button in (self.pin_button, self.activate_button, self.delete_button, self.prune_button, self.verify_button, self.open_def_button,
+        for button in (self.pin_button, self.activate_button, self.accept_button, self.delete_button, self.prune_button, self.verify_button, self.open_def_button,
                        self.insert_entry_button, self.compare_button):
             actions.addWidget(button)
         actions.addStretch(1)
@@ -453,12 +456,13 @@ class ModelsPanel(QWidget):
             item.setExpanded(True)
         for j in inspection.inferences:
             item = QTreeWidgetItem([f"inference {j.get('name')}", str(j.get("output")), str(j.get("inference_hash")),
-                                    f"{len(j.get('rows') or [])} rows"])
+                                    inference_size(j)])
             for m in j.get("models") or []:
                 source = m.get("path") or f"{m.get('model')}" + (f" v{m['version']}" if m.get("version") else "")
                 QTreeWidgetItem(item, ["model " + str(m.get("name")), source, str(m.get("scale") or "scale from the checkpoint"), ""])
+            entry = {"trajectories": "trajectory", "groups": "group"}.get(str(j.get("kind")), "row")
             for r in (j.get("rows") or [])[:200]:
-                QTreeWidgetItem(item, ["row " + str(r.get("id") or r.get("index")), json.dumps(r.get("inputs"), sort_keys=True), "",
+                QTreeWidgetItem(item, [entry + " " + str(r.get("id") or r.get("index")), describe_inference_entry(j, r), "",
                                        "graded" if r.get("reference") else ""])
             self.outline.addTopLevelItem(item)
             item.setExpanded(True)
@@ -519,7 +523,7 @@ class ModelsPanel(QWidget):
                 lines += [f"  {r['name']}  " + " ".join(r["command"]) for r in h["runs"]]
             return "\n".join(lines)
         if command == "infer":
-            return "\n".join(f"inference {p['name']}: {p['rows']} rows → {p['output']}\n" +
+            return "\n".join(f"inference {p['name']}: {p['rows']} {p.get('kind', 'rows')} → {p['output']}\n" +
                              "".join(f"  {m['scale']}  {m['name']}  {m.get('checkpoint') or m['path']}\n" for m in p["models"]) +
                              "  " + " ".join(p["command"]) for p in plan)
         lines = []
@@ -631,6 +635,7 @@ class ModelsPanel(QWidget):
                      "Used by runs:\n  " + c.runs_summary(),
                      f"Accuracy: {c.metric_summary()} on {c.holdout_note()}",
                      f"Validation: {c.validation_summary()}" + (f" (report {c.validation.get('report')})" if c.validation else ""),
+                     f"Acceptance: {c.acceptance_summary()}",
                      f"Definition: {c.definition_file or 'imported (no definition file)'}"]
             if c.search:
                 lines.append("Search: " + ", ".join(f"{k}={v}" for k, v in c.search.items()))
@@ -686,6 +691,15 @@ class ModelsPanel(QWidget):
         if result is not None:
             self._log(f"{c.name}: " + ("no active checkpoint (newest final/best resolves)" if c.active else f"active = {c.id}"))
             self.refresh_registry()
+
+    def accept_selected(self) -> bool:
+        """Run the selected checkpoint's acceptance jobs; Stop cancels them like any other job."""
+        c = self.selected_checkpoint()
+        if c is None or not c.acceptance_required:
+            return False
+        started = self.job.start("accept", c.id, store=self.store)
+        self._update_buttons()
+        return started
 
     def delete_selected(self) -> bool:
         data = self._selected_data()
@@ -822,6 +836,7 @@ class ModelsPanel(QWidget):
         self.pin_button.setText("Unpin" if c is not None and c.pinned else "Pin")
         self.activate_button.setEnabled(c is not None and c.role in ("final", "best"))
         self.activate_button.setText("Deactivate" if c is not None and c.active else "Activate")
+        self.accept_button.setEnabled(c is not None and bool(c.acceptance_required) and not running)
         self.delete_button.setEnabled(self._selected_data() is not None)
         self.open_def_button.setEnabled(c is not None and bool(c.definition_file))
         self.insert_entry_button.setEnabled(c is not None)

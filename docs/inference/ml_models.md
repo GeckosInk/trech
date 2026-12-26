@@ -224,7 +224,9 @@ when the pair law itself is expensive, which no scenario has yet. It is therefor
 `forced_for: "validation"`. The choice of two sums is also weak: it was made on three validation
 runs, before the sealed ones were read, and on the sealed runs one sum does better on four of the
 five and three sums on all five (2.6 K instead of 4.4 K on the largest lattice). The largest errors
-of a single cell are 30 K (1715 K run) and 37 K (1870 K run).
+of a single cell are 30 K (1715 K run) and 37 K (1870 K run). At 60 s the step is also unstable when
+it is repeated on a load that only conducts: after about eight steps the error grows without bound
+([measured](#inference-jobs-over-time-steps-and-sets-of-elements)). At 30 s or less it is stable.
 
 **Recursive group lifting.** A v3 model with a `group_lift` block is a level of a population
 hierarchy: `ctx.lift` runs it on every group's members and makes each group an element of the next
@@ -270,7 +272,8 @@ TRECH_ML.defineSearch({
   repeats: 1,                          // seeds per candidate (training.seed, +1, ...); max 32
   runFolds: 0,                         // >= 2: rotate WHOLE runs (runs + validationRuns) through K selection folds
   selectionRule: "min_loss",           // or "one_standard_error" (needs repeats >= 2 or runFolds >= 2)
-  activate: false                      // make the winner the model's active checkpoint
+  activate: false,                     // make the winner the model's active checkpoint
+  acceptance: []                       // inference jobs it must pass first, as in defineModel
   // strategy "custom": generate(space, {random, grid, parameterCount}) returns structures
 });
 ```
@@ -469,7 +472,8 @@ node tools/ml/bin/trech-ml.cjs infer ml/inferences/observer_held_out.inference.j
   `best` one, unless `version` picks one. A model file is given by `path`, with a `name` and a
   `scale`. A stored model takes its scale from its checkpoint when the job gives none.
 - **Inputs.** Give `rows`, or `inputs` as a grid: `inputs: {temperature_k: [280, 320], radius_mm: 1}`
-  makes two rows. At most 20,000 rows.
+  makes two rows. At most 20,000 rows. A job can also give
+  [`trajectories` or `groups`](#inference-jobs-over-time-steps-and-sets-of-elements) instead.
 - **References.** A row's `reference` values never reach the engine or the models. The report
   compares the predictions with them, and `maxRmse` turns that into pass or fail. A row that has a
   reference but no prediction fails the limit, so it cannot be met by leaving rows out.
@@ -496,11 +500,117 @@ particle observer to 32 Geant4 measurements it never saw. The errors are 0.0074 
 fraction) and 0.0068 (deposited energy fraction), and the job takes about a second.
 
 To decide whether a new checkpoint should replace the active one, define the same rows twice, once
-with `version` set to each, and compare the two reports before `trech-ml activate`.
+with `version` set to each, and compare the two reports. To make such a check a condition, see
+[jobs a model must pass](#jobs-a-model-must-pass-before-it-becomes-active).
 
 In Studio's **Models** dock, **New inference…** writes a template under `ml/inferences/`, the outline
 lists the models and rows, and **Infer ▶** runs the job. A job that misses its limit is reported as
 such, not as a crash.
+
+### Inference jobs over time steps and sets of elements
+
+A row asks a model one question. Many models are used differently: an operator predicts how a
+state changes over one step, and the next step starts from that prediction. A small error per step
+can then fade, add up or grow without bound, and a score taken on single steps shows none of this.
+Since 2026-12-26 a job can give `trajectories` in place of rows. The engine steps the state, and the
+report grades it over time.
+
+```js
+// Two cups of tea that cool towards the room and, being in contact, towards each other.
+TRECH_ML.defineInference({
+  name: "tea",
+  models: [
+    { path: "data/tea/contact.json", name: "contact", scale: "micro", on: "pairs" },
+    { path: "data/tea/cooling.json", name: "cooling", scale: "meso" }
+  ],
+  fields: { temperature_k: { symmetry: "antisymmetric", min: 0 } },
+  trajectories: [{
+    state:  { temperature_k: [350, 330] },          // one number per element
+    inputs: { cup_radius_mm: 40 },                   // held; one number means the same for all
+    drives: { room_k: [295, 295, 290, 290] },        // one entry per step
+    links:  [[0, 1]],                                // which elements touch
+    dt: 30, steps: 4,
+    reference: { temperature_k: [[2, [341, 329]], [4, [335, null]]] }   // [step, values]
+  }],
+  maxRmse: { temperature_k: 1 }
+});
+```
+
+- **Stepping.** In every step the models with `on: "pairs"` act first, on the linked elements
+  ([`ctx.interact`](../engine/scenario_hooks.md#ctxinteract)), then the others act on each element
+  ([`ctx.evolve`](../engine/scenario_hooks.md#ctxevolve)). `fields` gives a field's bounds and, for
+  pairs, its symmetry. The engine supplies `dt` to models that read it.
+- **Rivals.** Where several models predict the same quantity, the engine sends each element to the
+  one trained on its conditions. The job cannot choose.
+- **What is recorded.** The state at every reference step, at every `record`-th step and at the end.
+  A job may need at most 50 million model evaluations and 2 million recorded values.
+- **Grades over time.** `by_time` gives the error at each reference time. `left_range` names each
+  model used outside its training range, from which step and how far. `uncovered` counts elements
+  that no model covers; the engine leaves those unchanged in that step. A value counts as in
+  range only if neither had happened by then, because a state that went through a guess stays a guess.
+- **Early ends.** `not_run` names the inputs a model lacks. `stopped` gives the step at which a value
+  stopped being a finite number. References after that have no prediction and fail their limit.
+
+`groups` lifts a set of elements to one answer with [`ctx.lift`](group_hierarchy.md): the models are
+the levels, lowest first, and each group gives `features` per element, and `positions`, `weight`,
+`context` or `members` where the levels need them. `reference` grades the outputs of the last level.
+
+**What the committed jobs found (2026-12-26).** Both start from states the models were not trained on.
+
+[`furnace_conduction_rollout.inference.js`](../../ml/inferences/furnace_conduction_rollout.inference.js)
+conducts heat through two furnace loads for 20 minutes and compares with the exact solution. Rms
+error over all cells, in K:
+
+| Job | Step | after 1 min | 5 min | 10 min | 20 min | Within 5 K |
+| --- | --- | --- | --- | --- | --- | --- |
+| `message_passing_30s` | 30 s | 0.76 | 0.97 | 0.88 | 0.70 | yes |
+| `message_passing_60s` | 60 s | 3.7 | 4.1 | 14 | 1,140 | **no** |
+| `pair_laws_7s5` | 7.5 s | 0.86 | 0.66 | 0.77 | 0.68 | yes |
+| `pair_laws_60s` | 60 s | 13 | 394 | 1,260 | 1,420 | **no** |
+
+The second row is the reason for this kind of job. The [message-passing step](#message-passing-between-elements)
+had been tested one step at a time and in whole furnace runs, and looked sound at 60 s. Repeated on
+a load that only conducts, it amplifies a checkerboard of hot and cold cells, which nearly doubles
+in every step until it swamps the answer. The range check does not warn about it, and on one of the
+loads it flags nothing at all. The model is [linear in the temperatures](#basis-output-head-linear-in-chosen-inputs),
+so the engine does not hold them against the training range, and no check looks at the pattern across
+neighbouring cells. Only the comparison over time shows the failure. At 10, 15, 20 and 30 s the
+error stays below 1 K for 40 minutes, so use this model at 30 s or less.
+
+[`foam_reaction_rollout.inference.js`](../../ml/inferences/foam_reaction_rollout.inference.js) steps
+the foam reaction operator 4,500 times. It stays stable: temperature is 0.9 K rms from its teacher
+law, gel conversion 0.010. Rigidity is the weak field: 0.052 rms, and 0.29 in the worst parcel,
+where one step gave 0.007. The reference is the authored law the operator learned from, not measured
+foam. [`build_rollout_evidence.cjs`](../../tools/ml/evidence/build_rollout_evidence.cjs) rebuilds the
+starting states and the foam reference in under ten seconds.
+
+### Jobs a model must pass before it becomes active
+
+A model definition or search can name jobs as a condition for activation:
+
+```js
+TRECH_ML.defineModel({
+  name: "droplet_law",
+  acceptance: ["ml/inferences/droplet.inference.js#slow_rise"],   // file, or file#job
+  // inputs, outputs, structure, training as usual
+});
+```
+
+- `trech-ml train --activate` and an activating search run these jobs on the new checkpoint and
+  activate it only if it passes all of them. Otherwise the earlier checkpoint stays active. A missing
+  or unsuitable job is reported before training starts. Training that reproduces the bytes of a
+  stored checkpoint changes nothing about which one is active.
+- `trech-ml accept <id|name>` runs them by hand, and exits 1 if the checkpoint does not pass. Files
+  named after the id are run in their place, also for a model whose definition names none.
+- `trech-ml activate` refuses a checkpoint that has not passed, that failed any job run on it, or
+  whose job has changed since it passed. `--force` overrides this.
+- A job must use the model by its registered name (`{ model: "droplet_law" }`) and must set `maxRmse`.
+  The checkpoint under test stands in for that entry, whatever version the job names. Its report is
+  `<output>/accept-<name>-v<version>.json`, so the job's own report stays as it was.
+
+Acceptance is only as good as its references. If they come from the law that trained the model, a
+pass shows that the model repeats that law. Studio's **Models** dock lists each checkpoint's jobs and
+their outcome, and **Accept ▶** runs them.
 
 ## Validating a model
 
@@ -542,7 +652,8 @@ checkpoint stays active, and the job reports `activation {activated: false, reas
 example, a retrain whose `test_accuracy` gate fails leaves the earlier version in use. Without
 `--validate`, activation still happens and the reason says the checkpoint was not validated.
 `trech-ml activate <id>` refuses a checkpoint whose latest validation failed; `--force`
-activates it anyway.
+activates it anyway. A definition can also name
+[inference jobs the checkpoint must pass](#jobs-a-model-must-pass-before-it-becomes-active).
 
 **Cancelling a job (2026-12-08).** Ctrl-C (SIGINT) or SIGTERM on `train`, `search` or
 `validate` stops the Python trainer: SIGTERM first, SIGKILL after 3 s. The CLI removes the
@@ -604,7 +715,9 @@ deletion) and `checkpoints[]`. A checkpoint has:
   2026-12-03; `trech-ml touch --run <dir>` and the engine's usage journal add them, a touch by id
   adds none);
 - provenance: `definition {file, hash, imported}`, `metrics`, `holdout_source`,
-  `trained_from`, `search`, `note`.
+  `trained_from`, `search`, `note`;
+- checks: `validation`, `acceptance_required[]` (the jobs its definition names) and `acceptance`,
+  which maps each job run on it to its `status`, `at` and `jobs[]` with the report of each.
 
 **Conflict rules.** Registration reads the structure from the JSON weights themselves; a name or a
 trainer's claim is not trusted. A file whose structure differs from its definition is refused and
@@ -718,6 +831,7 @@ node tools/ml/bin/trech-ml.cjs search ml/searches/event_step_count.search.js [--
 node tools/ml/bin/trech-ml.cjs validate event_step_count_search [--test-run DIR]... [--min-r2 0.5]
 node tools/ml/bin/trech-ml.cjs harvest ml/harvests/event_step_count.harvest.js [--harvest NAME] [--jobs N] [--dry-run] [--trech BIN] [--reuse-engine-change]
 node tools/ml/bin/trech-ml.cjs infer ml/inferences/observer_held_out.inference.js [--inference NAME] [--dry-run] [--trech BIN]
+node tools/ml/bin/trech-ml.cjs accept event_step_count@v2 [FILE.inference.js[#JOB]]...     # the jobs it must pass
 node tools/ml/bin/trech-ml.cjs register data/cascade_demo/meso_response.json --name cascade_meso   # import
 node tools/ml/bin/trech-ml.cjs list --sort uses|recent|name|size
 node tools/ml/bin/trech-ml.cjs prune --roles candidate --unused-days 30 [--yes]
@@ -745,10 +859,15 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
   dry run, and SIGTERM (exit 130, the unfinished run removed, the next harvest resumes).
   Inference jobs ([`infer.test.js`](../../tools/ml/test/infer.test.js), same stand-in): malformed
   descriptions, chaining, grading in and out of range, reuse and re-grading, missing inputs, stored
-  checkpoints (active, edited on disk), a model swapped while starting, failures and SIGTERM.
+  checkpoints (active, edited on disk), a model swapped while starting, failures and SIGTERM;
+  malformed trajectories and groups; and acceptance (not run, passed, failed, a job edited since,
+  `--force`, a job without a limit, another model's job, the command line).
 - CTest `trech_ml_inference_engine` ([`infer_engine.cjs`](../../tools/ml/test/infer_engine.cjs)): the
   committed observer job on the real engine meets its Geant4 references, is reused, and reports a
-  row far outside the training range and a row without an input.
+  row far outside the training range and a row without an input. Trajectories of models with known
+  weights match states worked out by hand to 1e-14 (held and driven inputs, pairs before elements,
+  bounds, leaving the training range, a missing input). The furnace jobs meet the exact solution and
+  keep their heat to 1e-12. Lifted groups match the NumPy fixture to 1e-9.
 - CTest `trech_ml_registry_quickjs`: `trech inspect` of
   [`tests/fixtures/ml_registry/resolve_scenario.js`](../../tests/fixtures/ml_registry/resolve_scenario.js).
   The same library runs in QuickJS, resolves the active checkpoint via `TRECH_READ_JSON`, and
@@ -784,8 +903,9 @@ needs `numpy`, and `torch` for MLPs. `tools/torch` is put on `PYTHONPATH`.
   `trech` command's files, the models it loaded, the PubChem records it read (since
   2026-12-21) and the environment variables above (since 2026-12-23), not the shared libraries the binary loads (Geant4) or the Geant4 data sets: after
   updating those, delete the runs or change the harvest. Inference jobs share the last limit.
-- An inference job runs all its rows in one engine process on this machine, passes numbers only
-  (no sets of elements or time steps), and does not choose between rival models with its references.
+- An inference job runs in one engine process on this machine and does not choose between rival
+  models with its references. A trajectory has fixed links, steps of one length and no random draws
+  (`ctx.react`), and its models are files or stored checkpoints, not laws learned during the run.
 
 - Only `generic_surrogate_v1/v2/v3` JSON (+ TorchScript twin) checkpoints are stored. Stratifier,
   optics-ridge and other loader formats are not registered yet.

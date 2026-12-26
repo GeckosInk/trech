@@ -75,16 +75,15 @@ if (opts.params.job) {
   const models = job.models.map((m) => Object.assign({}, m, JSON.parse(fs.readFileSync(path.resolve(m.path), 'utf8'))));
   jobModels = job.models;
   fs.writeFileSync(path.join(out, 'trech_hook_emits.jsonl'), job.rows.map((inputs, row) => {
-    const facts = Object.assign({}, inputs), values = {};
-    const trace = models.map((m) => {
-      const missingInputs = m.input_features.filter((k) => facts[k] === undefined);
-      const ran = !missingInputs.length;
-      const inDomain = m.input_features.every((k) => !(Math.abs(facts[k]) > 100));
+    const facts = Object.assign({}, inputs), values = {}, notRun = {}, extrapolating = [];
+    for (const m of models) {
+      const missing = m.input_features.filter((k) => facts[k] === undefined);
+      if (missing.length) { notRun[m.name] = missing; continue; }
+      if (m.input_features.some((k) => Math.abs(facts[k]) > 100)) extrapolating.push(m.name);
       const sum = m.input_features.reduce((total, k) => total + facts[k], 0);
-      if (ran) for (const k of m.output_features) values[k] = facts[k] = sum;
-      return { model: m.name, scale: m.scale, ran, inDomain, missingInputs, outputs: ran ? m.output_features : [] };
-    });
-    return JSON.stringify({ tag: 'inference_row', payload: { row, values, cascade: { trace } } });
+      for (const k of m.output_features) values[k] = facts[k] = sum;
+    }
+    return JSON.stringify({ tag: 'inference_row', payload: { row, values, extrapolating, not_run: notRun } });
   }).join('\n') + '\n');
 }
 const record = { phase: 'run_end', config_hash: hash, seed: Number(opts.seed) };

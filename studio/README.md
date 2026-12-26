@@ -515,12 +515,15 @@ PubChem record or a result-changing environment variable changed since (it rerun
 **Stop** removes only the runs in progress. For a harvest file, **runs at once** sets how many
 engine processes run side by side, and **keep runs of a rebuilt engine** reuses runs made by an
 older `trech` binary. **Infer ▶** applies models to the rows of an
-[inference job](../docs/inference/ml_models.md#inference-jobs-applying-models-to-a-table-of-inputs)
-and says whether it met its error limits. The
+[inference job](../docs/inference/ml_models.md#inference-jobs-applying-models-to-a-table-of-inputs),
+or steps them through time or lifts them over groups, and says whether it met its error limits. The
 checkpoint table shows every version with its role (final/best/candidate/intermediate),
 structure, recorded uses, last use, size, active/pinned state and carried accuracy, sortable by
 most used, recently used, name or size. It offers pin, activate, delete and **Free space…**
-(prune policy, dry-run preview first). Deleting a pinned or active checkpoint asks twice. After
+(prune policy, dry-run preview first). Deleting a pinned or active checkpoint asks twice. A model
+can name [jobs it must pass](../docs/inference/ml_models.md#jobs-a-model-must-pass-before-it-becomes-active)
+before it becomes active: the details list them with their outcome, **Accept ▶** runs them, and
+**Activate** is refused until they pass. After
 every successful run Studio records which stored checkpoints the engine loaded, by SHA-256 from
 provenance. **Compare from here** makes the selected checkpoint the comparison base: selecting
 another checkpoint then lists both checkpoints' carried metrics side by side, with the change

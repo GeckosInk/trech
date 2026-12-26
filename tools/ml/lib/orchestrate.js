@@ -19,7 +19,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { callBounded } = require('./load');
+const { callBounded, evaluate } = require('./load');
+const { StoreError } = require('./store');
 
 function repoRoot() {
   return path.resolve(__dirname, '../../..');
@@ -63,42 +64,73 @@ const INFERENCE_DRIVER = path.resolve(__dirname, '..', 'engine', 'inference_job.
 const INFERENCE_RUN_FILE = 'inference_run.json';
 const INFERENCE_REPORT_FILE = 'inference.json';
 
-// The predictions of a finished inference run, in row order, from its hook emits.
+// What a finished inference run answered, in row order, from its hook emits: each row's record, and
+// for a trajectory its recorded steps as `points`.
 function inferenceRows(runDir, count) {
-  const rows = new Array(count).fill(null);
+  const rows = new Array(count).fill(null), points = Array.from({ length: count }, () => []);
   for (const line of fs.readFileSync(path.join(runDir, 'trech_hook_emits.jsonl'), 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    const emit = JSON.parse(line);
-    if (emit.tag === 'inference_row' && emit.payload && Number.isInteger(emit.payload.row)) rows[emit.payload.row] = emit.payload;
+    const { tag, payload } = JSON.parse(line);
+    if (!payload || !Number.isInteger(payload.row)) continue;
+    if (tag === 'inference_row') rows[payload.row] = payload;
+    else if (tag === 'inference_point') points[payload.row].push(payload);
   }
   const lost = rows.findIndex((r) => !r);
   if (lost >= 0) throw new Error('the engine returned no result for row ' + lost + ' of ' + count);
-  return rows;
+  return rows.map((r, i) => Object.assign(r, { points: points[i] }));
+}
+
+// Every reference value of a job beside what the models predicted for it (undefined when they did
+// not). `outside` says a model had left its training range (or no model covered an element): on
+// this row, or in this trajectory at this step or before it, because a state that went through a
+// guess is a guess from there on.
+function inferenceSamples(rows) {
+  const samples = [];
+  for (const row of rows) for (const [key, reference] of Object.entries(row.reference || {})) {
+    if (!row.points) { samples.push({ key, reference, predicted: row.predicted[key], outside: row.extrapolating.length > 0 }); continue; }
+    for (const [step, values] of reference) {
+      const point = row.points.find((p) => p.step === step);
+      for (let e = 0; e < row.elements; ++e) {
+        const value = Array.isArray(values) ? values[e] : values;
+        if (value === null) continue;
+        samples.push({ key, reference: value, predicted: point && point.state[key][e], step, time: step * row.dt,
+          outside: !!(point && (point.extrapolating.length || point.uncovered)) });
+      }
+    }
+  }
+  return samples;
 }
 
 // Predictions against the job's reference values, per output. Rows the models extrapolated on are
-// graded too, and also counted apart, because an in-domain error says nothing about them.
-function gradeInference(rows, maxRmse) {
-  const grades = {};
-  for (const row of rows) for (const [key, reference] of Object.entries(row.reference || {})) {
-    const g = grades[key] = grades[key] || { references: 0, graded: 0, errors: [], outside: [] };
+// graded too, and also counted apart, because an in-domain error says nothing about them. For
+// trajectories the error is also given by time, which shows whether it grows as the steps add up.
+function gradeInference(samples, maxRmse) {
+  const grades = {}, byTime = {};
+  for (const s of samples) {
+    const g = grades[s.key] = grades[s.key] || { references: 0, graded: 0, errors: [], outside: [] };
     g.references += 1;
-    if (row.predicted[key] === undefined) continue;
+    if (s.predicted === undefined) continue;
     g.graded += 1;
-    (row.extrapolating.length ? g.outside : g.errors).push(row.predicted[key] - reference);
+    const error = s.predicted - s.reference;
+    (s.outside ? g.outside : g.errors).push(error);
+    if (s.time === undefined) continue;
+    const times = byTime[s.key] = byTime[s.key] || new Map();
+    if (!times.has(s.time)) times.set(s.time, []);
+    times.get(s.time).push(error);
   }
   const rmse = (list) => list.length ? Math.sqrt(list.reduce((sum, e) => sum + e * e, 0) / list.length) : null;
   for (const [key, g] of Object.entries(grades)) {
     const all = g.errors.concat(g.outside);
     const limit = maxRmse[key] === undefined ? null : maxRmse[key];
     const value = rmse(all);
-    grades[key] = { references: g.references, graded: g.graded, rmse: value,
+    grades[key] = Object.assign({ references: g.references, graded: g.graded, rmse: value,
       mean_error: all.length ? all.reduce((sum, e) => sum + e, 0) / all.length : null,
       max_abs_error: all.length ? all.reduce((most, e) => Math.max(most, Math.abs(e)), 0) : null,
       in_domain: { rows: g.errors.length, rmse: rmse(g.errors) }, extrapolating: { rows: g.outside.length, rmse: rmse(g.outside) },
       max_rmse: limit,
       // A reference the models could not predict fails a limit: it must not be met by leaving rows out.
-      status: limit === null ? 'ungated' : g.graded === g.references && value <= limit ? 'pass' : 'fail' };
+      status: limit === null ? 'ungated' : g.graded === g.references && value <= limit ? 'pass' : 'fail' },
+      byTime[key] ? { by_time: [...byTime[key]].sort((a, b) => a[0] - b[0]).map(([time, errors]) => ({ time, values: errors.length, rmse: rmse(errors) })) } : {});
   }
   return grades;
 }
@@ -436,25 +468,91 @@ class Orchestrator {
     const holdoutRuns = t.testRuns.length ? t.testRuns : t.validationRuns;
     const holdoutSource = t.testRuns.length ? 'test_runs' : t.validationRuns.length ? 'validation_runs' : 'random_rows';
     this._checkCancelled();
+    if (activate) for (const ref of definition.acceptance || []) this._acceptanceJobs(ref, definition.name);
     const trained = await this._train(definition, holdoutRuns, 'train');
     const record = this._register(definition, trained, { role, holdoutSource, sourceFile });
     this.emit({ event: 'registered', checkpoint: record.id, structure_id: record.structure_id, duplicate: !!record.duplicate, metrics: record.metrics });
     if (validate) record.validation = await this.validate(record.id, { definition });
-    if (activate) record.activation = this._activate(record.id, { duplicate: !!record.duplicate, validation: record.validation || null });
+    if (activate) record.activation = await this._activate(record.id, { duplicate: !!record.duplicate, validation: record.validation || null });
     return record;
   }
 
-  // Activate `id` unless its validation failed; returns what happened and why.
-  _activate(id, { duplicate = false, validation = null } = {}) {
+  // Run the inference jobs a checkpoint must pass on that checkpoint, and record each outcome on it.
+  // `refs` ("file.inference.js" or "file.inference.js#job") default to its definition's `acceptance`.
+  // A job must use the model by name and set limits: a job without a limit accepts nothing. The
+  // job's own report is left alone; this one is written beside it.
+  async accept(id, refs = null) {
+    const hit = this.store.find(this.store.read(), id);
+    if (!hit) throw new Error('no checkpoint ' + id);
+    const { name, version } = hit.checkpoint;
+    const wanted = refs && refs.length ? refs : hit.checkpoint.acceptance_required || [];
+    if (!wanted.length) throw new Error(id + ' has no acceptance jobs: name one, or give the model definition an acceptance list');
+    const reportName = 'accept-' + name + '-v' + String(version).padStart(4, '0') + '.json';
+    const results = [];
+    for (const ref of wanted) {
+      const { jobs, file } = this._acceptanceJobs(ref, name);
+      const reports = [];
+      for (const job of jobs) reports.push(await this.infer(job, { sourceFile: file, candidate: { name, version }, reportName }));
+      const outcome = { status: reports.every((r) => r.status === 'pass') ? 'pass' : 'fail', jobs: reports.map((r, i) => ({ name: r.name, status: r.status,
+        inference_hash: r.inference_hash, report: path.join(jobs[i].output, reportName),
+        failed: Object.keys(r.grades).filter((k) => r.grades[k].status === 'fail') })) };
+      this.store.recordAcceptance(id, ref, outcome);
+      results.push(Object.assign({ ref }, outcome));
+      this.emit({ event: 'accepted', checkpoint: id, ref, status: outcome.status, message: id + ' ' + (outcome.status === 'pass' ? 'passes ' : 'does not pass ') + ref });
+    }
+    return results;
+  }
+
+  // The jobs an acceptance reference names, read now; each must be able to accept model `name`.
+  // Training and searches that will activate look first, before the time is spent.
+  _acceptanceJobs(ref, name) {
+    const [file, jobName] = ref.split('#');
+    const absolute = path.resolve(this.root, file);
+    if (!fs.existsSync(absolute)) throw new Error('acceptance file ' + file + ' not found');
+    const loaded = evaluate(absolute);
+    if (!loaded.ok) throw new Error(file + ': ' + loaded.errors.map((e) => e.message).join('; '));
+    const jobs = loaded.inferences.filter((j) => !jobName || j.name === jobName);
+    if (!jobs.length) throw new Error(ref + ' names no inference job');
+    for (const job of jobs) {
+      if (!job.models.some((m) => m.model === name)) throw new Error(ref + ': job ' + job.name + ' does not use the model ' + name);
+      if (!Object.keys(job.max_rmse).length) throw new Error(ref + ': job ' + job.name + ' sets no maxRmse, so it cannot accept a model');
+    }
+    return { jobs, file };
+  }
+
+  // Activate a checkpoint the user picked. A pass counts only while the job is the one it passed.
+  activate(id, { force = false } = {}) {
+    const hit = this.store.find(this.store.read(), id);
+    for (const ref of !force && hit ? hit.checkpoint.acceptance_required || [] : []) {
+      const recorded = (hit.checkpoint.acceptance || {})[ref];
+      if (!recorded || recorded.status !== 'pass') continue; // the store refuses it, with the reason
+      const now = this._acceptanceJobs(ref, hit.checkpoint.name).jobs.map((j) => j.inference_hash).join();
+      if (now !== recorded.jobs.map((j) => j.inference_hash).join())
+        throw new StoreError('acceptance', ref + ' changed since ' + id + ' passed it. Run trech-ml accept ' + id + ', or pass --force to activate it anyway');
+    }
+    return this.store.activate(id, { force });
+  }
+
+  // Activate `id` unless its validation or one of its acceptance jobs failed; returns what happened and why.
+  async _activate(id, { duplicate = false, validation = null } = {}) {
     let result;
-    if (duplicate) result = { activated: false, reason: 'identical bytes to an existing checkpoint; activation unchanged' };
+    const hit = this.store.find(this.store.read(), id);
+    const required = hit && hit.checkpoint.acceptance_required || [];
+    if (duplicate) result = { activated: false, reason: 'identical bytes to an existing checkpoint; activation unchanged' +
+      (hit && this.store.acceptanceProblems(hit.checkpoint).length ? '. It has not passed the jobs its definition names: run trech-ml accept ' + id : '') };
     else if (validation && validation.status === 'fail')
       result = { activated: false, reason: 'validation failed (' + validation.failed.join(', ') + '); the active checkpoint is unchanged' };
     else {
-      this.store.activate(id);
-      result = { activated: true, reason: validation ? 'validation ' + validation.status : 'not validated (run with --validate to gate activation)' };
+      if (required.length) await this.accept(id);
+      const problems = this.store.acceptanceProblems(this.store.find(this.store.read(), id).checkpoint);
+      if (problems.length) result = { activated: false, reason: problems.join('; ') + '; the active checkpoint is unchanged' };
+      else {
+        this.store.activate(id);
+        const checks = (validation ? ['validation ' + validation.status] : []).concat(required.map((ref) => 'passed ' + ref));
+        result = { activated: true, reason: checks.length ? checks.join(', ') : 'not validated (run with --validate to gate activation)' };
+      }
     }
-    this.emit(Object.assign({ event: 'activation', checkpoint: id }, result));
+    this.emit(Object.assign({ event: 'activation', checkpoint: id, message: id + (result.activated ? ' activated: ' : ' not activated: ') + result.reason }, result));
     return result;
   }
 
@@ -505,6 +603,7 @@ class Orchestrator {
   // A cancelled search removes the candidate checkpoints it registered, registers no best model,
   // activates nothing and records no report.
   async search(loaded, search, options = {}) {
+    if (search.activate) for (const ref of search.acceptance || []) this._acceptanceJobs(ref, search.name);
     const registered = [];
     try {
       return await this._search(loaded, search, Object.assign({ registered }, options));
@@ -682,7 +781,7 @@ class Orchestrator {
     if (validate) report.validation = await this.validate(best.id, { definition: refitDef || winnerDef });
     this._checkCancelled();
     // Safe activation: only after validation (when requested) has passed or warned.
-    if (search.activate) report.activation = this._activate(best.id, { validation: report.validation || null });
+    if (search.activate) report.activation = await this._activate(best.id, { validation: report.validation || null });
     report.finished_at = this.now().toISOString();
     report.report = this.store.recordSearch(report);
     this.emit({ event: 'search_done', name: search.name, message: search.name + ' best ' + (report.best ? report.best.checkpoint : 'none'), best: report.best, report: report.report });
@@ -724,7 +823,7 @@ class Orchestrator {
       report.evolvo = meta;
       report.best = { checkpoint: best.id, structure_label: best.structure_label, structure_id: best.structure_id,
         selection_loss: meta.selection_loss, holdout_source: 'test_runs', metrics: best.metrics };
-      if (search.activate) report.activation = this._activate(best.id);
+      if (search.activate) report.activation = await this._activate(best.id);
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
     }
@@ -982,9 +1081,12 @@ class Orchestrator {
     return manifest;
   }
   // The model files an inference job loads, each with its bytes' SHA-256 and where it came from.
-  _inferenceModels(job) {
+  // `candidate` ({name, version}) stands in for the registered model of that name, whatever the job
+  // or the active checkpoint says.
+  _inferenceModels(job, candidate = null) {
     let index = null;
     return job.models.map((m) => {
+      if (candidate && m.model === candidate.name) m = Object.assign({}, m, { version: candidate.version, structure_id: null });
       if (m.path !== null) {
         const file = path.resolve(this.root, m.path);
         if (!fs.existsSync(file)) throw new Error('inference ' + job.name + ': model file ' + m.path + ' not found');
@@ -1014,26 +1116,28 @@ class Orchestrator {
   // directory is named after everything its predictions depend on (model bytes, row inputs, the
   // engine, the driver scenario, the environment), so an unchanged job is reused and a changed one
   // never overwrites an earlier result.
-  inferencePlan(job) {
-    const models = this._inferenceModels(job);
+  inferencePlan(job, { candidate = null } = {}) {
+    const models = this._inferenceModels(job, candidate);
     const engine = engineIdentity(this.trech, this.root);
     const environment = engineEnvironment(this.root);
-    const prepared = { schema: 'trech_ml_inference_job_v1', name: job.name,
-      models: models.map((m) => ({ name: m.name, scale: m.scale, path: m.path })), rows: job.rows.map((r) => r.inputs) };
-    const key = this.store.ml.fnv1a64(this.store.ml.canonical({ models: models.map((m) => [m.name, m.scale, m.sha256, m.io_sidecar_sha256 || null]),
-      rows: prepared.rows, engine, environment, driver: cachedSha(INFERENCE_DRIVER) }));
+    // The engine gets a row without its references: only the steps to record say where they are.
+    const prepared = { schema: 'trech_ml_inference_job_v2', name: job.name, kind: job.kind, fields: job.fields || {},
+      models: models.map((m, i) => Object.assign({ name: m.name, scale: m.scale, path: m.path }, job.models[i].on ? { on: job.models[i].on } : {})),
+      rows: job.rows.map((r) => { if (job.kind === 'rows') return r.inputs; const { reference: _, id: __, index: ___, ...given } = r; return given; }) };
+    const key = this.store.ml.fnv1a64(this.store.ml.canonical({ models: models.map((m, i) => [m.name, m.scale, m.sha256, m.io_sidecar_sha256 || null, job.models[i].on || null]),
+      kind: job.kind, fields: prepared.fields, rows: prepared.rows, engine, environment, driver: cachedSha(INFERENCE_DRIVER) }));
     const dir = path.join(path.resolve(this.root, job.output), 'runs', key);
     const args = ['run', INFERENCE_DRIVER, '--strict-config', '--output', dir, '--param', 'job=' + JSON.stringify(path.join(dir, 'job.json'))];
-    return { name: job.name, inference_hash: job.inference_hash, output: job.output, rows: job.rows.length, models, key,
+    return { name: job.name, inference_hash: job.inference_hash, output: job.output, kind: job.kind, rows: job.rows.length, models, key,
       dir: path.relative(this.root, dir), command: this.trech.concat(args), engine, environment, prepared, args };
   }
 
-  // Run an inference job: one `trech run` over every row, then `<output>/inference.json` with the
+  // Run an inference job: one `trech run` over every row, then `<output>/<report>` with the
   // predictions, how far each row lies outside what the models were trained on, the models'
   // identities, and the errors against the job's references. A cancelled run is removed and a
   // failed one kept as `<dir>.failed`; both leave the last report as it was.
-  async infer(job, { sourceFile = null } = {}) {
-    const plan = this.inferencePlan(job);
+  async infer(job, { sourceFile = null, candidate = null, reportName = INFERENCE_REPORT_FILE } = {}) {
+    const plan = this.inferencePlan(job, { candidate });
     const dir = path.resolve(this.root, plan.dir);
     const markerFile = path.join(dir, INFERENCE_RUN_FILE);
     const known = readJson(markerFile);
@@ -1049,7 +1153,7 @@ class Orchestrator {
       const startedAt = this.now().toISOString();
       marker('running');
       fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(plan.prepared) + '\n');
-      this.emit({ event: 'progress', done: 0, total: 1, message: job.name + ': ' + plan.rows + ' row(s) through ' + plan.models.map((m) => m.checkpoint || m.path).join(', ') });
+      this.emit({ event: 'progress', done: 0, total: 1, message: job.name + ': ' + counted(plan.rows, plan.kind) + ' through ' + plan.models.map((m) => m.checkpoint || m.path).join(', ') });
       const result = await runProcess(this.trech, plan.args, { cwd: this.root, signal: this.signal,
         onLine: (line) => this.emit({ event: 'trech', run: job.name, line }) });
       if (this._wasCancelled(result)) {
@@ -1078,32 +1182,37 @@ class Orchestrator {
       if (plan.models.some((m) => m.source === 'registry')) this.store.touchRun(dir);
     }
     const rows = inferenceRows(dir, plan.rows).map((result, i) => {
-      const trace = result.cascade ? result.cascade.trace : [];
-      const missing = {};
-      for (const stage of trace) if (!stage.ran) missing[stage.model] = stage.missingInputs;
-      return Object.assign({}, job.rows[i], { predicted: result.values, extrapolating: trace.filter((s) => s.ran && !s.inDomain).map((s) => s.model) },
-        Object.keys(missing).length ? { not_run: missing } : {});
+      const { row: _, points, values, extrapolating, not_run: missing, ...more } = result;
+      const given = job.rows[i];
+      // A trajectory's or group's own inputs stay in the job file and the run's job.json.
+      const kept = job.kind === 'rows' ? given : Object.assign({ index: given.index }, given.id === undefined ? {} : { id: given.id },
+        { elements: given.elements }, job.kind === 'trajectories' ? { dt: given.dt, steps: given.steps } : {}, given.reference ? { reference: given.reference } : {});
+      return Object.assign({}, kept, job.kind === 'trajectories' ? { points: points.map(({ row: __, ...point }) => point) } : { predicted: values },
+        { extrapolating }, more, Object.keys(missing).length ? { not_run: missing } : {});
     });
-    const grades = gradeInference(rows, job.max_rmse);
-    const report = { schema: 'trech_ml_inference_v1', name: job.name, description: job.description, definition_file: sourceFile,
+    const grades = gradeInference(inferenceSamples(rows), job.max_rmse);
+    const report = { schema: 'trech_ml_inference_v1', name: job.name, kind: job.kind, description: job.description, definition_file: sourceFile,
       inference_hash: job.inference_hash, run: Object.assign({ dir: plan.dir, key: plan.key, reused }, { config_hash: provenanceConfigHash(dir) }),
       engine: plan.engine, environment: plan.environment, models: plan.models,
-      summary: { rows: rows.length, incomplete: rows.filter((r) => r.not_run).length, extrapolating: rows.filter((r) => r.extrapolating.length).length },
+      summary: { rows: rows.length, incomplete: rows.filter((r) => r.not_run || r.stopped || (r.blocked || []).length).length, extrapolating: rows.filter((r) => r.extrapolating.length).length },
       grades, status: Object.values(grades).some((g) => g.status === 'fail') ? 'fail' : Object.values(grades).some((g) => g.status === 'pass') ? 'pass' : 'ungated',
       written_at: this.now().toISOString(), rows };
-    const file = path.resolve(this.root, job.output, INFERENCE_REPORT_FILE);
+    const file = path.resolve(this.root, job.output, reportName);
     const staged = file + '.' + process.pid + '.tmp';
     fs.writeFileSync(staged, JSON.stringify(report, null, 2) + '\n');
     fs.renameSync(staged, file);
     if (report.summary.incomplete) this.emit({ event: 'warning', message: job.name + ': ' + report.summary.incomplete + ' of ' + rows.length +
-      ' row(s) lack inputs a model needs (see not_run in the report)' });
+      ' ' + UNITS[job.kind] + (job.kind === 'rows' ? ' lack inputs a model needs (see not_run in the report)' : ' did not finish (see not_run, stopped or blocked in the report)') });
     this.emit({ event: 'inferred', name: job.name, status: report.status, reused, report: path.relative(this.root, file), message: inferenceLine(report) });
     return report;
   }
 }
 
+const UNITS = { rows: 'row(s)', trajectories: 'trajectory(ies)', groups: 'group(s)' };
+const counted = (count, kind) => count + ' ' + UNITS[kind];
+
 function inferenceLine(report) {
-  return report.name + ': ' + report.summary.rows + ' row(s)' + (report.run.reused ? ' (reused)' : '') +
+  return report.name + ': ' + counted(report.summary.rows, report.kind) + (report.run.reused ? ' (reused)' : '') +
     (report.summary.extrapolating ? ', ' + report.summary.extrapolating + ' outside the training range' : '') +
     Object.entries(report.grades).map(([key, g]) => '; ' + key + ' RMSE ' + (g.rmse === null ? 'n/a' : g.rmse.toPrecision(3)) +
       (g.max_rmse === null ? '' : ' (limit ' + g.max_rmse + ': ' + g.status + ')')).join('');

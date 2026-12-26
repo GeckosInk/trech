@@ -15,11 +15,44 @@ where they disagree. Keys and route steps: [priority keys](../../ROADMAP.md#prio
 dated record below, and queue its residuals in the same change.
 
 - **P2** · R1 · Deterministic host math residuals: cross-host golden runs (the embedded V8 backend installs `trech_dmath` natively and refuses `**`, 2026-11-21). (owned by the [engine/runtime queue](../../engine/runtime/ROADMAP.md#priority-queue))
-- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); since 2026-12-21 resume also reruns a point whose `trech` command files, loaded model checkpoints (with TorchScript sidecars) or PubChem cache records changed, naming the input (`--reuse-engine-change` keeps runs of a rebuilt engine, marked `engine_changed`); since 2026-12-23 `--jobs N` runs several at once, resume also sees the environment variables that change results, and the Models dock exposes both the number of runs and the engine-change choice; inference jobs landed 2026-12-23 (`*.inference.js`, `trech-ml infer`, run by the engine, graded and reused by content); open: remote harvest and inference runs; reuse that also sees the Geant4 shared libraries and data sets the binary loads; inference jobs over sets of elements or time steps (`ctx.lift`, `ctx.evolve`), which today take plain numbers through `ctx.cascade` only; and activation that can require a passing inference job, not only the validator. ([detail](#inference-jobs-2026-12-23))
+- **P2** · R6 · JS workflow execution: editable training/harvest/inference jobs with provenance, progress/cancellation and safe model activation. Training, search and validation jobs (`trech-ml`, Studio's Models dock) gained cancellation that cleans up and validation-gated activation on 2026-12-08; open: harvest and inference jobs as editable descriptions with the same provenance, and cancellation of a running `trech` harvest from the job surface. Studio's Stop no longer blocks the UI thread (2026-12-09). Harvest jobs landed 2026-12-14 (`*.harvest.js`, resumable with per-run provenance, cancellable from the CLI and the Models dock); include-aware resume landed 2026-12-16 (`trech run` provenance records `scenario_sources`, and a run reruns when any included or read file changed); since 2026-12-21 resume also reruns a point whose `trech` command files, loaded model checkpoints (with TorchScript sidecars) or PubChem cache records changed, naming the input (`--reuse-engine-change` keeps runs of a rebuilt engine, marked `engine_changed`); since 2026-12-23 `--jobs N` runs several at once, resume also sees the environment variables that change results, and the Models dock exposes both the number of runs and the engine-change choice; inference jobs landed 2026-12-23 (`*.inference.js`, `trech-ml infer`, run by the engine, graded and reused by content); since 2026-12-26 a job can also step a state through time (`ctx.evolve`, `ctx.interact`) or lift sets of elements (`ctx.lift`), and a model definition can name jobs a checkpoint must pass before it becomes active; open: remote harvest and inference runs; and reuse that also sees the Geant4 shared libraries and data sets the binary loads. ([detail](#inference-jobs-over-time-and-acceptance-2026-12-26))
 - **P2** · R6 · Studio render parity across every scenario and the authoring residuals. (owned by the [studio/authoring queue](../../studio/authoring/ROADMAP.md#priority-queue))
+- **P3** · R6 · Trajectory jobs: steps of varying length, links that change on the way, random draws (`ctx.react`) and laws learned during the run; and `trech-ml train`'s own selection by rollout error instead of one-step loss. ([detail](#inference-jobs-over-time-and-acceptance-2026-12-26))
 - **P3** · RX · Metals heat treatment as a separate family (composition, histories, microstructure, strength anchors). ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **gated** · R5 · NaCl and aerodynamics quantitative validation need independent external anchors (concentration/evaporation data; shock/flow data) before any learned phase/continuum lift. ([detail](#author-notes-foundations-phase-change-airflow-and-js-authoring-2026-10-30))
 - **P2** · R7 · V8 backend residuals (other platforms, the from-source monolith, the default-engine decision, per-dispatch cost, code cache). (owned by the [engine/runtime queue](../../engine/runtime/ROADMAP.md#priority-queue))
+
+<a name="inference-jobs-over-time-and-acceptance-2026-12-26"></a>
+
+## Inference jobs over time and sets, and acceptance (2026-12-26)
+
+- [x] `trajectories`: a start state, held inputs, inputs per step, links, `dt`, `steps` and references
+  at given steps. The driver applies pair models (`ctx.interact`), then element models (`ctx.evolve`),
+  declared by role so the engine routes rivals by domain. The report grades the error by time and
+  apart for values reached inside the training range, and names the first step each model left it,
+  elements no model covers, a missing input and a non-finite stop. `groups`: `ctx.lift`, one model
+  per level. Row jobs keep their hash and report.
+- [x] Checks on the real engine (CTest `trech_ml_inference_engine`): states worked out by hand
+  matched to 1e-14, furnace heat kept to 1e-12, the NumPy hierarchy fixture to 1e-9.
+- [x] `ml/inferences/furnace_conduction_rollout.inference.js`: two loads at furnace temperatures in
+  no split (1725 K, 6 cells per side; 1675 K, 7), materials held fixed, 20 minutes, against the exact
+  solution. **Finding:** the message-passing step holds 0.9 K rms at 30 s and diverges at 60 s: 3.7 K
+  after one step, 14 K after ten, 1,140 K after twenty, as a checkerboard that grows 1.8–1.9 times
+  per step. Stable at 10, 15, 20 and 30 s for 40 minutes (below 1 K). The one-step sealed test
+  (1.1 K at 60 s) and the whole furnace runs (3.8 K) did not show it, and the range check cannot,
+  because the model's linear terms are exempt. The one-face laws hold 0.7 K at 7.5 s and overshoot at 60 s.
+- [x] `ml/inferences/foam_reaction_rollout.inference.js`: the foam reaction operator, 4,500 steps on
+  nine isolated parcels at 290 and 303 K, against its teacher law. Stable: temperature 0.90 K rms,
+  gel 0.010, blowing 0.014, trapped gas 0.22. Rigidity 0.052 rms and 0.29 in the worst parcel,
+  against 0.007 in one step.
+- [x] `acceptance` on `defineModel` and `defineSearch`; `trech-ml accept`; activation refused until
+  every named job passed, after any failed one, and after a job changed. `train --activate` and
+  activating searches run the jobs. Studio shows the outcome and has **Accept ▶**. Tests: two new
+  cases in `infer.test.js`, one in `studio/tests/test_models.py`.
+- [ ] Residual (queued above and in the [training](../../tooling/training/ROADMAP.md#priority-queue)
+  and [trust](../../engine/inference/trust/ROADMAP.md#priority-queue) queues): remote runs; Geant4
+  libraries and data sets; varying steps, links and random draws; an operator stable at 60 s; a
+  warning for diverging patterns. No committed model definition names an acceptance job yet.
 
 <a name="inference-jobs-2026-12-23"></a>
 
@@ -40,8 +73,8 @@ dated record below, and queue its residuals in the same change.
 - [x] Studio: **New inference…**, an outline of models and rows, **Infer ▶**, and a missed limit
   reported as such. Tests: six cases in `tools/ml/test/infer.test.js`, CTest
   `trech_ml_inference_engine`, four in `studio/tests/test_models.py`.
-- [ ] Residual (queued above): remote runs, Geant4 libraries and data sets, element sets and time
-  steps, activation gated by a job.
+- [ ] Residual (queued above): remote runs, Geant4 libraries and data sets. (Element sets, time steps
+  and activation gated by a job landed 2026-12-26, record above.)
 
 <a name="parallel-harvests-2026-12-23"></a>
 

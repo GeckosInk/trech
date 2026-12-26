@@ -16,6 +16,7 @@ dated record below, and queue its residuals in the same change.
 
 - **P2** · R4 · Lineage across separate `ctx.predict`/`ctx.cascade` calls and persistent batched-operator state; needs explicit provenance, never value/name matching. ([detail](#dependency-trust-propagation))
 - **P2** · R4 · Resim is a candidate queue only: automatic execution, resim-confirmed labels and retraining, cross-callback/event ancestry, and real transport routing for every batched operator. ([detail](#dependency-trust-propagation))
+- **P2** · R4 · No warning when a learned step diverges. Inputs a basis head is linear in are exempt from the range check, so the furnace's message-passing conduction reached errors above 1,000 K with nothing flagged ([measured](../../../scenarios/references/ROADMAP.md#inference-jobs-over-time-and-acceptance-2026-12-26)). Let `ctx.evolve` and `ctx.interact` report growth that a passive step cannot have (for conduction, a cell hotter than every cell was), and flag linear terms far beyond their recorded training range as extrapolation.
 - **P3** · R7 · The resim gate runs TorchScript models through `ctx.predict` and `ctx.cascade` only; TorchScript operators through `ctx.evolve`/`ctx.react`/`ctx.interact`, and the Python torch 2.8 writer against LibTorch 2.14, are not graded across versions. ([detail](#torchscript-resim-policy-2026-11-27))
 
 ## TorchScript resim policy (2026-11-27)

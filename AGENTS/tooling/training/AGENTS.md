@@ -252,7 +252,7 @@ Jobs are cancellable and activation is validation-gated (2026-12-08): `Orchestra
 a cancel (or a signal aborted by the time the child exits, since a terminal Ctrl-C reaches the
 child's process group) throws `JobCancelled`, removes staging and, in a search, every checkpoint
 it registered (candidates and an unfinished best), records no report and activates nothing. The
-CLI aborts on SIGINT/SIGTERM for `train`/`search`/`validate` and exits 130 with a `cancelled`
+CLI aborts on SIGINT/SIGTERM for `train`/`search`/`validate`/`harvest`/`infer`/`accept` and exits 130 with a `cancelled`
 event. `_activate` runs after validation and skips a `fail` verdict (`activation {activated,
 reason}` on the record and report); `store.activate` refuses a failed-validation checkpoint
 without `force` (`trech-ml activate --force`). Searches emit `progress {done, total}`. Studio's
@@ -304,8 +304,26 @@ and writes `<output>/inference.json` (`trech_ml_inference_v1`). References must 
 `job.json`: they are graded in Node. A new input of the engine's result must enter the key, or a
 stale run is reused. The CLI is `infer` (exit 1 on a missed `maxRmse`); Studio runs `*.inference.js`
 as `ModelJob("infer")` and reports a missed limit apart from a failure. Tests: `infer.test.js`
-(stand-in engine), CTest `trech_ml_inference_engine` (real engine, the committed observer job) and
-three cases in `studio/tests/test_models.py`.
+(stand-in engine), CTest `trech_ml_inference_engine` (real engine, the committed jobs) and
+`studio/tests/test_models.py`.
+Jobs over time and sets (2026-12-26): a job has one `kind`: `rows`, `trajectories` (a state stepped
+by `ctx.interact` for models `on: "pairs"`, then `ctx.evolve`) or `groups` (`ctx.lift`, one model per
+level). The normalised entries always sit in `rows`; a plain row job keeps its earlier hash. The
+driver declares the step models by `operator_role`, so the engine routes rivals by domain; do not
+let a job pick among them. `inferenceSamples` turns every kind into (key, reference, predicted,
+outside, time) for one `gradeInference`. A trajectory point counts as in range only if no model had
+left its range and no element was uncovered up to that step. The range check skips the linear terms
+of a basis head, so an unstable operator can diverge without a flag: grade operators over many steps,
+not one. Starting states and references of the two committed rollouts come from
+[`tools/ml/evidence/build_rollout_evidence.cjs`](../../../tools/ml/evidence/build_rollout_evidence.cjs)
+(8 s); `foam_parcel_teacher.js` includes the foam scenario and calls its own reference law.
+Acceptance (2026-12-26): `acceptance` on `defineModel`/`defineSearch` lists `file.inference.js[#job]`.
+It enters `definition_hash` only when given, never `structure_id`. The store keeps
+`acceptance_required` and `acceptance {ref: {status, jobs, at}}` per checkpoint;
+`ModelStore.acceptanceProblems` is the one rule for refusing. `Orchestrator.accept` binds the
+checkpoint under test to the job's model entry of that name (`candidate`) and writes a separate
+report. `Orchestrator.activate` also refuses a pass whose job's `inference_hash` changed since; go
+through it rather than `store.activate`. `_activate` (train, search) runs the jobs itself.
 
 - **Pitfalls:** structure is read from the checkpoint's weights, so a torch-less trainer's
   linear fallback is a *conflict*, never a silently mismatched checkpoint. Versions are

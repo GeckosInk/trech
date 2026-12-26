@@ -145,7 +145,7 @@ CANCELLED_EXIT = 130
 
 
 class ModelJob(QObject):
-    """One long-running ``trech-ml train`` / ``search`` / ``harvest`` / ``infer`` command."""
+    """One long-running ``trech-ml train`` / ``search`` / ``harvest`` / ``infer`` / ``accept`` command."""
 
     message = Signal(str)
     event = Signal(dict)
@@ -176,8 +176,9 @@ class ModelJob(QObject):
         return self.is_running() and self._stop_process is self.process
 
     def start(self, command: str, path: Path, *extra: str, store: Optional[Path] = None) -> bool:
-        if command not in ("train", "search", "harvest", "infer"):
-            raise ValueError("ModelJob runs train, search, harvest or infer")
+        """Start ``command`` on a definition file, or ``accept`` on a checkpoint id."""
+        if command not in ("train", "search", "harvest", "infer", "accept"):
+            raise ValueError("ModelJob runs train, search, harvest, infer or accept")
         if self.is_running():
             self.finished.emit(False, "A model job is already running.")
             return False
@@ -201,6 +202,9 @@ class ModelJob(QObject):
         elif command == "infer":
             self.message.emit(f"trech-ml infer {path.name}: the engine applies the models to every row; "
                               "predictions are learned estimates, not Geant4 results.")
+        elif command == "accept":
+            self.message.emit(f"trech-ml accept {path}: the engine runs the inference jobs this checkpoint must pass "
+                              "before it can become active.")
         else:
             self.message.emit(f"trech-ml {command} {path.name}: training runs in the Python trainer; "
                               "checkpoints are learned comparison models, not Geant4 results.")

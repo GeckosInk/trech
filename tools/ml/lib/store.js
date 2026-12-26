@@ -267,7 +267,16 @@ class ModelStore {
       const entry = index.models[name] || (index.models[name] = { name, active: null, next_version: 1, checkpoints: [], created_at: this.now().toISOString() });
       const twin = entry.checkpoints.find((c) => c.role === role && c.files.length === hashes.length &&
         hashes.every((h) => c.files.some((f) => f.format === h.format && f.sha256 === h.sha256)));
-      if (twin) return Object.assign({ duplicate: true }, twin);
+      const required = definition && definition.acceptance || [];
+      if (twin) {
+        // The same bytes under a definition that now asks for other jobs: the new demand holds, and
+        // the outcome of a job it no longer names stands in the way of nothing.
+        if (definition) {
+          for (const ref of twin.acceptance_required || []) if (!required.includes(ref) && twin.acceptance) delete twin.acceptance[ref];
+          if (required.length) twin.acceptance_required = required.slice(); else delete twin.acceptance_required;
+        }
+        return Object.assign({ duplicate: true }, twin);
+      }
       const version = entry.next_version++;
       const rel = path.posix.join('checkpoints', name, checked.structureId, 'v' + String(version).padStart(4, '0'));
       const target = path.join(this.dir, rel);
@@ -318,6 +327,7 @@ class ModelStore {
         search: search || null,
         note: note || null
       };
+      if (required.length) record.acceptance_required = required.slice();
       entry.checkpoints.push(record);
       return record;
     });
@@ -448,7 +458,16 @@ class ModelStore {
     });
   }
 
-  // A checkpoint whose latest validation failed is not activated unless `force` is given.
+  // Why a checkpoint may not become active because of its inference jobs: one it must pass has not
+  // been run on it, or one that was run on it failed. Empty when nothing stands in the way.
+  acceptanceProblems(checkpoint) {
+    const recorded = checkpoint.acceptance || {};
+    return (checkpoint.acceptance_required || []).filter((ref) => !recorded[ref]).map((ref) => ref + ' has not been run on it')
+      .concat(Object.keys(recorded).filter((ref) => recorded[ref].status !== 'pass').map((ref) => 'it did not pass ' + ref));
+  }
+
+  // A checkpoint whose latest validation failed, or that has not passed the inference jobs it must
+  // pass, is not activated unless `force` is given.
   activate(id, { force = false } = {}) {
     return this.mutate((index) => {
       const hit = this.find(index, id);
@@ -459,6 +478,9 @@ class ModelStore {
       if (!force && validation && validation.status === 'fail')
         throw new StoreError('validation', id + ' failed validation (' + (validation.failed || []).join(', ') +
           '); re-validate it or pass --force to activate it anyway');
+      const problems = this.acceptanceProblems(hit.checkpoint);
+      if (!force && problems.length)
+        throw new StoreError('acceptance', id + ' is not accepted: ' + problems.join('; ') + '. Run trech-ml accept ' + id + ', or pass --force to activate it anyway');
       hit.entry.active = id;
       return hit.checkpoint;
     });
@@ -683,6 +705,16 @@ class ModelStore {
       if (again) again.checkpoint.validation = summary;
     });
     return summary;
+  }
+
+  // The outcome of the inference jobs behind one acceptance reference, on one checkpoint.
+  recordAcceptance(id, ref, result) {
+    return this.mutate((index) => {
+      const hit = this.find(index, id);
+      if (!hit) throw new StoreError('missing', 'no checkpoint ' + id);
+      hit.checkpoint.acceptance = Object.assign({}, hit.checkpoint.acceptance, { [ref]: Object.assign({ at: this.now().toISOString() }, result) });
+      return hit.checkpoint.acceptance[ref];
+    });
   }
 
   recordSearch(report) {

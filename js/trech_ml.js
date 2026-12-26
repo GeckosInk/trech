@@ -28,6 +28,10 @@ globalThis.TRECH_ML = (function () {
   const MAX_HARVEST_RUNS = 4096;
   const INFERENCE_SCHEMA = "trech_ml_inference_definition_v1";
   const MAX_INFERENCE_ROWS = 20000;
+  // One trajectory job at most: model evaluations (steps x elements or pairs x models) and values
+  // it writes (recorded steps x elements x fields).
+  const MAX_INFERENCE_EVALUATIONS = 5e7;
+  const MAX_INFERENCE_VALUES = 2e6;
   const SCALES = ["atomic", "nano", "micro", "meso", "macro"];
   const FAMILIES = ["linear", "mlp", "deepsets", "mpnn"];
   // Permutation-invariant set networks (generic_surrogate_v3): the flat inputs are `elements`
@@ -48,6 +52,7 @@ globalThis.TRECH_ML = (function () {
   const OBJECTIVES = ["r2_min", "r2_mean", "rmse_mean", "nrmse_mean"];
   const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
   const COLUMN_PATTERN = /^[A-Za-z_][A-Za-z0-9_.:/-]{0,127}$/;
+  const ACCEPTANCE_PATTERN = /^[^#]+\.inference\.js(#[A-Za-z][A-Za-z0-9_.-]{0,63})?$/;
 
   let declared = { definitions: [], searches: [], harvests: [], inferences: [] };
 
@@ -474,8 +479,22 @@ globalThis.TRECH_ML = (function () {
       outputs: outputs,
       links: normalizeLinks(where, outputs, spec.links),
       training: normalizeTraining(where, spec.training, requireSelection),
-      tags: Array.isArray(spec.tags) ? spec.tags.map(String) : []
+      tags: Array.isArray(spec.tags) ? spec.tags.map(String) : [],
+      acceptance: normalizeAcceptance(where, spec.acceptance)
     };
+  }
+
+  // Inference jobs a checkpoint must pass before it can become active: "file.inference.js" (every
+  // job of the file) or "file.inference.js#job_name", repository-relative.
+  function normalizeAcceptance(where, value) {
+    if (value === undefined) return [];
+    const list = [].concat(value);
+    list.forEach(function (ref, i) {
+      if (typeof ref !== "string" || !ACCEPTANCE_PATTERN.test(ref))
+        fail(where, "acceptance[" + i + "] must be 'path/to/file.inference.js' or 'path/to/file.inference.js#job', got " + JSON.stringify(ref));
+      if (list.indexOf(ref) !== i) fail(where, "acceptance repeats " + JSON.stringify(ref));
+    });
+    return list;
   }
 
   function finishDefinition(base, structure, extra) {
@@ -496,7 +515,7 @@ globalThis.TRECH_ML = (function () {
       signature: signature,
       training: base.training,
       tags: base.tags
-    }, extra || {});
+    }, base.acceptance.length ? { acceptance: base.acceptance } : {}, extra || {});
     definition.definition_hash = "fnv1a64:" + fnv1a64(canonical(definition));
     return definition;
   }
@@ -504,7 +523,7 @@ globalThis.TRECH_ML = (function () {
   function defineModel(spec) {
     const where = "defineModel(" + (spec && spec.name ? spec.name : "?") + ")";
     if (!isObject(spec)) fail("defineModel", "expects an object");
-    onlyKeys(where, spec, ["name", "description", "scale", "inputs", "outputs", "links", "structure", "training", "tags"]);
+    onlyKeys(where, spec, ["name", "description", "scale", "inputs", "outputs", "links", "structure", "training", "tags", "acceptance"]);
     const base = normalizeBase(where, spec, false);
     const definition = finishDefinition(base, normalizeStructure(where, spec.structure));
     if (declared.definitions.some(function (d) { return d.name === definition.name; }))
@@ -541,7 +560,7 @@ globalThis.TRECH_ML = (function () {
   function defineSearch(spec) {
     const where = "defineSearch(" + (spec && spec.name ? spec.name : "?") + ")";
     if (!isObject(spec)) fail("defineSearch", "expects an object");
-    onlyKeys(where, spec, ["name", "description", "scale", "inputs", "outputs", "links", "training", "tags",
+    onlyKeys(where, spec, ["name", "description", "scale", "inputs", "outputs", "links", "training", "tags", "acceptance",
       "strategy", "space", "budget", "seed", "objective", "complexityPenalty", "generate", "activate", "keepCandidates",
       "repeats", "selectionRule", "runFolds"]);
     const strategy = oneOf(where, "strategy", spec.strategy === undefined ? "grid" : spec.strategy, STRATEGIES);
@@ -632,6 +651,7 @@ globalThis.TRECH_ML = (function () {
       custom_objective: typeof spec.objective === "function",
       custom_generator: typeof spec.generate === "function"
     };
+    if (base.acceptance.length) search.acceptance = base.acceptance;
     if (!Number.isInteger(search.seed) || search.seed < 0) fail(where, "seed must be a non-negative integer");
     if (typeof search.objective !== "function") oneOf(where, "objective", search.objective, OBJECTIVES);
     if (strategy === "custom" && typeof spec.generate !== "function")
@@ -739,7 +759,7 @@ globalThis.TRECH_ML = (function () {
       }
     }
     const base = { name: search.name, description: search.description, scale: search.scale, inputs: search.inputs,
-      outputs: search.outputs, links: search.links, training: search.training, tags: search.tags };
+      outputs: search.outputs, links: search.links, training: search.training, tags: search.tags, acceptance: search.acceptance || [] };
     const out = [], skipped = [], seen = {};
     for (const raw of structures) {
       const structure = normalizeStructure("candidates(" + search.name + ")", raw);
@@ -1112,27 +1132,62 @@ globalThis.TRECH_ML = (function () {
   }
 
   // An inference job: which models to apply to which inputs, as an editable description.
-  // `trech-ml infer` resolves the models, runs them in the engine (`ctx.cascade`, lowest scale
-  // first, each model reading the outputs of the ones below), and writes one report.
+  // `trech-ml infer` resolves the models, runs them in the engine and writes one report.
   // - `models`: what to load. A registered model by name or definition ({model, version?}: the
   //   active checkpoint, else the newest final/best one), or a model file ({path, name}).
   //   Every model needs a `scale`, from the entry, its definition or its checkpoint.
-  // - `rows` ([{inputs, reference?}]) or `inputs` (a grid: {name: value | [values...]}).
+  // - What to apply them to, exactly one of:
+  //   `rows` ([{inputs, reference?}]) or `inputs` (a grid: {name: value | [values...]}): one answer
+  //     per row (`ctx.cascade`, lowest scale first, each model reading the outputs below it).
+  //   `trajectories`: a state advanced over many steps by its own predictions (`ctx.evolve`, and
+  //     `ctx.interact` for models with on: "pairs").
+  //   `groups`: a set of elements lifted to one answer (`ctx.lift`, one model per level).
   // - `reference` values are never given to the models. The report grades the predictions with
   //   them, and `maxRmse` ({output: limit}) turns that into pass or fail.
   function defineInference(spec) {
     const where = "defineInference(" + (spec && spec.name ? spec.name : "?") + ")";
     if (!isObject(spec)) fail("defineInference", "expects an object");
-    onlyKeys(where, spec, ["name", "description", "models", "inputs", "rows", "output", "maxRmse", "tags", "note"]);
+    onlyKeys(where, spec, ["name", "description", "models", "inputs", "rows", "trajectories", "groups", "fields", "output", "maxRmse", "tags", "note"]);
     if (typeof spec.name !== "string" || !NAME_PATTERN.test(spec.name)) fail(where, "name must match " + NAME_PATTERN);
     const output = spec.output === undefined ? "build/inference/" + spec.name : spec.output;
     if (typeof output !== "string" || !output.length) fail(where, "output must be a directory path (repository-relative)");
-    if (!Array.isArray(spec.models) || !spec.models.length) fail(where, "models must list at least one model");
-    const models = spec.models.map(function (raw, i) {
+    const given = ["rows", "inputs", "trajectories", "groups"].filter(function (key) { return spec[key] !== undefined; });
+    if (given.length !== 1) fail(where, "needs either rows or inputs (a grid), or trajectories, or groups" + (given.length ? "; got " + given.join(" and ") : ""));
+    const kind = given[0] === "inputs" ? "rows" : given[0];
+    if (kind !== "trajectories" && spec.fields !== undefined) fail(where, "fields applies to trajectories only");
+    const models = inferenceModels(where, spec.models, kind);
+    const rows = kind === "trajectories" ? inferenceTrajectories(where, spec.trajectories, models)
+      : kind === "groups" ? inferenceGroups(where, spec.groups, models) : inferenceRows(where, spec);
+    const fields = kind === "trajectories" ? inferenceFields(where, spec.fields, rows) : null;
+    const maxRmse = spec.maxRmse === undefined ? {} : numbers(where, "maxRmse", spec.maxRmse, true);
+    Object.keys(maxRmse).forEach(function (key) {
+      finiteNumber(where, "maxRmse." + key, maxRmse[key], 0);
+      if (!rows.some(function (r) { return r.reference && r.reference[key] !== undefined; })) fail(where, "maxRmse." + key + " has no reference value to grade against");
+    });
+    const inference = {
+      schema: INFERENCE_SCHEMA, name: spec.name, description: spec.description === undefined ? "" : String(spec.description),
+      output: output.replace(/\/+$/, ""), kind: kind, models: models, rows: rows, max_rmse: maxRmse,
+      tags: spec.tags === undefined ? [] : [].concat(spec.tags).map(String),
+      note: spec.note === undefined ? null : String(spec.note)
+    };
+    if (fields) inference.fields = fields;
+    // A row job hashes as it did before the other kinds existed.
+    inference.inference_hash = "fnv1a64:" + fnv1a64(canonical(Object.assign({ models: models, rows: rows, max_rmse: maxRmse },
+      kind === "rows" ? {} : { kind: kind, fields: fields })));
+    if (declared.inferences.some(function (x) { return x.name === inference.name || x.output === inference.output; }))
+      fail(where, "inference '" + inference.name + "' repeats a name or an output directory of the same evaluation");
+    declared.inferences.push(inference);
+    trace.debug("inference defined", {name: inference.name, kind: kind, rows: rows.length, inference_hash: inference.inference_hash});
+    return inference;
+  }
+
+  function inferenceModels(where, value, kind) {
+    if (!Array.isArray(value) || !value.length) fail(where, "models must list at least one model");
+    const models = value.map(function (raw, i) {
       const at = "models[" + i + "]";
       const entry = typeof raw === "string" || (isObject(raw) && raw.schema === DEFINITION_SCHEMA) ? { model: raw } : raw;
       if (!isObject(entry)) fail(where, at + " must be a model name, a definition or an object");
-      onlyKeys(where + " " + at, entry, ["model", "path", "name", "version", "scale", "format"]);
+      onlyKeys(where + " " + at, entry, ["model", "path", "name", "version", "scale", "format"].concat(kind === "trajectories" ? ["on"] : []));
       if ((entry.model === undefined) === (entry.path === undefined)) fail(where, at + " needs either model (registered) or path (a model file)");
       const definition = isObject(entry.model) ? entry.model : null;
       if (definition && definition.schema !== DEFINITION_SCHEMA) fail(where, at + ".model must be a name or a defineModel result");
@@ -1144,59 +1199,199 @@ globalThis.TRECH_ML = (function () {
       const scale = entry.scale !== undefined ? entry.scale : definition ? definition.scale : null;
       if (scale) oneOf(where, at + ".scale", scale, SCALES);
       else if (entry.path !== undefined) fail(where, at + " needs a scale (" + SCALES.join("/") + ")");
-      return { name: name, model: registered, path: entry.path === undefined ? null : entry.path,
+      const out = { name: name, model: registered, path: entry.path === undefined ? null : entry.path,
         version: entry.version === undefined ? null : positiveInt(where, at + ".version", entry.version),
         structure_id: definition ? definition.structure_id : null, scale: scale || null,
         format: entry.format === undefined ? "generic_surrogate" : oneOf(where, at + ".format", entry.format, FORMATS) };
+      if (kind === "trajectories") out.on = entry.on === undefined ? "elements" : oneOf(where, at + ".on", entry.on, ["elements", "pairs"]);
+      return out;
     });
     models.forEach(function (m, i) {
       if (models.findIndex(function (other) { return other.name === m.name; }) !== i) fail(where, "models repeat the name '" + m.name + "'");
     });
-    if ((spec.rows === undefined) === (spec.inputs === undefined)) fail(where, "needs either rows or inputs (a grid)");
-    const numbers = function (at, values, optional) {
-      if (!isObject(values) || (!optional && !Object.keys(values).length)) fail(where, at + " must map names to numbers");
-      Object.keys(values).forEach(function (key) {
-        if (!COLUMN_PATTERN.test(key)) fail(where, at + " has an invalid name " + JSON.stringify(key));
-        finiteNumber(where, at + "." + key, values[key]);
+    return models;
+  }
+
+  // {name: number}, copied.
+  function numbers(where, at, values, optional) {
+    if (!isObject(values) || (!optional && !Object.keys(values).length)) fail(where, at + " must map names to numbers");
+    Object.keys(values).forEach(function (key) {
+      if (!COLUMN_PATTERN.test(key)) fail(where, at + " has an invalid name " + JSON.stringify(key));
+      finiteNumber(where, at + "." + key, values[key]);
+    });
+    return JSON.parse(JSON.stringify(values));
+  }
+  // {name: value}, each value checked by `each(at.name, value)`.
+  function namedValues(where, at, values, each) {
+    if (values === undefined) return {};
+    if (!isObject(values)) fail(where, at + " must map names to values");
+    const out = {};
+    Object.keys(values).forEach(function (key) {
+      if (!COLUMN_PATTERN.test(key)) fail(where, at + " has an invalid name " + JSON.stringify(key));
+      out[key] = each(at + "." + key, values[key]);
+    });
+    return out;
+  }
+  // One number for every element, or an array with one number per element.
+  function perElement(where, at, value, count, allowNull) {
+    if (!Array.isArray(value)) return finiteNumber(where, at, value);
+    if (value.length !== count) fail(where, at + " has " + value.length + " values for " + count + " element(s)");
+    return value.map(function (v, i) { return allowNull && v === null ? null : finiteNumber(where, at + "[" + i + "]", v); });
+  }
+  // How many elements an entry has: the length of its arrays, which must agree.
+  function elementCount(where, at, declaredCount, maps) {
+    let count = declaredCount === undefined ? null : positiveInt(where, at + ".elements", declaredCount);
+    Object.keys(maps).forEach(function (name) {
+      const map = maps[name];
+      if (isObject(map)) Object.keys(map).forEach(function (key) {
+        if (!Array.isArray(map[key])) return;
+        if (count === null) count = map[key].length;
+        else if (count !== map[key].length) fail(where, at + "." + name + "." + key + " has " + map[key].length + " values for " + count + " element(s)");
       });
-      return JSON.parse(JSON.stringify(values));
-    };
-    let rows;
+    });
+    if (count === 0) fail(where, at + " has no elements");
+    return count === null ? 1 : count;
+  }
+  function entryList(where, key, value, shape) {
+    if (!Array.isArray(value) || !value.length) fail(where, key + " must be a non-empty array of " + shape);
+    if (value.length > MAX_INFERENCE_ROWS) fail(where, "has " + value.length + " " + key + " (at most " + MAX_INFERENCE_ROWS + ")");
+    value.forEach(function (entry, i) { if (!isObject(entry)) fail(where, key + "[" + i + "] must be " + shape); });
+    return value;
+  }
+
+  function inferenceRows(where, spec) {
     if (spec.rows !== undefined) {
-      if (!Array.isArray(spec.rows) || !spec.rows.length) fail(where, "rows must be a non-empty array of {inputs, reference?}");
-      if (spec.rows.length > MAX_INFERENCE_ROWS) fail(where, "has " + spec.rows.length + " rows (at most " + MAX_INFERENCE_ROWS + ")");
-      rows = spec.rows.map(function (row, i) {
+      return entryList(where, "rows", spec.rows, "{inputs, reference?}").map(function (row, i) {
         const at = "rows[" + i + "]";
-        if (!isObject(row)) fail(where, at + " must be {inputs, reference?}");
         onlyKeys(where + " " + at, row, ["inputs", "reference", "id"]);
-        const out = { index: i, inputs: numbers(at + ".inputs", row.inputs) };
+        const out = { index: i, inputs: numbers(where, at + ".inputs", row.inputs) };
         if (row.id !== undefined) out.id = String(row.id);
-        if (row.reference !== undefined) out.reference = numbers(at + ".reference", row.reference, true);
+        if (row.reference !== undefined) out.reference = numbers(where, at + ".reference", row.reference, true);
         return out;
       });
-    } else {
-      const axes = gridAxes(where, "inputs", spec.inputs, COLUMN_PATTERN, "input");
-      const total = axes.reduce(function (n, axis) { return n * axis.values.length; }, 1);
-      if (total > MAX_INFERENCE_ROWS) fail(where, "the grid expands to " + total + " rows (at most " + MAX_INFERENCE_ROWS + ")");
-      rows = gridPoints(axes).map(function (point, i) { return { index: i, inputs: numbers("inputs", point) }; });
     }
-    const maxRmse = spec.maxRmse === undefined ? {} : numbers("maxRmse", spec.maxRmse, true);
-    Object.keys(maxRmse).forEach(function (key) {
-      finiteNumber(where, "maxRmse." + key, maxRmse[key], 0);
-      if (!rows.some(function (r) { return r.reference && r.reference[key] !== undefined; })) fail(where, "maxRmse." + key + " has no reference value to grade against");
+    const axes = gridAxes(where, "inputs", spec.inputs, COLUMN_PATTERN, "input");
+    const total = axes.reduce(function (n, axis) { return n * axis.values.length; }, 1);
+    if (total > MAX_INFERENCE_ROWS) fail(where, "the grid expands to " + total + " rows (at most " + MAX_INFERENCE_ROWS + ")");
+    return gridPoints(axes).map(function (point, i) { return { index: i, inputs: numbers(where, "inputs", point) }; });
+  }
+
+  // A trajectory: the start `state`, what is held (`inputs`) or changes from step to step
+  // (`drives`, one entry per step), the pairs of elements that act on each other (`links`), the
+  // step length `dt` and the number of `steps`. `reference` maps a field to [step, value] pairs.
+  // The state is written at the reference steps, every `record` steps, and at the end.
+  function inferenceTrajectories(where, value, models) {
+    const onPairs = models.filter(function (m) { return m.on === "pairs"; }).length;
+    let evaluations = 0, values = 0;
+    return entryList(where, "trajectories", value, "{state, dt, steps, ...}").map(function (t, i) {
+      const at = "trajectories[" + i + "]";
+      onlyKeys(where + " " + at, t, ["id", "elements", "state", "inputs", "drives", "links", "dt", "steps", "record", "reference"]);
+      const count = elementCount(where, at, t.elements, { state: t.state, inputs: t.inputs });
+      const each = function (key, v) { return perElement(where, key, v, count); };
+      const state = namedValues(where, at + ".state", t.state, function (key, v) {
+        const checked = each(key, v);
+        return Array.isArray(checked) ? checked : new Array(count).fill(checked);
+      });
+      const names = Object.keys(state);
+      if (!names.length) fail(where, at + ".state must map at least one field to its start value");
+      const steps = positiveInt(where, at + ".steps", t.steps);
+      const dt = finiteNumber(where, at + ".dt", t.dt);
+      if (!(dt > 0)) fail(where, at + ".dt must be positive");
+      const inputs = namedValues(where, at + ".inputs", t.inputs, each);
+      const drives = namedValues(where, at + ".drives", t.drives, function (key, v) {
+        if (!Array.isArray(v) || v.length !== steps) fail(where, key + " must be an array with one entry per step (" + steps + ")");
+        return v.map(function (entry, k) { return each(key + "[" + k + "]", entry); });
+      });
+      Object.keys(inputs).concat(Object.keys(drives)).forEach(function (key, k, all) {
+        if (key === "dt" || names.indexOf(key) >= 0 || all.indexOf(key) !== k) fail(where, at + " gives '" + key + "' more than once" + (key === "dt" ? " (the engine supplies dt)" : ""));
+      });
+      const links = t.links === undefined ? [] : t.links;
+      if (!Array.isArray(links)) fail(where, at + ".links must be an array of [element, element]");
+      links.forEach(function (pair, k) {
+        if (!Array.isArray(pair) || pair.length !== 2 || pair.some(function (e) { return !Number.isInteger(e) || e < 0 || e >= count; }) || pair[0] === pair[1])
+          fail(where, at + ".links[" + k + "] must join two different elements in [0, " + (count - 1) + "]");
+      });
+      if (onPairs && !links.length) fail(where, at + " needs links: a model acts on pairs");
+      if (!onPairs && links.length) fail(where, at + ".links are not used: no model has on: 'pairs'");
+      const every = t.record === undefined ? steps : positiveInt(where, at + ".record", t.record, steps);
+      const recorded = {};
+      for (let step = every; step <= steps; step += every) recorded[step] = true;
+      recorded[steps] = true;
+      const out = { index: i, elements: count, dt: dt, steps: steps, state: state, inputs: inputs, drives: drives, links: links.map(function (p) { return p.slice(); }) };
+      if (t.id !== undefined) out.id = String(t.id);
+      if (t.reference !== undefined) out.reference = namedValues(where, at + ".reference", t.reference, function (key, points) {
+        const field = key.slice((at + ".reference.").length);
+        if (names.indexOf(field) < 0) fail(where, key + " is not a field of the state (" + names.join(", ") + ")");
+        if (!Array.isArray(points)) fail(where, key + " must be an array of [step, value]");
+        return points.map(function (point, k) {
+          if (!Array.isArray(point) || point.length !== 2 || !Number.isInteger(point[0]) || point[0] < 1 || point[0] > steps)
+            fail(where, key + "[" + k + "] must be [step, value] with a step in [1, " + steps + "]");
+          if (points.findIndex(function (other) { return Array.isArray(other) && other[0] === point[0]; }) !== k) fail(where, key + " gives step " + point[0] + " twice");
+          recorded[point[0]] = true;
+          return [point[0], perElement(where, key + "[" + k + "][1]", point[1], count, true)];
+        });
+      });
+      out.record = Object.keys(recorded).map(Number).sort(function (a, b) { return a - b; });
+      evaluations += steps * (count * (models.length - onPairs) + links.length * onPairs);
+      values += out.record.length * count * names.length;
+      if (evaluations > MAX_INFERENCE_EVALUATIONS) fail(where, "needs more than " + MAX_INFERENCE_EVALUATIONS + " model evaluations");
+      if (values > MAX_INFERENCE_VALUES) fail(where, "records more than " + MAX_INFERENCE_VALUES + " values; raise record");
+      return out;
     });
-    const inference = {
-      schema: INFERENCE_SCHEMA, name: spec.name, description: spec.description === undefined ? "" : String(spec.description),
-      output: output.replace(/\/+$/, ""), models: models, rows: rows, max_rmse: maxRmse,
-      tags: spec.tags === undefined ? [] : [].concat(spec.tags).map(String),
-      note: spec.note === undefined ? null : String(spec.note)
-    };
-    inference.inference_hash = "fnv1a64:" + fnv1a64(canonical({ models: models, rows: rows, max_rmse: maxRmse }));
-    if (declared.inferences.some(function (x) { return x.name === inference.name || x.output === inference.output; }))
-      fail(where, "inference '" + inference.name + "' repeats a name or an output directory of the same evaluation");
-    declared.inferences.push(inference);
-    trace.debug("inference defined", {name: inference.name, rows: rows.length, inference_hash: inference.inference_hash});
-    return inference;
+  }
+
+  // How the engine treats a trajectory's fields: bounds, and for pair models the exchange
+  // (docs/engine/scenario_hooks.md, ctx.evolve and ctx.interact).
+  function inferenceFields(where, value, rows) {
+    if (value === undefined) return {};
+    if (!isObject(value)) fail(where, "fields must map state fields to {min, max, symmetry, capacity, bounds}");
+    Object.keys(value).forEach(function (key) {
+      const at = "fields." + key, field = value[key];
+      if (!rows.some(function (r) { return r.state[key] !== undefined; })) fail(where, at + " is no trajectory's state field");
+      if (!isObject(field)) fail(where, at + " must be {min, max, symmetry, capacity, bounds}");
+      onlyKeys(where + " " + at, field, ["min", "max", "symmetry", "capacity", "bounds"]);
+      ["min", "max"].forEach(function (side) { if (field[side] !== undefined) finiteNumber(where, at + "." + side, field[side]); });
+      if (field.min !== undefined && field.max !== undefined && field.min > field.max) fail(where, at + ".min is above its max");
+      if (field.symmetry !== undefined) oneOf(where, at + ".symmetry", field.symmetry, ["antisymmetric", "symmetric"]);
+      if (field.bounds !== undefined) oneOf(where, at + ".bounds", field.bounds, ["clamp", "limit"]);
+      if (field.capacity !== undefined && typeof field.capacity !== "string") fail(where, at + ".capacity must name an input");
+    });
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  // A group: `features` per element, their `positions` and `weight`, shared `context`, and for a
+  // level that needs it the `members` ({model: [group id per element of that level]}). The models
+  // are the levels, lowest scale first; `reference` grades the outputs of the last one.
+  function inferenceGroups(where, value, models) {
+    return entryList(where, "groups", value, "{features, ...}").map(function (g, i) {
+      const at = "groups[" + i + "]";
+      onlyKeys(where + " " + at, g, ["id", "features", "positions", "weight", "context", "members", "reference"]);
+      const count = elementCount(where, at, undefined, { features: g.features, positions: g.positions });
+      const column = function (key, v) {
+        if (!Array.isArray(v)) fail(where, key + " must be an array with one value per element");
+        return perElement(where, key, v, count);
+      };
+      const out = { index: i, elements: count, features: namedValues(where, at + ".features", g.features, column) };
+      if (!Object.keys(out.features).length) fail(where, at + ".features must map at least one name to its values");
+      if (g.id !== undefined) out.id = String(g.id);
+      if (g.positions !== undefined) {
+        out.positions = namedValues(where, at + ".positions", g.positions, column);
+        if (Object.keys(out.positions).sort().join() !== "x,y,z") fail(where, at + ".positions must be {x, y, z}");
+      }
+      if (g.weight !== undefined) {
+        out.weight = column(at + ".weight", g.weight);
+        if (out.weight.some(function (w) { return !(w > 0); })) fail(where, at + ".weight must be positive");
+      }
+      out.context = g.context === undefined ? {} : numbers(where, at + ".context", g.context, true);
+      out.members = namedValues(where, at + ".members", g.members, function (key, ids) {
+        const name = key.slice((at + ".members.").length);
+        if (!models.some(function (m) { return m.name === name; })) fail(where, key + " names no model of the job");
+        if (!Array.isArray(ids) || !ids.length || !ids.every(Number.isInteger)) fail(where, key + " must be an array of integer group ids");
+        return ids.slice();
+      });
+      if (g.reference !== undefined) out.reference = numbers(where, at + ".reference", g.reference, true);
+      return out;
+    });
   }
 
   function declarations() {

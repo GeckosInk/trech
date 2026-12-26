@@ -186,3 +186,126 @@ test('trech-ml infer: inspect, dry run, exit codes and SIGTERM', async () => {
   write(root, 'ml/probe.inference.js', fs.readFileSync(file, 'utf8').replace('{top: 1}', '{top: 0.1}'));
   assert.equal(spawnSync(process.execPath, cli('infer', file, ...trech)).status, 1, 'missing its limit exits 1');
 });
+
+test('defineInference takes trajectories and groups and refuses what it cannot run', () => {
+  const ml = library();
+  const law = { path: 'm.json', name: 'law', scale: 'meso' }, swap = { path: 'p.json', name: 'swap', scale: 'micro', on: 'pairs' };
+  const walk = { state: { t: [1, 2, 3], w: 0 }, inputs: { bath: 5, area: [1, 1, 2] }, dt: 0.5, steps: 6, record: 4, reference: { t: [[2, [1, null, 3]], [6, 9]] } };
+  const j = ml.defineInference({ name: 'walk', models: [law], fields: { t: { min: 0 } }, trajectories: [Object.assign({ id: 'a' }, walk)], maxRmse: { t: 1 } });
+  eq([j.kind, j.rows[0].elements, j.rows[0].record, j.rows[0].state.w, j.models[0].on, j.fields], ['trajectories', 3, [2, 4, 6], [0, 0, 0], 'elements', { t: { min: 0 } }]);
+  const linked = Object.assign({ links: [[0, 1], [1, 2]] }, walk);
+  const bad = (change, models = [law]) => () => { ml.reset(); ml.defineInference({ name: 'p', models, trajectories: [Object.assign({}, walk, change)] }); };
+  for (const [change, pattern, models] of [
+    [{ dt: 0 }, /dt must be positive/], [{ steps: 2.5 }, /steps must be an integer/], [{ state: {} }, /at least one field/],
+    [{ inputs: { area: [1, 2] } }, /inputs\.area has 2 values for 3 element/], [{ inputs: { t: 1 } }, /gives 't' more than once/], [{ inputs: { dt: 1 } }, /the engine supplies dt/],
+    [{ drives: { q: [1, 2] } }, /one entry per step \(6\)/], [{ drives: { q: [1, 1, 1, 1, 1, [1, 2]] } }, /q\[5\] has 2 values/],
+    [{ reference: { z: [[1, 1]] } }, /not a field of the state/], [{ reference: { t: [[7, 1]] } }, /step in \[1, 6\]/], [{ reference: { t: [[2, 1], [2, 1]] } }, /gives step 2 twice/],
+    [{ links: [[0, 1]] }, /links are not used/], [{}, /needs links/, [swap]], [{ links: [[0, 0]] }, /two different elements/, [swap]], [{ links: [[0, 3]] }, /two different elements/, [swap]],
+    [{ steps: 1e8, state: { t: 1 }, inputs: {}, reference: undefined, record: undefined }, /more than 50000000 model evaluations/]
+  ]) assert.throws(bad(change, models), pattern);
+  ml.reset();
+  eq(ml.defineInference({ name: 'p', models: [swap, law], trajectories: [linked] }).rows[0].links, [[0, 1], [1, 2]]);
+  assert.throws(() => ml.defineInference({ name: 'q', models: [swap], trajectories: [linked], fields: { t: { symmetry: 'odd' } } }), /symmetry must be one of/);
+  assert.throws(() => ml.defineInference({ name: 'q', models: [law], trajectories: [walk], fields: { z: {} } }), /is no trajectory's state field/);
+  assert.throws(() => ml.defineInference({ name: 'q', models: [law], rows: [{ inputs: { a: 1 } }], trajectories: [walk] }), /got rows and trajectories/);
+  assert.throws(() => ml.defineInference({ name: 'q', models: [swap], rows: [{ inputs: { a: 1 } }] }), /unknown key 'on'/);
+
+  const group = { features: { q: [1, -1] }, positions: { x: [0, 1], y: [0, 0], z: [0, 0] }, weight: [1, 2], context: { g: 1 }, members: { law: [4, 4] }, reference: { e: 3 } };
+  const g = ml.defineInference({ name: 'lift', models: [law], groups: [group], maxRmse: { e: 1 } });
+  eq([g.kind, g.rows[0].elements, g.rows[0].members], ['groups', 2, { law: [4, 4] }]);
+  for (const [change, pattern] of [[{ features: { q: 1 } }, /one value per element/], [{ positions: { x: [0, 1] } }, /positions must be \{x, y, z\}/], [{ weight: [1, 0] }, /weight must be positive/],
+    [{ weight: [1] }, /has 1 values for 2 element/], [{ members: { other: [1, 1] } }, /names no model/]])
+    assert.throws(() => ml.defineInference({ name: 'x', models: [law], groups: [Object.assign({}, group, change)] }), pattern);
+});
+
+test('a checkpoint becomes active only after it passes the jobs its definition names', async () => {
+  const { root } = project(PROBE);
+  // `stored` must predict mid = 3 at (1, 2); the fake engine adds the inputs up, whatever the weights.
+  const job = (limit) => write(root, 'ml/gate.inference.js', 'TRECH_ML.defineInference({name: "gate", output: "out/gate", models: [{model: "stored", scale: "nano"}], ' +
+    'rows: [{inputs: {a: 1, b: 2}, reference: {mid: 3.1}}]' + (limit === null ? '' : ', maxRmse: {mid: ' + limit + '}') + '});');
+  job(1);
+  const ml = library();
+  const definition = (acceptance) => { ml.reset(); return ml.defineModel(Object.assign({ name: 'stored', scale: 'nano', inputs: ['a', 'b'], outputs: ['mid'], structure: { family: 'linear' },
+    training: { runs: ['r'] } }, acceptance ? { acceptance } : {})); };
+  assert.equal(definition().acceptance, undefined, 'a definition without jobs keeps its shape and hash');
+  assert.notEqual(definition('ml/gate.inference.js').definition_hash, definition().definition_hash);
+  assert.equal(definition('ml/gate.inference.js').structure_id, definition().structure_id);
+  assert.throws(() => definition('ml/gate.js'), /must be 'path\/to\/file\.inference\.js'/);
+  assert.throws(() => definition(['a.inference.js', 'a.inference.js']), /repeats/);
+
+  const store = new ModelStore(path.join(root, 'store'));
+  const register = (weight, acceptance) => store.register({ name: 'stored', definition: JSON.parse(JSON.stringify(definition(acceptance))),
+    files: [{ format: 'generic_surrogate', source: write(root, 'new/' + weight + '.json', linear(['a', 'b'], ['mid'], weight).replace('"linear"', '"none"')) }], role: 'final', holdoutSource: 'carried' });
+  const o = orchestrator(root);
+  const first = register(1), second = register(2, 'ml/gate.inference.js#gate');
+  o.activate(first.id); // names no job: activates as before
+  assert.throws(() => o.activate(second.id), /has not been run on it/);
+
+  // The job runs on the candidate, not on the active checkpoint, and leaves the job's own report alone.
+  await o.infer(evaluate(path.join(root, 'ml/gate.inference.js')).inferences[0]);
+  const own = fs.readFileSync(path.join(root, 'out/gate/inference.json'), 'utf8');
+  assert.equal(JSON.parse(own).models[0].checkpoint, first.id);
+  eq((await o.accept(second.id)).map((r) => [r.ref, r.status]), [['ml/gate.inference.js#gate', 'pass']]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'out/gate/accept-stored-v0002.json'), 'utf8')).models[0].checkpoint, second.id);
+  assert.equal(fs.readFileSync(path.join(root, 'out/gate/inference.json'), 'utf8'), own);
+  // A pass counts only while the job is the one it passed.
+  job(0.5);
+  assert.throws(() => o.activate(second.id), /changed since stored@v2 passed it/);
+  await o.accept(second.id);
+  assert.equal(o.activate(second.id).id, second.id);
+  assert.equal(store.read().models.stored.active, second.id);
+
+  // A stricter job it fails: refused, also through train/search's own activation, unless forced.
+  job(0.01);
+  eq((await o.accept(second.id)).map((r) => [r.status, r.jobs[0].failed]), [['fail', ['mid']]]);
+  o.activate(first.id);
+  assert.throws(() => o.activate(second.id), /did not pass ml\/gate/);
+  const refused = await o._activate(second.id);
+  assert.equal(refused.activated, false);
+  assert.match(refused.reason, /did not pass .*the active checkpoint is unchanged/);
+  assert.equal(store.read().models.stored.active, first.id);
+  assert.equal(o.activate(second.id, { force: true }).id, second.id);
+
+  // A job without a limit, or about another model, accepts nothing.
+  job(null);
+  await assert.rejects(o.accept(second.id), /sets no maxRmse/);
+  await assert.rejects(o.accept(second.id, ['ml/probe.inference.js']), /does not use the model stored/);
+  await assert.rejects(o.accept(first.id), /has no acceptance jobs/);
+  await assert.rejects(o.accept(first.id, ['ml/none.inference.js']), /not found/);
+  // Training and searches that will activate refuse such a job before they train.
+  o._train = () => { throw new Error('trained'); };
+  const training = { testRuns: ['r'], validationRuns: [] };
+  await assert.rejects(o.train({ name: 'stored', training, acceptance: ['ml/gate.inference.js'] }, { activate: true }), /sets no maxRmse/);
+  await assert.rejects(o.train({ name: 'stored', training, acceptance: ['ml/gate.inference.js'] }), /trained/);
+  await assert.rejects(o.search({}, { name: 'stored', activate: true, acceptance: ['ml/none.inference.js'] }), /not found/);
+
+  // A job the definition no longer names stops blocking; one that was only run by hand and failed still does.
+  job(0.01);
+  await o.accept(second.id);
+  write(root, 'ml/other.inference.js', fs.readFileSync(path.join(root, 'ml/gate.inference.js'), 'utf8').replace('0.01', '1').replace('out/gate', 'out/other'));
+  assert.equal(register(2, 'ml/other.inference.js').id, second.id, 'the same bytes are the same checkpoint');
+  assert.equal((await o._activate(second.id)).activated, true);
+  await o.accept(second.id, ['ml/gate.inference.js']);
+  const stopped = await o._activate(second.id);
+  assert.match((await o._activate(second.id, { duplicate: true })).reason, /activation unchanged\. It has not passed .*trech-ml accept stored@v2/);
+  eq([stopped.activated, stopped.reason], [false, 'it did not pass ml/gate.inference.js; the active checkpoint is unchanged']);
+  job(1);
+  await o.accept(second.id, ['ml/gate.inference.js']);
+  register(2, 'ml/gate.inference.js#gate');
+
+  // The command line: exit 1 while a job is failed, 0 once it passes, and activation follows.
+  const cli = (...args) => spawnSync(process.execPath, [CLI, ...args, '--json', '--root', root, '--store', path.join(root, 'store')], { encoding: 'utf8',
+    env: Object.assign({}, process.env, { TRECH_BIN: JSON.stringify(FAKE_TRECH) }) });
+  o.activate(first.id);
+  job(0.01);
+  assert.equal(cli('accept', second.id).status, 1);
+  const refusal = cli('activate', second.id);
+  assert.notEqual(refusal.status, 0);
+  assert.match(refusal.stdout + refusal.stderr, /did not pass ml\/gate/);
+  job(1);
+  const accepted = cli('accept', second.id);
+  assert.equal(accepted.status, 0, accepted.stderr + accepted.stdout);
+  eq(JSON.parse(accepted.stdout.trim().split('\n').pop()).results.map((r) => [r.ref, r.status]), [['ml/gate.inference.js#gate', 'pass']]);
+  assert.equal(cli('activate', second.id).status, 0);
+  assert.equal(store.read().models.stored.active, second.id);
+});

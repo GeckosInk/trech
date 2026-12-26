@@ -18,6 +18,9 @@
 //   trech-ml register <model.json> [--name n | --definition file.js --model n] [--pt model.pt] [--role r] [--no-budget]
 //   trech-ml touch --run <dir>... | touch <id>...  record usage (from run provenance SHA-256)
 //   trech-ml usage                       fold the engine's usage journal (usage.jsonl) into the index
+//   trech-ml accept <id|name> [file.inference.js[#job] ...]
+//                                                  run the jobs a checkpoint must pass before it can be active (default: its
+//                                                  definition's acceptance list); exit 1 if it does not pass
 //   trech-ml pin|unpin|activate <id> [--force] ; deactivate <name>
 //   trech-ml delete <id> | delete <name> --all [--force] [--yes]
 //   trech-ml prune [--name n] [--keep-last 3] [--unused-days D] [--roles candidate,...] [--max-bytes 2G] [--yes]
@@ -109,7 +112,7 @@ async function main(argv) {
   const json = !!flags.json;
   const print = (value, text) => process.stdout.write(json ? JSON.stringify(value) + '\n' : (typeof text === 'function' ? text(value) : text || JSON.stringify(value, null, 2)) + '\n');
   if (!command || command === 'help' || flags.help) {
-    process.stdout.write(require('node:fs').readFileSync(__filename, 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 29).map((l) => l.slice(3)).join('\n') + '\n');
+    process.stdout.write(require('node:fs').readFileSync(__filename, 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 30).map((l) => l.slice(3)).join('\n') + '\n');
     return 0;
   }
   if (command === 'inspect') {
@@ -122,7 +125,7 @@ async function main(argv) {
         '  [' + d.inputs.join(',') + '] → [' + d.outputs.join(',') + ']' + (d.scale ? '  @' + d.scale : '')),
       ...s.searches.map((x) => '  search ' + x.name + '  ' + x.strategy + '  candidates=' + x.candidates.length + '  objective=' + x.objective),
       ...(s.harvests || []).map((h) => '  harvest ' + h.name + '  ' + h.scenario + '  runs=' + h.runs.length + '  → ' + h.output),
-      ...(s.inferences || []).map((x) => '  infer  ' + x.name + '  ' + x.models.map((m) => m.name + '@' + (m.scale || '?')).join(' → ') + '  rows=' + x.rows.length + '  → ' + x.output),
+      ...(s.inferences || []).map((x) => '  infer  ' + x.name + '  ' + x.models.map((m) => m.name + '@' + (m.scale || '?')).join(' → ') + '  ' + x.kind + '=' + x.rows.length + '  → ' + x.output),
       ...s.errors.map((e) => '  ' + (e.warning ? 'warning' : 'error') + (e.line ? ' line ' + e.line : '') + ': ' + e.message)].join('\n'));
     return summary.ok ? 0 : 1;
   }
@@ -132,11 +135,11 @@ async function main(argv) {
     : (event) => process.stderr.write((event.event === 'trainer' || event.event === 'trech' ? '    ' + event.line : event.event === 'candidate'
       ? '  [' + event.index + '/' + event.total + '] ' + event.structure_label + '  loss=' + (event.loss === null ? 'n/a' : event.loss.toPrecision(5)) + (event.error ? '  ERROR ' + event.error.split('\n')[0] : '')
       : '[' + event.event + '] ' + (event.message || event.checkpoint || '')) + '\n');
-  // SIGINT/SIGTERM cancel a running train, search, validate, harvest or infer: the trainer or trech
+  // SIGINT/SIGTERM cancel a running train, search, validate, harvest, infer or accept: the trainer or trech
   // child is stopped, staging or the partial run removed, unfinished checkpoints dropped and
   // nothing activated (exit 130).
   const controller = new AbortController();
-  if (['train', 'search', 'validate', 'harvest', 'infer'].includes(command))
+  if (['train', 'search', 'validate', 'harvest', 'infer', 'accept'].includes(command))
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => controller.abort());
   const jobs = flags.jobs === undefined ? 1 : Number(flags.jobs);
   if (!Number.isInteger(jobs) || jobs < 1 || jobs > 256) throw new StoreError('usage', '--jobs must be a whole number from 1 to 256');
@@ -176,7 +179,8 @@ async function main(argv) {
       const value = entry || hit.checkpoint;
       print(value, (v) => v.checkpoints ? [v.name + '  active=' + (v.active || '-'), ...v.checkpoints.map((c) => '  ' + c.id.padEnd(28) + ' ' +
         c.role.padEnd(12) + c.structure_label.padEnd(30) + c.structure_id + '  uses=' + c.use_count + '  last=' + (c.last_used_at || 'never') +
-        '  ' + human(c.size_bytes) + (c.pinned ? '  PINNED' : '') + (c.holdout_source ? '  holdout=' + c.holdout_source : '') + (c.validation ? '  validation=' + c.validation.status : ''))].join('\n') : JSON.stringify(v, null, 2));
+        '  ' + human(c.size_bytes) + (c.pinned ? '  PINNED' : '') + (c.holdout_source ? '  holdout=' + c.holdout_source : '') + (c.validation ? '  validation=' + c.validation.status : '') +
+        (c.acceptance_required || c.acceptance ? '  acceptance=' + (store.acceptanceProblems(c).length ? 'no' : 'pass') : ''))].join('\n') : JSON.stringify(v, null, 2));
       return 0;
     }
     case 'resolve': {
@@ -309,9 +313,19 @@ async function main(argv) {
       return 0;
     }
     case 'activate': {
-      const record = store.activate(args[0], { force: !!flags.force });
+      const record = orchestrator.activate(args[0], { force: !!flags.force });
       print(record, (r) => r.name + ' active = ' + r.id);
       return 0;
+    }
+    case 'accept': {
+      const ref = args.shift();
+      if (!ref) throw new StoreError('usage', 'accept needs a checkpoint id or model name');
+      const index = store.read();
+      const id = index.models[ref] ? store.ml.resolve(index, ref, {}).id : ref;
+      const results = await orchestrator.accept(id, args);
+      print({ event: 'done', checkpoint: id, results }, (v) => v.results.map((r) => v.checkpoint + (r.status === 'pass' ? ' passes ' : ' does not pass ') + r.ref +
+        r.jobs.map((j) => '\n  ' + j.name + ' ' + j.status + (j.failed.length ? ' (' + j.failed.join(', ') + ')' : '') + '  report ' + j.report).join('')).join('\n'));
+      return results.some((r) => r.status !== 'pass') ? 1 : 0;
     }
     case 'deactivate': {
       print(store.deactivate(args[0]), (r) => r.name + ' has no active checkpoint (newest final/best resolves)');

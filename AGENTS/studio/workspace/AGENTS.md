@@ -189,6 +189,8 @@ per-output error; `stage_summaries` is the flat form tests assert on),
   file SHA-256 equals the run's recorded `sha256` (`Registry.checkpoint_for_sha256`), or "not a
   stored checkpoint"; without a readable registry nothing is claimed. Rows also show a
   TorchScript `io_sidecar_sha256`.
+  **Acceptance** (2026-12-26): the details show `Checkpoint.acceptance_summary()` and **Accept ▶**
+  runs `ModelJob("accept", <checkpoint id>)`; the CLI, not the dock, decides whether to activate.
   Every store change goes through the CLI ([contract](../../../docs/inference/ml_models.md)).
   Tests: `studio/tests/test_models.py`.
 - **Scale ladder — Shipped (2026-08-15).** The `Scale ladder` dock (tabbed with Console/Run

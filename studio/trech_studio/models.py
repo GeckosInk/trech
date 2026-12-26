@@ -75,6 +75,7 @@ INFERENCE_TEMPLATE = """// Inference job (see ml/README.md): which models to app
 // models lowest scale first, each reading the outputs of the ones below. An array in inputs is an
 // axis of the grid; to grade predictions, give rows: [{ inputs: {...}, reference: {...} }] and
 // maxRmse: { output: limit } instead. References are never given to the models.
+// To step a state through time give trajectories, to lift a set of elements give groups.
 TRECH_ML.defineInference({
   name: "%(name)s",
   models: [{ model: "my_model", scale: "meso" }],   // a stored model; or { path, name, scale }
@@ -144,6 +145,9 @@ class Checkpoint:
     validation: Optional[Dict[str, Any]] = None
     # (run directory, when) of the most recent runs that loaded it, newest last (store-bounded).
     used_by_runs: Tuple[Tuple[str, Optional[str]], ...] = ()
+    # Inference jobs it must pass before it can become active, and the outcome of each one run.
+    acceptance_required: Tuple[str, ...] = ()
+    acceptance: Optional[Dict[str, Any]] = None
 
     def runs_summary(self, limit: int = 5) -> str:
         """The runs that used this checkpoint, newest first; honest about older uncounted ones."""
@@ -186,6 +190,15 @@ class Checkpoint:
         if v.get("warned"):
             parts.append("warn " + ", ".join(map(str, v["warned"])))
         return " · ".join(parts)
+
+    def acceptance_summary(self) -> str:
+        """Which inference jobs it must pass and how each one went; a job not run stays explicit."""
+        recorded = self.acceptance or {}
+        refs = list(self.acceptance_required) + [ref for ref in recorded if ref not in self.acceptance_required]
+        if not refs:
+            return "no inference job required"
+        words = {"pass": "passed", "fail": "FAILED"}
+        return "; ".join(f"{ref}: " + words.get(str((recorded.get(ref) or {}).get("status")), "not run yet") for ref in refs)
 
     def holdout_note(self) -> str:
         return {
@@ -417,6 +430,8 @@ def _checkpoint(raw: Dict[str, Any], active: Optional[str]) -> Checkpoint:
         validation=raw.get("validation") if isinstance(raw.get("validation"), dict) else None,
         used_by_runs=tuple((str(r["run"]), r.get("at")) for r in (raw.get("used_by_runs") or ())
                            if isinstance(r, dict) and r.get("run")),
+        acceptance_required=tuple(map(str, raw.get("acceptance_required") or ())),
+        acceptance=raw.get("acceptance") if isinstance(raw.get("acceptance"), dict) else None,
     )
 
 
@@ -452,6 +467,24 @@ class InspectionError:
         return ("warning: " if self.warning else "") + where + self.message
 
 
+def inference_size(job: Dict[str, Any]) -> str:
+    """What an inference job applies its models to: '12 rows', '2 trajectories' or '1 group'."""
+    count, kind = len(job.get("rows") or []), str(job.get("kind") or "rows")
+    singular = {"trajectories": "trajectory", "groups": "group", "rows": "row"}.get(kind, kind)
+    return f"{count} {singular if count == 1 else kind}"
+
+
+def describe_inference_entry(job: Dict[str, Any], entry: Dict[str, Any]) -> str:
+    """One row, trajectory or group in a line; a row's inputs in full, larger states by name."""
+    kind = job.get("kind")
+    if kind == "trajectories":
+        return (f"{entry.get('elements')} element(s) · {', '.join(entry.get('state') or {})} · "
+                f"{entry.get('steps')} steps of {entry.get('dt')}")
+    if kind == "groups":
+        return f"{entry.get('elements')} element(s) · {', '.join(entry.get('features') or {})}"
+    return json.dumps(entry.get("inputs"), sort_keys=True)
+
+
 @dataclass(frozen=True)
 class Inspection:
     file: Optional[str]
@@ -478,7 +511,7 @@ class Inspection:
             lines.append(f"harvest {h.get('name')}: {len(h.get('runs') or [])} runs of {h.get('scenario')} → {h.get('output')}")
         for j in self.inferences:
             chain = " → ".join(f"{m.get('name')}@{m.get('scale') or '?'}" for m in j.get("models") or [])
-            lines.append(f"inference {j.get('name')}: {len(j.get('rows') or [])} rows through {chain} → {j.get('output')}")
+            lines.append(f"inference {j.get('name')}: {inference_size(j)} through {chain} → {j.get('output')}")
         return lines
 
 

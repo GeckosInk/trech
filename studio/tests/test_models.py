@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from trech_studio.engine import models as bridge  # noqa: E402
 from trech_studio.models import (  # noqa: E402
+    describe_inference_entry, inference_size,
     definition_kind, discover_definition_files, human_bytes, job_command, ml_include_line, model_entry_snippet, new_definition_source,
     parse_inspection, parse_prune, parse_registry, relative_time,
 )
@@ -554,7 +555,7 @@ def test_inference_definitions_are_discovered_inspected_and_run_as_infer_jobs(tm
     inspection = parse_inspection({"schema": "trech_ml_inspection_v1", "ok": True, "inferences": [
         {"name": "sweep", "output": "out", "models": [{"name": "low", "scale": "nano"}, {"name": "high", "scale": None}],
          "rows": [{"index": 0, "inputs": {"a": 1}}]}]})
-    assert inspection.summary_lines() == ["inference sweep: 1 rows through low@nano → high@? → out"]
+    assert inspection.summary_lines() == ["inference sweep: 1 row through low@nano → high@? → out"]
 
 
 @needs_node
@@ -565,6 +566,32 @@ def test_the_committed_inference_job_and_the_template_inspect_cleanly():
     assert template.ok and [len(j["rows"]) for j in template.inferences] == [2], [e.describe() for e in template.errors]
     committed = parse_inspection(inspect_source(REPO, folder / "observer_held_out.inference.js"))
     assert committed.ok and [len(j["rows"]) for j in committed.inferences] == [32]
+    rollout = parse_inspection(inspect_source(REPO, folder / "furnace_conduction_rollout.inference.js"))
+    assert rollout.ok and [inference_size(j) for j in rollout.inferences] == ["2 trajectories"] * 4
+    assert describe_inference_entry(rollout.inferences[0], rollout.inferences[0]["rows"][0]) == "216 element(s) · temperature_k · 40 steps of 30"
+    assert "message_passing_30s: 2 trajectories through send_1@micro" in rollout.summary_lines()[0]
+
+
+@needs_node
+def test_a_checkpoint_that_must_pass_a_job_is_not_activated_before_it_does(workspace, tmp_path, monkeypatch):
+    ml_root, store = workspace
+    record = _cli(store, "register", str(_model_json(tmp_path / "m1.json")), "--name", "demo")
+    index = json.loads((store / "index.json").read_text())
+    index["models"]["demo"]["checkpoints"][0]["acceptance_required"] = ["ml/inferences/gate.inference.js"]
+    (store / "index.json").write_text(json.dumps(index))
+    panel = ModelsPanel(REPO, store, confirm=lambda *_: True, ml_root=ml_root)
+    panel.select(record["id"])
+    assert "Acceptance: ml/inferences/gate.inference.js: not run yet" in panel.details.toPlainText()
+    panel.activate_selected()
+    assert panel.registry.models[0].active is None and "has not been run on it" in panel.log.toPlainText()
+    started = []
+    monkeypatch.setattr(panel.job, "start", lambda command, ref, *args, store=None: started.append((command, ref)) or True)
+    assert panel.accept_button.isEnabled() and panel.accept_selected() and started == [("accept", record["id"])]
+    # The outcome of each job is shown, a failed one as such.
+    index["models"]["demo"]["checkpoints"][0]["acceptance"] = {"ml/inferences/gate.inference.js": {"status": "fail", "jobs": []}}
+    checkpoint = parse_registry(index).checkpoint(record["id"])
+    assert checkpoint.acceptance_summary() == "ml/inferences/gate.inference.js: FAILED"
+    panel.shutdown()
 
 
 @needs_node

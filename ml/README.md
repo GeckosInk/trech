@@ -10,7 +10,7 @@ dock. Contract, store layout and honesty rules: [`docs/inference/ml_models.md`](
 | `definitions/` | fixed-structure models (`TRECH_ML.defineModel`) |
 | `searches/` | structure searches (`TRECH_ML.defineSearch`) |
 | `harvests/` | training-data runs (`TRECH_ML.defineHarvest`): a scenario, a grid of its values, seeds |
-| `inferences/` | models applied to a table of inputs (`TRECH_ML.defineInference`), graded when rows carry references |
+| `inferences/` | models applied to a table of inputs, stepped through time, or lifted over sets of elements (`TRECH_ML.defineInference`), graded when references are given |
 | `shared/` | host-neutral helpers included by definitions (column lists, run sets) |
 
 Checkpoints are written to the store (`$TRECH_MODEL_STORE` or `build/model_store/`), never here.
