@@ -29,6 +29,8 @@ globalThis.TRECH_MATERIAL_FACTS = (function () {
       absorptionLengthMm: Number(item.mean_absorption_length_mm),
       scatterLengthMm: Number(item.mean_scatter_length_mm)
     };
+    // Present only when the run configured a learned index that states its error.
+    if (item.learned_index) result.learnedIndex = item.learned_index;
     // Preserve the existing scenario payloads: some record the extractor note.
     if (includeNote) result.note = item.note;
     return result;

@@ -65,9 +65,54 @@ We restore the missing dispersion with a single physics-based **Lorentz valence 
 
 Result (validation_glass_of_water): **n_water ≈ 1.33 (99 %), n_glass ≈ 1.47 (103 %), n_air ≈ 1.0004**, and Geant4's optical transport then refracts at the textbook Snell angles. The full derivation (electron densities, ħω_p, E₀, mean excitation energy) is carried in `derived_optics` for provenance.
 
-## Honest limitation (remaining residual)
+## Where one oscillator energy fails
 
-A *single* global oscillator energy cannot capture the material-specific dispersion that distinguishes, e.g., water (1.333) from glass (1.46) exactly — that lives in the per-material valence binding (E₀/ħω_p ratio), real condensed-matter detail Geant4 does not carry. The residual is small (glass over-recovers ~3 %, water under ~1 %) and reported honestly via the validation deltas. Closing it is the job of the **surrogate training** track (learn the material-specific correction from the improved extractor output) and, longer term, a microscale visible-band Geant4 sub-simulation to *measure* low-energy cross sections — a research-grade project not attempted in v1.
+One global oscillator energy is right for water, air and silica glass, and too weak for most other materials. Across the 40 materials of the [optics training panel](../../examples/scenarios/optics_training_panel/optics_training_panel.js) the derived index is off by 0.17 on average, and nearly always low: n-pentane comes out at 1.217 instead of 1.358, benzene at 1.259 instead of 1.501. What is missing is how strongly each kind of atom holds its outer electrons, which Geant4's data do not carry at these energies.
+
+## Learning the missing part from measured indices
+
+A predictive run can correct the index with a model trained on the measured indices of other materials:
+
+```js
+determinism: { mode: "predictive" },
+optics: { enable: true, derive: { enable: true, surrogateModelPath: "data/optics_refraction.json" } }
+```
+
+**What it learns.** Light slows in a material because its electrons respond to the field. Dividing that response by the density leaves a property of the molecules alone, the *specific refraction* `(n² − 1) / (n² + 2) / density`. The model learns how much each element's outer electrons contribute to it, plus a small correction shared by materials with similar proportions of atoms. Its inputs are the composition and density Geant4 reports. It is a Gaussian process, a method that also states how uncertain each prediction is ([`refraction_model.py`](../../scripts/refraction_model.py)).
+
+**When the engine uses it.** Only where the model's standard error is below 0.194, the derivation's own rms error on the panel. Otherwise, and for a material holding an element the model has no data for, the derived index stays. The whole `n² − 1` curve is scaled to meet the learned value at 589 nm. Strict runs never open the model.
+
+**How good it is.** Mean error of the index, on materials the model had not seen ([full tables](../validation/validation_optics_surrogate.md)):
+
+| Test | Derived | Earlier linear model | Learned |
+|---|---:|---:|---:|
+| Four liquids never trained on | 0.185 | 0.064 | **0.013** |
+| Each of 40 materials left out in turn | 0.171 | 0.046 | **0.039** |
+| Each chemical family left out whole | 0.171 | **0.064** | 0.112 |
+
+n-pentane is one of the four sealed liquids. The [water and n-pentane beaker](../../examples/scenarios/beaker_water_n_pentane/beaker_water_n_pentane.js) uses the model and gets 1.351 ± 0.014 against a measured 1.3575.
+
+**What to be careful with.**
+
+- *A new chemical family.* Without any fluoride to learn from, the model is wrong by up to 1.2 for one. Its stated error is then also large, so the engine refuses it: with that choice applied, the error in the last row is 0.076. That is still worse than the linear model, which stays close to the average index whatever the material.
+- *Simple salts.* These are the weakest group. For potassium fluoride the model says 1.16 ± 0.07, while the real value is near 1.36, so the stated error is too small there.
+- *Crystals and mixtures* get one index, averaged over directions. Metals are outside its purpose.
+- *Dispersion.* The model learns one wavelength. How the index varies with colour still comes from the derivation, which gives a third to a half of the real variation.
+- *The bonding correction adds little:* 0.042 without it, 0.039 with it.
+
+The measured indices are in [`optics_handbook_anchors.json`](../../data/optics_handbook_anchors.json) with the reference each one came from. For 36 of the 44 that is a cited handbook, through PubChem; the eight others are approximate values not traced to an edition. The sealed liquids are n-pentane and the alphabetically first liquid of each other organic family. They were chosen by that rule, but after a first look at all materials together, so they are a fair test rather than a blind one.
+
+To retrain after changing the panel or the measured values:
+
+```bash
+./build/dev/trech run examples/scenarios/optics_training_panel/optics_training_panel.js --events 1 --output build/dev/out_optics_panel
+```
+
+```bash
+python3 scripts/validate_optics_surrogate.py --run build/dev/out_optics_panel --export data/optics_surrogate_ridge.json --export-refraction data/optics_refraction.json
+```
+
+A microscale visible-band Geant4 sub-simulation that *measures* the low-energy cross sections would remove the need for measured indices. That is a research project not attempted here.
 
 ## Visualization choices
 

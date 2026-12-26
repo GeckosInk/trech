@@ -1,5 +1,7 @@
 #pragma once
 
+#include "trech/ml/RefractionModel.hpp"
+
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -21,7 +23,9 @@ namespace trech::ml {
 // fraction of the corresponding element; the final entry is the bulk density
 // in g/cm^3.  Keep all three schemas in lock-step.
 //
-// Two backends, picked by the model file:
+// Three backends, picked by the model file:
+//   * a RefractionModel JSON ("model": "atomic_refraction_v1"): n with its own standard
+//     error, through predictIndex(). It takes elements by name, not this vector;
 //   * a TorchScript module (.pt) through LibTorch (a required dependency);
 //   * a ridge-regression JSON (.json) with standardisation coefficients -- the
 //     validated composition->n model from the held-out validator.
@@ -59,6 +63,13 @@ class OpticsSurrogate {
   bool predict(const std::vector<float>& compositionVector,
                std::array<float, 3>* out) const;
 
+  // The learned index and its standard error, or nullptr with the two backends that
+  // state no error and answer through predict().
+  const RefractionModel* refractionModel() const { return refraction_.get(); }
+  // refractionModel()->predict(), traced.
+  IndexPrediction predictIndex(const std::vector<std::pair<std::string, double>>& massFractions,
+                               double densityGcm3) const;
+
   // Helper: encode (element mass fractions map + density) into the canonical
   // input vector, dispatching unknown elements into the 'other' bucket.
   static std::vector<float> encodeComposition(
@@ -78,6 +89,7 @@ class OpticsSurrogate {
     bool valid = false;
   };
   bool loadRidgeJson(const std::string& bytes);
+  const char* backend() const;
 
   std::string modelPath_;
   std::string note_;
@@ -85,6 +97,7 @@ class OpticsSurrogate {
   std::string contentSha256_;
   std::size_t contentSizeBytes_ = 0;
   RidgeModel ridge_;
+  std::unique_ptr<RefractionModel> refraction_;
   std::unique_ptr<torch::jit::Module> module_;
 };
 

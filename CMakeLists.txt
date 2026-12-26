@@ -186,6 +186,7 @@ add_library(trech_ml
   src/ml/MlTrace.cpp
   src/ml/OnlineEventStats.cpp
   src/ml/OpticsSurrogate.cpp
+  src/ml/RefractionModel.cpp
   src/ml/GenericSurrogate.cpp
   src/ml/ErrorReading.cpp
   src/ml/FieldEvolution.cpp

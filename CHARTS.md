@@ -742,7 +742,7 @@ Shared dataset harvesting for all trainers/planners lives in
 
 | Prediction | Dimension scale | Geant4 experiments executed (training data) | Trainer | Deployed model + size | Promotion gate | Inference site |
 |---|---|---|---|---|---|---|
-| Material refractive index n (residual over the f-sum extractor) | composition sampled at atomic scale (element mass fractions from Å-level cross sections) -> applied to photon transport at meso scale (mm-m slabs/cups) | `optics_training_panel.js` — one run derives optics for 15 materials via `G4EmCalculator` cross sections + Kramers-Kronig, emitting `element_mass_fractions` per material in `trech_viz_scene.json`; handbook anchors (`data/optics_handbook_anchors.json`) are targets only | `scripts/validate_optics_surrogate.py --export` (ridge); alt: `tools/torch/trech_torch/train_optics_surrogate.py` (MLP, TorchScript) | **ridge `.json`: 46 coefficients (~1.6 KB)** — `data/optics_surrogate_ridge.json`, LibTorch-free; MLP `.pt`: ~1.7k params (~19 KB), runs through LibTorch | leave-one-out MAE vs the physics extractor (ridge LOO 0.084 < extractor 0.141 → promoted; the MLP fails this gate on the 15-material panel → not promoted) | `OpticsSurrogate` in `GeantRunner`, opt-in via `optics.derive.surrogateModelPath`: shifts the derived dispersion curve so transport's RINDEX uses the learned n |
+| Material refractive index n (residual over the f-sum extractor) | composition sampled at atomic scale (element mass fractions from Å-level cross sections) -> applied to photon transport at meso scale (mm-m slabs/cups) | `optics_training_panel.js` — one run derives optics for 44 materials via `G4EmCalculator` cross sections + Kramers-Kronig, emitting `element_mass_fractions` per material in `trech_viz_scene.json`; handbook anchors (`data/optics_handbook_anchors.json`) are targets only | `scripts/validate_optics_surrogate.py --export-refraction` (Gaussian process on specific refraction), `--export` (ridge); alt: `tools/torch/trech_torch/train_optics_surrogate.py` (MLP, TorchScript) | **refraction `.json`: 40 training materials, solved at load (~14 KB)** — `data/optics_refraction.json`; ridge `.json`: 46 coefficients (~1.6 KB) — `data/optics_surrogate_ridge.json`, LibTorch-free; MLP `.pt`: ~1.7k params (~19 KB), runs through LibTorch | mean error on materials not trained on: sealed liquids 0.013 (ridge 0.064, extractor 0.185), one material left out 0.039 (0.046, 0.171); per material, used only where its standard error is below the extractor's rms error. The MLP failed on the first 14-material panel → not promoted | `OpticsSurrogate` in `GeantRunner`, opt-in via `optics.derive.surrogateModelPath`: scales (refraction) or shifts (ridge) the derived dispersion curve so transport's RINDEX uses the learned n |
 | Event stratification (predictable vs exceptional -> resim gating) | per event, at whatever geometry scale the run uses (nm CNT channel to m-scale box); scale coverage of the training runs is recorded in the manifest | any run with `stratify.enable` + `stratify.dumpFeatures` (e.g. `config_stratify_ml.js`) — each event dumps the 7-feature `trech_event_features_v1` vector + a teacher label from the deterministic `stratify.*Threshold` rules (later: resim-confirmed labels) | `tools/torch/trech_torch/train_event_stratifier.py` (numpy logistic fit; TorchScript export from the same weights) | **logistic `.json`: 8 parameters + 14 scaler values (~1 KB)**, LibTorch-free; optional `.pt` twin (bit-parity ~1e-7) | held-out accuracy must beat the majority-class baseline (`beats_majority_baseline` in the manifest); engine additionally requires `determinism.mode: "predictive"` | `TorchScriptStub` json backend inside `EventStratifier` via `stratify.modelPath`; classified events feed `trech_event_scores.jsonl` (`source: "model"`) and the resim queue |
 | Polyurethane per-parcel reaction evolution (eight state fields → six rates + two assignments) | meso (foam parcels in a cup) | `polyurethane_foam.js` reference-teacher runs at 285–310 K and 0.02–0.08 s steps; Geant4 supplies the material/composition base and the property cascade supplies the 16 shared coefficients; `operator_sample.samples[]` expands to one row per parcel sample | `trech-train-surrogate --source hook_emits --tag operator_sample --expand samples --validation-runs ...` | **portable 27→32→8 MLP: 2,216 parameters (~80 KB)** — `data/polyurethane_cascade/meso_reaction_operator.json`, LibTorch-free | 38,565 rows from independent operating-point runs, worst-output R²=0.9929; paired reference/operator observer-gap gate; measured hull and zero missing/scale-mismatched inputs required | `StateEvolution` through `ctx.evolve`: one deterministic batched pass mutates the scenario-owned state arrays; N parcels × K stages are counted as N×K inferences |
 | Run/system observables (`system_*` densities, event moments + deposit, secondary-multiplicity and track-length shape: stderr, min/max, zero fraction, skewness, excess kurtosis, multiplicity dispersion index) | run scale -> macro extrapolation substrate | every run (unconditional per-event feature accumulation; MT-merged via accumulables) | none — `OnlineEventStats` is Welford accounting, not a fitted model (optionally torch-tensor-backed) | n/a | n/a | run end: `event_feature_stats` + `system_*` in `trech_scores.jsonl`; the input surface for future ROM/fluid-scale models |
@@ -750,18 +750,18 @@ Shared dataset harvesting for all trainers/planners lives in
 ```mermaid
 flowchart LR
   subgraph Geant4Experiments["Geant4 experiments (training data)"]
-    PANEL["optics_training_panel.js\n15 materials, optics.derive.enable\nG4EmCalculator + KK -> derived n\n+ element_mass_fractions"]
+    PANEL["optics_training_panel.js\n44 materials, optics.derive.enable\nG4EmCalculator + KK -> derived n\n+ element_mass_fractions"]
     STRATRUNS["stratify runs\n(stratify.enable + dumpFeatures)\n7-feature vectors + threshold\nteacher labels per event"]
     ANYRUN["every run\n(unconditional event features)"]
   end
   subgraph Training["Training (tools/torch + scripts)"]
     HARVEST["trech_torch.dataset\nshared harvester\n(schema-locked to C++)"]
-    RIDGE["ridge fit + LOO gate\nvalidate_optics_surrogate.py --export"]
+    RIDGE["refraction model + ridge\nleft-out materials, families, sealed liquids\nvalidate_optics_surrogate.py"]
     MLP["MLP trainer (TorchScript)\ntrain_optics_surrogate.py\n~1.7k params"]
     LOGI["logistic trainer\ntrain_event_stratifier.py\n8 params + scaler"]
   end
   subgraph Models["Deployed models"]
-    RJSON["optics ridge .json\n46 coeffs, ~1.6 KB\n(LibTorch-free)"]
+    RJSON["optics refraction .json (states its error)\n+ optics ridge .json\n(LibTorch-free)"]
     LJSON["stratify logistic .json\n~1 KB (LibTorch-free)\n+ optional .pt twin"]
   end
   subgraph Inference["Inference in the engine"]
@@ -773,7 +773,7 @@ flowchart LR
   STRATRUNS --> HARVEST
   ANYRUN --> STATS
   HARVEST --> RIDGE --> RJSON --> OSUR
-  HARVEST --> MLP -.->|"LOO gate fails on 15-material panel\n(not promoted)"| RJSON
+  HARVEST --> MLP -.->|"LOO gate failed on the 14-material panel\n(not promoted)"| RJSON
   HARVEST --> LOGI --> LJSON --> ESTR
   ESTR --> RESIM["resim queue\n(exceptional events)"]
   RESIM -->|"re-simulated in Geant4\n-> new teacher labels"| STRATRUNS

@@ -222,6 +222,19 @@ nlohmann::json derivedResultToJson(const sim::DerivedOpticsResult& result,
     }
     out["samples"] = samples;
   }
+  if (result.learnedIndex.consulted) {
+    const auto& learned = result.learnedIndex;
+    nlohmann::json entry;
+    entry["used"] = learned.prediction.usable;
+    entry["wavelength_nm"] = learned.prediction.wavelengthNm;
+    entry["extractor_refractive_index"] = learned.extractorRefractiveIndex;
+    entry["reason"] = learned.prediction.reason;
+    if (learned.prediction.standardError > 0.0) {
+      entry["refractive_index"] = learned.prediction.refractiveIndex;
+      entry["standard_error"] = learned.prediction.standardError;
+    }
+    out["learned_index"] = entry;
+  }
   if (!result.referenceDeltas.empty()) {
     auto deltas = nlohmann::json::array();
     for (const auto& d : result.referenceDeltas) {

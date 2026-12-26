@@ -57,8 +57,8 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | [analytic_csda_range](#analytic_csda_range) | **V** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 1 pass |
 | [analytic_pair_production](#analytic_pair_production) | **V** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 5 pass |
 | [analytic_photo_fraction](#analytic_photo_fraction) | **V** | `configuration_or_transport` | — | 0 / 0 | 0.0 | — | — | 2 pass |
-| [beaker_water_n_pentane](#beaker_water_n_pentane) | **C** ⚠ | `operator_partial` | 50% | 1 / 1 | 5.0 | 2×hand | nano→macro | 1 pass |
-| [beaker_water_n_pentane_studio](#beaker_water_n_pentane_studio) | **M** | `configuration_or_transport` | 50% | 1 / 1 | 5.0 | 2×hand | nano→macro | none recorded |
+| [beaker_water_n_pentane](#beaker_water_n_pentane) | **C** ⚠ | `operator_partial` | 50% | 1 / 1 | 5.0 | 1×anchor 2×hand | nano→macro | 1 pass |
+| [beaker_water_n_pentane_studio](#beaker_water_n_pentane_studio) | **M** | `configuration_or_transport` | 50% | 1 / 1 | 5.0 | 1×anchor 2×hand | nano→macro | none recorded |
 | [briggs_rauscher_oscillator](#briggs_rauscher_oscillator) | **D** ⚠ | `reference_only` | 33% | 1 / 2 | 10.3 | 2×hand | nano→macro | 1 pass |
 | [cascade_multiscale_demo](#cascade_multiscale_demo) | **M** | `no_active_material_law` | 100% | 1 / 0 | 0.0 | 2×hand | nano→meso | none recorded |
 | [chemistry_atomic_levels_reference](#chemistry_atomic_levels_reference) | **A** | `configuration_or_transport` | 60% | 3 / 2 | 0.4 | 2×G4 | atomic→nano | none recorded |
@@ -255,7 +255,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 - Status: ledger `operator_partial`, companion `operator_partial`.
 - Authored residual still forcing behaviour: time-resolved evaporation/dissolution/phase-transfer operator
 - Inference sites: 1 (`cascade` 1) · law-shaped math: 1 · inference share: 50%
-- Embedded coefficients: 19 in 378 code lines (5.0/100) · top-level literals: 13 · geometry math: 15
+- Embedded coefficients: 19 in 381 code lines (5.0/100) · top-level literals: 13 · geometry math: 15
 - Geant4 fact reads: 6 · seeded RNG draws: 0 · hooks: yes
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
 - Scale bands reached by declared models: nano → macro
@@ -266,6 +266,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | --- | --- | --- | --- | --- |
 | [`data/beaker_cascade/macro_beaker_behavior.json`](../../data/beaker_cascade/macro_beaker_behavior.json) | hand-authored response surface | macro | — | — |
 | [`data/beaker_cascade/nano_pair_descriptors.json`](../../data/beaker_cascade/nano_pair_descriptors.json) | hand-authored response surface | nano | — | — |
+| [`data/optics_refraction.json`](../../data/optics_refraction.json) | trained on measured anchors | — | — | — |
 
 **Performance**
 
@@ -285,7 +286,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 
 - Status: ledger `—`, companion `configuration_or_transport`.
 - Inference sites: 1 (`cascade` 1) · law-shaped math: 1 · inference share: 50%
-- Embedded coefficients: 19 in 379 code lines (5.0/100) · top-level literals: 13 · geometry math: 15
+- Embedded coefficients: 19 in 382 code lines (5.0/100) · top-level literals: 13 · geometry math: 15
 - Geant4 fact reads: 6 · seeded RNG draws: 0 · hooks: no
 - Inherited from modules: `examples/scenarios/beaker_water_n_pentane/beaker_water_n_pentane.js` — 1 inference / 1 law-shaped / 19 coefficients
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
@@ -297,6 +298,7 @@ Performance source: [`docs/validation/validation_report.json`](validation_report
 | --- | --- | --- | --- | --- |
 | [`data/beaker_cascade/macro_beaker_behavior.json`](../../data/beaker_cascade/macro_beaker_behavior.json) | hand-authored response surface | macro | — | — |
 | [`data/beaker_cascade/nano_pair_descriptors.json`](../../data/beaker_cascade/nano_pair_descriptors.json) | hand-authored response surface | nano | — | — |
+| [`data/optics_refraction.json`](../../data/optics_refraction.json) | trained on measured anchors | — | — | — |
 
 **Performance**
 
@@ -1503,14 +1505,14 @@ Comparison/teacher models off the normal path: 5 (hand-authored response surface
 
 - Status: ledger `—`, companion `configuration_or_transport`.
 - Inference sites: 0 · law-shaped math: 0 · inference share: —
-- Embedded coefficients: 0 in 57 code lines (0.0/100) · top-level literals: 23 · geometry math: 0
+- Embedded coefficients: 0 in 87 code lines (0.0/100) · top-level literals: 53 · geometry math: 0
 - Geant4 fact reads: 0 · seeded RNG draws: 0 · hooks: no
 - Utility/data includes (not counted): `js/trech_helpers.js`, `js/trech_math.js`, `js/trech_random.js`, `js/trech_material_facts.js`
 
 **Performance**
 
 - No case in the committed validation report runs this bundle.
-- [`docs/validation/validation_optics_surrogate.json`](../../docs/validation/validation_optics_surrogate.json): `mae_extractor` = 0.1406; `mae_surrogate_loo` = 0.08394; `surrogate_improves_over_extractor` = True
+- [`docs/validation/validation_optics_surrogate.json`](../../docs/validation/validation_optics_surrogate.json): `mae_extractor_family_out` = 0.1706; `mae_extractor_one_out` = 0.1706; `mae_extractor_sealed` = 0.1847; `mae_learned_family_out` = 0.1116; `mae_learned_one_out` = 0.0394; `mae_learned_sealed` = 0.0132
 
 ### particle_observer_cascade
 

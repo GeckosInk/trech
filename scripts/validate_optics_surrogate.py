@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""Held-out validation of the optics surrogate / training track.
+"""Train the refractive-index models and grade them on materials they never saw.
 
 The MolecularOptics extractor derives the visible refractive index from Geant4
 atomic cross sections plus an f-sum-rule valence oscillator (see
-``docs/studio/viz_refraction.md``). One *global* oscillator energy gets the
-electron-density scale right but leaves a material-specific residual: it nails
-water / silica but, e.g., under-predicts polystyrene and over-predicts PTFE.
+``docs/studio/viz_refraction.md``). Its one *global* oscillator energy is right for
+water and silica and too weak for nearly everything else: n-pentane comes out at
+1.218 instead of 1.358. This script learns the material-specific part from
+measured indices, and is the gate a model must pass before the engine may use it.
 
-The ROADMAP anti-degeneration "training / inference" workstream says to learn
-that residual from data and to *promote a surrogate only when it recovers
-materially more refraction than the extractor, without overfitting*. This script
-is that gate. From the curated panel run
-(``examples/scenarios/optics_training_panel/optics_training_panel.js``) it:
+It reads the curated panel run
+(``examples/scenarios/optics_training_panel/optics_training_panel.js``) and compares
 
-  1. tabulates, per material, the extractor's derived n vs a handbook anchor;
-  2. runs a **leave-one-out** experiment: train a small ridge model on the
-     Geant4-derived element composition + density -> handbook n using every
-     material *except one*, predict the held-out material, and repeat. This
-     measures how well a data-driven model GENERALISES to a composition it never
-     saw, with no possibility of memorising it.
-  3. compares mean |n - handbook| for the physics extractor vs the held-out
-     surrogate, and reports whether training recovers materially more refraction.
+  * the extractor;
+  * a linear ``ridge`` on mass fractions and density (the first model, still used by
+    two demos);
+  * ``atoms``: a specific refraction per element (``refraction_model.py``);
+  * ``atoms + bonding``: the same with a correction shared by similar compositions,
+    which is the one exported for the engine.
 
-The handbook indices live ONLY here (a validation target); they never feed the
-engine's photon transport, which always uses the derived n. Run:
+Three tests, from easy to hard: each material left out in turn, each chemical family left
+out whole, and four liquids that no model here is ever trained on (``sealed`` in the
+anchors file). The engine uses a learned index only where its standard error is
+below the extractor's measured error, so the script also grades that choice.
+
+Measured indices live only in ``data/optics_handbook_anchors.json``. Run:
 
     python3 scripts/validate_optics_surrogate.py --run build/dev/out_optics_panel
 
@@ -34,16 +34,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from refraction_model import ATOMS_ONLY, WAVELENGTH_NM, RefractionModel, left_out, rms
+
 # Handbook visible-band (~589 nm) refractive indices for the panel materials.
 # Loaded from the shared anchors file (single source of truth, also used by the
-# trainer). These are validation/training targets only and never feed transport.
+# trainer). These are training and validation targets; transport never reads them.
 _ANCHORS_PATH = Path(__file__).resolve().parent.parent / "data" / "optics_handbook_anchors.json"
 
 
@@ -59,21 +60,34 @@ def portable_path(path) -> str:
             continue
     return resolved.as_posix()
 
-def _load_handbook() -> Dict[str, float]:
+def _load_anchors() -> dict:
     try:
-        doc = json.loads(_ANCHORS_PATH.read_text())
-        return {k.lower(): float(v)
-                for k, v in (doc.get("refractive_index_589nm") or {}).items()}
+        return json.loads(_ANCHORS_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"error: cannot load anchors {_ANCHORS_PATH}: {exc}", file=sys.stderr)
         return {}
 
 
-HANDBOOK_N: Dict[str, float] = _load_handbook()
+ANCHORS = _load_anchors()
+HANDBOOK_N: Dict[str, float] = {k.lower(): float(v)
+                                for k, v in (ANCHORS.get("refractive_index_589nm") or {}).items()}
+FAMILY: Dict[str, str] = {name: family for family, names in (ANCHORS.get("families") or {}).items()
+                          for name in names}
+SEALED = frozenset(ANCHORS.get("sealed") or [])
+ORGANIC = ("alkane", "aromatic", "chlorinated", "oxygenated")
 
 # Element feature order (matches OpticsSurrogate::kCompositionElements minus the
 # trailing "other"; unknown elements fold into "other").
 ELEMENTS = ["H", "C", "N", "O", "F", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "I"]
+
+
+def index_at_sodium_d(derived: dict) -> float:
+    """The extractor's n at 589.3 nm, interpolated between the samples it reports."""
+    samples = sorted(derived.get("samples") or [], key=lambda sample: sample["energy_ev"])
+    if not samples:
+        return float(derived.get("mean_refractive_index") or 1.0)
+    return float(np.interp(1239.841984 / WAVELENGTH_NM, [q["energy_ev"] for q in samples],
+                           [q["refractive_index"] for q in samples]))
 
 
 def load_panel(run_dir: Path) -> List[dict]:
@@ -90,7 +104,7 @@ def load_panel(run_dir: Path) -> List[dict]:
         seen.add(key)
         out.append({
             "name": key,
-            "n_derived": float(d.get("mean_refractive_index") or 1.0),
+            "n_extractor": index_at_sodium_d(d),
             "density": float(d.get("density_gcm3") or 0.0),
             "fractions": d.get("element_mass_fractions") or {},
             "handbook": HANDBOOK_N[key],
@@ -128,34 +142,20 @@ def ridge_predict(rec_x: np.ndarray, w: np.ndarray, bias: float,
     return float(xs @ w + bias)
 
 
-def leave_one_out(records: List[dict], lam: float) -> List[dict]:
-    """Per material: predict its handbook n from a ridge model trained on all
-    the *other* materials' (composition, density) -> handbook n."""
-    rows: List[dict] = []
+def leave_out_ridge(records: List[dict], groups: List[List[int]], lam: float) -> np.ndarray:
+    """Each group's n from a ridge trained on every other material."""
     feats = np.array([feature_vector(r) for r in records])
     targets = np.array([r["handbook"] for r in records])
-    for i, rec in enumerate(records):
-        train_idx = [j for j in range(len(records)) if j != i]
-        w, bias, mean, std = ridge_fit(feats[train_idx], targets[train_idx], lam)
-        pred = ridge_predict(feats[i], w, bias, mean, std)
-        rows.append({
-            "name": rec["name"],
-            "handbook": rec["handbook"],
-            "n_extractor": rec["n_derived"],
-            "n_surrogate_loo": pred,
-            "err_extractor": rec["n_derived"] - rec["handbook"],
-            "err_surrogate": pred - rec["handbook"],
-        })
-    return rows
-
-
-def _recovered(n_pred: float, n_hand: float) -> float:
-    denom = n_hand - 1.0
-    return (n_pred - 1.0) / denom if abs(denom) > 1e-9 else float("nan")
+    out = np.full(len(records), np.nan)
+    for group in groups:
+        train = [j for j in range(len(records)) if j not in group]
+        fitted = ridge_fit(feats[train], targets[train], lam)
+        out[group] = [ridge_predict(feats[i], *fitted) for i in group]
+    return out
 
 
 def export_ridge(records: List[dict], lam: float, out_path: Path) -> dict:
-    """Fit the ridge on the FULL panel and write deployable coefficients.
+    """Fit the ridge on every material that is not sealed and write deployable coefficients.
 
     The C++ OpticsSurrogate ridge backend (no LibTorch) loads this JSON via
     optics.derive.surrogateModelPath and evaluates
@@ -177,7 +177,7 @@ def export_ridge(records: List[dict], lam: float, out_path: Path) -> dict:
         "ridge_lambda": float(lam),
         "materials_trained": int(len(records)),
         "note": ("composition (+density) -> handbook n@589nm, standardised ridge, "
-                 "trained on the full optics panel. Anchor-trained: leave-one-out "
+                 "trained on the optics panel without its sealed liquids. Leave-one-out "
                  "validated for generalisation; memorises in-panel materials. "
                  "Deploy via optics.derive.surrogateModelPath (opt-in)."),
     }
@@ -187,131 +187,179 @@ def export_ridge(records: List[dict], lam: float, out_path: Path) -> dict:
     return model
 
 
+def grade(records: List[dict], lam: float) -> Tuple[dict, RefractionModel]:
+    """All three tests, and the model trained on every material that is not sealed."""
+    train = [r for r in records if r["name"] not in SEALED]
+    sealed = [r for r in records if r["name"] in SEALED]
+    truth = np.array([r["handbook"] for r in train])
+    extractor = np.array([r["n_extractor"] for r in train])
+    organic = np.array([FAMILY[r["name"]] in ORGANIC for r in train])
+    extractor_rms = rms(extractor - truth)
+    families = sorted({FAMILY[r["name"]] for r in train})
+    tests = {"one_out": [[i] for i in range(len(train))],
+             "family_out": [[i for i, r in enumerate(train) if FAMILY[r["name"]] == f] for f in families]}
+    summary = {"materials": len(train), "extractor_rms_error": extractor_rms, "tests": {}}
+    rows = {r["name"]: {"name": r["name"], "family": FAMILY[r["name"]], "handbook": r["handbook"],
+                        "extractor": r["n_extractor"]} for r in records}
+    learned = {test: left_out(train, groups) for test, groups in tests.items()}
+    # The stated errors are widened by how far off they were on families the model had not seen. Only
+    # the errors change, never a prediction.
+    scale = max(1.0, rms(learned["family_out"]["off"]))
+    for test, groups in tests.items():
+        ridge = leave_out_ridge(train, groups, lam)
+        atoms = left_out(train, groups, ATOMS_ONLY)["n"]
+        n, error = learned[test]["n"], learned[test]["error"] * scale
+        used = error < extractor_rms
+        chosen = np.where(used, n, extractor)
+        candidates = {"extractor": extractor, "ridge": ridge, "atoms": atoms, "atoms_bonding": n,
+                      "engine_choice": chosen}
+        summary["tests"][test] = {
+            "mean_abs_error": {k: float(np.abs(v - truth).mean()) for k, v in candidates.items()},
+            "mean_abs_error_organic": {k: float(np.abs(v - truth)[organic].mean()) for k, v in candidates.items()},
+            "learned_used": int(used.sum()), "refused": [train[i]["name"] for i in np.flatnonzero(~used)],
+            "within_one_error": float((np.abs(n - truth)[used] <= error[used]).mean()),
+            "within_two_errors": float((np.abs(n - truth)[used] <= 2 * error[used]).mean()),
+            "rms_errors_off": rms(learned[test]["off"])}
+        for i, r in enumerate(train):
+            rows[r["name"]][test] = {"ridge": float(ridge[i]), "learned": float(n[i]),
+                                     "standard_error": float(error[i]), "used": bool(used[i])}
+    model = RefractionModel(train)
+    summary["error_scale"] = scale
+    summary["kernel"], summary["noise"] = dict(model.kernel._asdict()), model.noise
+    if sealed:
+        n, error = model.predict(sealed)
+        fitted = ridge_fit(np.array([feature_vector(r) for r in train]), truth, lam)
+        for r, value, e in zip(sealed, n, error * scale):
+            rows[r["name"]]["sealed"] = {"ridge": ridge_predict(feature_vector(r), *fitted), "learned": float(value),
+                                         "standard_error": float(e),
+                                         "used": bool(e < extractor_rms)}
+        off = {k: float(np.mean([abs(f(rows[r["name"]]) - r["handbook"]) for r in sealed]))
+               for k, f in (("extractor", lambda row: row["extractor"]), ("ridge", lambda row: row["sealed"]["ridge"]),
+                            ("atoms_bonding", lambda row: row["sealed"]["learned"]))}
+        summary["tests"]["sealed"] = {"mean_abs_error": off, "liquids": [r["name"] for r in sealed]}
+    summary["rows"] = list(rows.values())
+    return summary, model
+
+
 def run(args: argparse.Namespace) -> int:
     run_dir = Path(args.run).expanduser().resolve()
     records = load_panel(run_dir)
-    if len(records) < 4:
-        print(f"error: only {len(records)} panel materials found in {run_dir}",
-              file=sys.stderr)
+    train = [r for r in records if r["name"] not in SEALED]
+    if len(train) < 4:
+        print(f"error: only {len(train)} panel materials found in {run_dir}", file=sys.stderr)
+        return 2
+    missing = sorted(set(HANDBOOK_N) - {r["name"] for r in records})
+    if missing:
+        print(f"error: {run_dir} has no {', '.join(missing)}: rerun optics_training_panel.js", file=sys.stderr)
         return 2
 
-    if getattr(args, "export", None):
-        model = export_ridge(records, args.ridge_lambda, Path(args.export))
+    if args.export:
+        model = export_ridge(train, args.ridge_lambda, Path(args.export))
         print(f"==> Exported ridge model ({model['materials_trained']} materials, "
               f"{model['feature_count']} features) to {args.export}")
+        if args.no_write and not args.export_refraction:
+            return 0
 
-    rows = leave_one_out(records, lam=args.ridge_lambda)
-
-    # Aggregate: mean absolute index error and mean recovered-refraction fraction.
-    mae_ext = float(np.mean([abs(r["err_extractor"]) for r in rows]))
-    mae_sur = float(np.mean([abs(r["err_surrogate"]) for r in rows]))
-    rec_ext = float(np.mean([abs(_recovered(r["n_extractor"], r["handbook"]) - 1.0) for r in rows]))
-    rec_sur = float(np.mean([abs(_recovered(r["n_surrogate_loo"], r["handbook"]) - 1.0) for r in rows]))
-    improved = mae_sur < mae_ext
-
-    summary = {
-        "run_dir": portable_path(run_dir),
-        "materials": len(rows),
-        "ridge_lambda": args.ridge_lambda,
-        "mae_extractor": mae_ext,
-        "mae_surrogate_loo": mae_sur,
-        "mean_abs_recovery_miss_extractor": rec_ext,
-        "mean_abs_recovery_miss_surrogate": rec_sur,
-        "surrogate_improves_over_extractor": improved,
-        "rows": rows,
-    }
+    summary, model = grade(records, args.ridge_lambda)
+    # Flat copies of the headline errors, which the scenario purity report quotes.
+    headline = {f"mae_{method}_{test}": round(result["mean_abs_error"][key], 4)
+                for test, result in summary["tests"].items()
+                for method, key in (("extractor", "extractor"), ("learned", "atoms_bonding"))}
+    summary = {"run_dir": portable_path(run_dir), "ridge_lambda": args.ridge_lambda, **headline, **summary}
+    if args.export_refraction:
+        evidence = {test: {"learned": round(result["mean_abs_error"]["atoms_bonding"], 4),
+                           "extractor": round(result["mean_abs_error"]["extractor"], 4)}
+                    for test, result in summary["tests"].items()}
+        out = Path(args.export_refraction).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(model.export(summary["error_scale"], summary["extractor_rms_error"],
+                                               {"mean_abs_error": evidence, "sealed": sorted(SEALED)}),
+                                  indent=1) + "\n", encoding="utf-8")
+        print(f"==> Exported refraction model ({len(model.records)} materials) to {out}")
 
     md = render_markdown(summary)
-    txt = render_text(summary)
     if args.no_write:
         print(md)
     else:
-        report = Path(args.report).expanduser()
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(md, encoding="utf-8")
-        sidecar = Path(args.json).expanduser()
-        sidecar.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        txt_path = Path(args.txt).expanduser()
-        txt_path.parent.mkdir(parents=True, exist_ok=True)
-        txt_path.write_text(txt, encoding="utf-8")
-        print(f"==> Report:    {report}")
-        print(f"==> Sidecar:   {sidecar}")
-        print(f"==> Reference: {txt_path}")
-        print(f"extractor MAE={mae_ext:.4f}  surrogate(LOO) MAE={mae_sur:.4f}  "
-              f"improved={improved}")
+        for path, text in ((args.report, md), (args.json, json.dumps(summary, indent=2)),
+                           (args.txt, render_text(summary))):
+            target = Path(path).expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            print(f"==> Wrote {target}")
+        for test, result in summary["tests"].items():
+            print(f"{test:10s} " + "  ".join(f"{k}={v:.4f}" for k, v in result["mean_abs_error"].items()))
     return 0
 
 
-def _fmt(x: float, d: int = 4, signed: bool = False) -> str:
-    if x is None or (isinstance(x, float) and not math.isfinite(x)):
-        return "n/a"
-    return f"{x:+.{d}f}" if signed else f"{x:.{d}f}"
+METHODS = [("extractor", "extractor"), ("ridge", "ridge"), ("atoms", "atoms"),
+           ("atoms_bonding", "atoms + bonding"), ("engine_choice", "engine's choice")]
+TESTS = [("one_out", "each material left out"), ("family_out", "each family left out whole"),
+         ("sealed", "sealed liquids")]
 
 
 def render_markdown(s: dict) -> str:
-    L: List[str] = []
-    L.append("# Optics Surrogate — Held-Out Validation")
-    L.append("")
-    L.append(f"- Panel run: `{s['run_dir']}`")
-    L.append(f"- Materials: {s['materials']}  ·  ridge λ = {s['ridge_lambda']}")
-    L.append("")
-    L.append("Leave-one-out: each material's handbook n is predicted by a ridge")
-    L.append("model trained on the Geant4-derived composition (+density) of every")
-    L.append("*other* material. This tests whether a data-driven optical model")
-    L.append("generalises the material-specific dispersion the single global")
-    L.append("valence-oscillator energy cannot. Handbook n is a validation target")
-    L.append("only — the engine's photon transport always uses the derived n.")
-    L.append("")
-    L.append("| Material | handbook n | extractor n | Δ extractor | surrogate n (LOO) | Δ surrogate |")
-    L.append("|---|---:|---:|---:|---:|---:|")
+    L = ["# Refractive index models — tests on materials not trained on", "",
+         f"- Panel run: `{s['run_dir']}`",
+         f"- Trained on {s['materials']} materials; the sealed liquids are never trained on.", "",
+         "Each number is the mean of |n − measured n| at 589 nm, over materials the model did not see. The",
+         "extractor is the engine's derivation from Geant4 data, the same in every row. The engine's choice",
+         "uses *atoms + bonding* where its standard error is below the extractor's rms error "
+         f"({s['extractor_rms_error']:.3f}), and the extractor elsewhere.", "",
+         "| Test | " + " | ".join(label for _, label in METHODS) + " |", "|---|" + "---:|" * len(METHODS)]
+    for key, label in TESTS:
+        if key not in s["tests"]:
+            continue
+        for part, suffix in (("mean_abs_error", ""), ("mean_abs_error_organic", ", organic only")):
+            errors = s["tests"][key].get(part)
+            if errors:
+                L.append(f"| {label}{suffix} | "
+                         + " | ".join(f"{errors[m]:.4f}" if m in errors else "–" for m, _ in METHODS) + " |")
+    L += ["", "## Are its error bars right?", "",
+          f"On left-out families the raw errors were too small, so every stated error is widened {s['error_scale']:.2f} times.",
+          "The scale was set on those same families, so the family row shows the fit, not a test.", "",
+          "| Test | learned index used | within one error | within two | refused |", "|---|---:|---:|---:|---|"]
+    for key, label in TESTS[:2]:
+        t = s["tests"][key]
+        L.append(f"| {label} | {t['learned_used']} of {s['materials']} | {t['within_one_error']:.0%} | "
+                 f"{t['within_two_errors']:.0%} | {', '.join(t['refused']) or 'none'} |")
+    L += ["", "## Sealed liquids", "", "| Liquid | measured | extractor | ridge | atoms + bonding | off by |",
+          "|---|---:|---:|---:|---:|---:|"]
     for r in s["rows"]:
-        L.append("| {m} | {h} | {e} | {de} | {sg} | {ds} |".format(
-            m=r["name"], h=_fmt(r["handbook"], 3), e=_fmt(r["n_extractor"], 4),
-            de=_fmt(r["err_extractor"], 4, True), sg=_fmt(r["n_surrogate_loo"], 4),
-            ds=_fmt(r["err_surrogate"], 4, True)))
-    L.append("")
-    L.append("## Verdict")
-    L.append("")
-    L.append(f"- Mean |n − handbook|: **extractor {s['mae_extractor']:.4f}** vs "
-             f"**held-out surrogate {s['mae_surrogate_loo']:.4f}**")
-    if s["surrogate_improves_over_extractor"]:
-        L.append("- The held-out surrogate recovers **materially more** refraction "
-                 "than the physics extractor alone: learning the residual from the "
-                 "Geant4-derived composition generalises to unseen materials. This "
-                 "is the promotion signal the ROADMAP inference workstream asks for.")
-    else:
-        L.append("- The held-out surrogate does **not** beat the extractor on this "
-                 "panel — either the panel is too small/narrow or the residual is "
-                 "not composition-predictable at this resolution. Do not promote; "
-                 "grow the panel or add a microscale visible-band sub-simulation.")
-    L.append("")
-    return "\n".join(L)
+        if "sealed" in r:
+            v = r["sealed"]
+            L.append(f"| {r['name']} | {r['handbook']:.4f} | {r['extractor']:.4f} | {v['ridge']:.4f} | "
+                     f"{v['learned']:.4f} ± {v['standard_error']:.4f} | {v['learned'] - r['handbook']:+.4f} |")
+    L += ["", "## Every training material, predicted without it", "",
+          "| Material | family | measured | extractor | without this material | without its family |",
+          "|---|---|---:|---:|---:|---:|"]
+    for r in s["rows"]:
+        if "one_out" in r:
+            cells = [f"{r[t]['learned']:.3f} ± {r[t]['standard_error']:.3f}" + ("" if r[t]["used"] else " (refused)")
+                     for t in ("one_out", "family_out")]
+            L.append(f"| {r['name']} | {r['family']} | {r['handbook']:.4f} | {r['extractor']:.4f} | "
+                     + " | ".join(cells) + " |")
+    return "\n".join(L) + "\n"
 
 
 def render_text(s: dict) -> str:
-    L: List[str] = []
-    L.append("TRECH benchmark reference: Optics Surrogate Held-Out Validation")
-    L.append("==============================================================")
-    L.append("")
-    L.append(f"Panel materials: {s['materials']}   ridge lambda: {s['ridge_lambda']}")
-    L.append("Leave-one-out composition(+density) -> handbook n (ridge).")
-    L.append("Handbook n is a validation target only; transport uses derived n.")
-    L.append("")
-    L.append(f"  {'material':<14}{'handbook':>10}{'extractor':>11}{'d_ext':>10}{'surrogate':>11}{'d_sur':>10}")
+    L = ["TRECH benchmark reference: refractive index models on materials not trained on",
+         "=" * 78, "", f"Trained on {s['materials']} materials. Mean |n - measured| at 589 nm.", "",
+         f"  {'test':<28}" + "".join(f"{label:>17}" for _, label in METHODS)]
+    for key, label in TESTS:
+        if key in s["tests"]:
+            errors = s["tests"][key]["mean_abs_error"]
+            L.append(f"  {label:<28}" + "".join(f"{errors[m]:>17.4f}" if m in errors else f"{'-':>17}"
+                                               for m, _ in METHODS))
+    L += ["", f"  {'material':<22}{'measured':>10}{'extractor':>11}{'learned':>10}{'error':>9}   test"]
     for r in s["rows"]:
-        L.append(f"  {r['name']:<14}{_fmt(r['handbook'],3):>10}{_fmt(r['n_extractor'],4):>11}"
-                 f"{_fmt(r['err_extractor'],4,True):>10}{_fmt(r['n_surrogate_loo'],4):>11}"
-                 f"{_fmt(r['err_surrogate'],4,True):>10}")
-    L.append("")
-    L.append(f"  mean |n-handbook|  extractor={s['mae_extractor']:.4f}  "
-             f"surrogate(LOO)={s['mae_surrogate_loo']:.4f}")
-    L.append(f"  surrogate improves over extractor: {s['surrogate_improves_over_extractor']}")
-    L.append("")
-    L.append("Regenerate:")
-    L.append("  ./build/dev/trech run examples/scenarios/optics_training_panel/optics_training_panel.js \\")
-    L.append("      --events 1 --output build/dev/out_optics_panel")
-    L.append("  python3 scripts/validate_optics_surrogate.py --run build/dev/out_optics_panel")
-    L.append("")
+        test = "sealed" if "sealed" in r else "one_out"
+        L.append(f"  {r['name']:<22}{r['handbook']:>10.4f}{r['extractor']:>11.4f}{r[test]['learned']:>10.4f}"
+                 f"{r[test]['standard_error']:>9.4f}   {test.replace('_', ' ')}{'' if r[test]['used'] else ', refused'}")
+    L += ["", "Regenerate:",
+          "  ./build/dev/trech run examples/scenarios/optics_training_panel/optics_training_panel.js \\",
+          "      --events 1 --output build/dev/out_optics_panel",
+          "  python3 scripts/validate_optics_surrogate.py --run build/dev/out_optics_panel", ""]
     return "\n".join(L)
 
 
@@ -326,9 +374,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--txt", default="docs/validation/benchmarks/validation_optics_surrogate.txt")
     ap.add_argument("--no-write", action="store_true")
     ap.add_argument("--export", default=None,
-                    help="fit the ridge on the full panel and write deployable "
-                         "coefficients JSON to this path (for the C++ "
-                         "OpticsSurrogate ridge backend, no LibTorch)")
+                    help="write the ridge coefficients here (data/optics_surrogate_ridge.json)")
+    ap.add_argument("--export-refraction", default=None,
+                    help="write the atoms + bonding model here (data/optics_refraction.json)")
     return run(ap.parse_args(argv))
 
 

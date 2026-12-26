@@ -73,6 +73,7 @@ from .dataset import (
     find_scene_manifests,
     harvest_optics_samples,
     load_anchors,
+    load_sealed,
 )
 
 from . import trace
@@ -295,7 +296,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                  if args.anchors else {})
     if anchors:
         print(f"loaded {len(anchors)} handbook n anchors from {args.anchors}")
-    samples = harvest_optics_samples(scene_paths, anchors=anchors)
+    samples = harvest_optics_samples(scene_paths, anchors=anchors, sealed=load_sealed(args.anchors))
     print(f"collected {len(samples)} unique material samples from "
           f"{len(scene_paths)} scenes")
     if not samples:

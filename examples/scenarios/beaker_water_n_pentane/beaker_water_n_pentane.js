@@ -5,6 +5,9 @@
 //     density, electron/atom densities, and the cross sections from which TRECH
 //     derives visible colour/optics. No liquid density, colour, vapour pressure,
 //     layer order, or evaporation fraction is typed into the runtime path.
+//   * The refractive index is Geant4-derived and then corrected by a model learned
+//     from the measured indices of 40 other materials (data/optics_refraction.json).
+//     n-pentane is not one of them, so its index is a prediction; water is.
 //   * PubChem is structure retrieval ONLY: CID + SMILES. The scenario does not
 //     read XLogP, molecular weight, boiling point, density, colour, or vapour
 //     pressure from PubChem.
@@ -348,6 +351,8 @@ globalThis.TRECH_HOOKS = {
         n_pentane_rgb: state.pentaneOptics.rgb,
         water_refractive_index: state.waterOptics.refractiveIndex,
         n_pentane_refractive_index: state.pentaneOptics.refractiveIndex,
+        learned_index: { water: state.waterOptics.learnedIndex || null,
+                         n_pentane: state.pentaneOptics.learnedIndex || null },
         authored_tints: { water: VIZ.waterTint, n_pentane: VIZ.pentaneTint }
       },
       disposition: {
@@ -417,6 +422,9 @@ globalThis.TRECH_CONFIG = {
       kkIntegrationMaxEv: 200000.0,
       kkIntegrationBins: 256,
       writeSpectrum: true,
+      // Refractive index learned from other materials' measured indices; n-pentane is never one of
+      // them. The engine uses it only where its stated error beats its own derivation's.
+      surrogateModelPath: "data/optics_refraction.json",
       validate: TRECH_CHECKS["beaker_water_n_pentane"]["opticsReferences1"](PENTANE, WATER)
     }
   },

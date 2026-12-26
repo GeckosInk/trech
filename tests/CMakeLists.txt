@@ -197,6 +197,14 @@ add_executable(test_optics_surrogate
 target_link_libraries(test_optics_surrogate PRIVATE trech_ml)
 add_test(NAME trech_optics_surrogate COMMAND test_optics_surrogate)
 
+# The learned refractive index: the engine's evaluation, and its trainer.
+add_executable(test_refraction_model
+  test_refraction_model.cpp
+)
+target_link_libraries(test_refraction_model PRIVATE trech_ml)
+target_compile_definitions(test_refraction_model PRIVATE TRECH_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME trech_refraction_model COMMAND test_refraction_model)
+
 add_executable(test_generic_surrogate
   test_generic_surrogate.cpp
 )
@@ -326,6 +334,11 @@ if (Python3_Interpreter_FOUND)
   add_test(
     NAME trech_surrogate_output_links
     COMMAND ${TRECH_ML_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_surrogate_output_links.py
+  )
+  # Refractive-index model: the committed file is what its trainer makes (scripts/refraction_model.py).
+  add_test(
+    NAME trech_refraction_training
+    COMMAND ${TRECH_ML_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_refraction_model.py
   )
   # Basis output head: coefficients times raw terms, exactly linear in its terms (basis_head.py).
   add_test(

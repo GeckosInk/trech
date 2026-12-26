@@ -13,8 +13,10 @@ where they disagree. Keys and route steps: [priority keys](../../../ROADMAP.md#p
 dated record below, and queue its residuals in the same change.
 
 - **P2** · R5 · Microscale visible-band Geant4 sub-simulation to measure low-energy cross sections and close the handbook-anchored optics residual. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
-- **P2** · R5 · Material-specific optics residual on a broader panel (polymers under-, fluorides over-recover). ([detail](#degeneration-metrics-to-watch-regression-signals))
-- **P2** · R5 · CI retrain step when the optics extractor or dataset changes. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
+- **P2** · R3 · Learned refractive index by default (2026-12-26). A scenario still names `data/optics_refraction.json` to get it; the engine should consult it in every predictive run that derives optics, since it already decides per material whether to use it. That changes the records and media of every such scenario, so grade them together. ([guide](../../../../docs/studio/viz_refraction.md#learning-the-missing-part-from-measured-indices))
+- **P2** · R3 · Index of salts and other sparse families (2026-12-26). Errors are too small for simple salts (potassium fluoride 1.16 ± 0.07 against about 1.36), and a family left out whole is off by 0.112, against 0.064 for the ridge. Add sourced alkali halides and more fluorides, let ionic and covalent halogens differ, and compare a prior centred on the average material. ([tables](../../../../docs/validation/validation_optics_surrogate.md))
+- **P3** · R3 · Learned dispersion (2026-12-26): the index model knows 589 nm only, and the extractor's variation with colour is a third to a half of the real one. Train on indices at two or three wavelengths. ([guide](../../../../docs/studio/viz_refraction.md#learning-the-missing-part-from-measured-indices))
+- **P3** · R5 · Trace the eight remaining approximate index anchors (air, five polymers, silica, Pyrex) to an edition, and pair the three 25 °C indices with 25 °C densities. The suite re-exports both index models and `git diff` shows drift, but only when someone runs it. ([anchors](../../../../data/optics_handbook_anchors.json))
 - **P3** · R5 · Variance-reduction-aware variety so spread improves statistics without exploding event counts. ([detail](#workstreams-rotate-through-these-each-iteration-should-push-at-least-one))
 
 ## Anti-degeneration (standing objective — keep working on this every iteration)
@@ -79,6 +81,14 @@ Two distinct degeneration failure modes, tracked separately:
     `n≈1` root cause physics-side (recovery ~1% → ~100% for water/glass; root
     cause + model in `docs/studio/viz_refraction.md`). KK-floor lowering was tried and
     *rejected* (sub-100 eV Geant4 photoabsorption is 1/E^3.5 garbage).
+  - [landed 2026-12-26] Learned specific refraction with a stated error
+    (`atomic_refraction_v1`, `scripts/refraction_model.py`, `RefractionModel`): 44 materials with
+    sources, 4 sealed. Mean |Δn| on the sealed liquids 0.185 (extractor) → 0.013, ridge 0.064;
+    n-pentane 1.217 → 1.351 ± 0.014 (measured 1.3575) in `beaker_water_n_pentane`. One material out:
+    0.039, 97% within two stated errors. Tried and dropped: Geant4's mean excitation energy as a
+    feature (no gain), sucrose, sodium carbonate and boron oxide as anchors (one of three principal
+    indices, or another form's). Fixed on the way: reference deltas graded the extractor's index
+    even when a learned one was in transport.
   - [landed] Curated material→optical dataset: `optics_training_panel.js`
     derives optics for 14 materials; the engine now emits
     `element_mass_fractions` per material so training needs no NIST lookup

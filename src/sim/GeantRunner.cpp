@@ -526,13 +526,18 @@ int runGeant4Impl(const TrechConfig& cfg, RunOptions options, int argc, char** a
     }
     auto derived = extractor.deriveAll(materialNames);
     auto* nist = G4NistManager::Instance();
-    // Surrogate path: when configured, override scalar fields (mean n, abs,
-    // scat) with surrogate predictions for materials whose composition the
-    // surrogate accepts.  Spectrum samples remain from the extractor so the
-    // viewer / validation report can compare both signals.
+    // Learned index, when configured. A refraction model states its error and is used only where that
+    // beats the extractor's; the older ridge and TorchScript models override wherever they predict.
+    // The reference comparison is redone, so it grades the index transport uses.
     const bool useSurrogate = surrogate.loaded();
     for (auto& result : derived) {
       if (!useSurrogate || !surrogate.loaded() || !result.available) {
+        continue;
+      }
+      if (surrogate.refractionModel()) {
+        trech::sim::MolecularOpticsExtractor::applyLearnedIndex(
+            result, surrogate.predictIndex(result.elementMassFractions, result.densityGcm3));
+        extractor.compareWithReferences(result);
         continue;
       }
       G4Material* material = nist->FindOrBuildMaterial(result.materialName);
@@ -585,6 +590,7 @@ int runGeant4Impl(const TrechConfig& cfg, RunOptions options, int argc, char** a
         result.note += overrodeAbsScat
                            ? " | surrogate override applied (n curve-shifted, abs, scat)"
                            : " | surrogate override applied (n curve-shifted to learned level)";
+        extractor.compareWithReferences(result);
       }
     }
     for (const auto& result : derived) {

@@ -234,11 +234,13 @@ trech-train-optics-surrogate \
 
 The input vector layout matches `OpticsSurrogate::kCompositionElements` in
 `include/trech/ml/OpticsSurrogate.hpp` — keep them in lock-step. The **deployed
-composition→n model is the ridge `.json`** exported by
-`scripts/validate_optics_surrogate.py --export` (LibTorch-free,
-`data/optics_surrogate_ridge.json`), which passes the LOO promotion gate on the
-current 15-material panel where the MLP does not; the MLP path is available for
-multi-output (abs, scat) models once the panel grows.
+composition→n model is `data/optics_refraction.json`**, exported with the older
+ridge by `scripts/validate_optics_surrogate.py` (both LibTorch-free). See
+[how the index is learned](../../docs/studio/viz_refraction.md#learning-the-missing-part-from-measured-indices).
+The MLP failed the leave-one-out gate on the first 14-material panel and has not
+been retried on the 40-material one; its path stays available for multi-output
+(abs, scat) models. `--anchors` skips the `sealed` liquids, so no index model
+trains on them.
 
 ## Event stratifier trainer
 

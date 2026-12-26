@@ -1636,7 +1636,8 @@ Top-level fields:
     neutral `[1,1,1]`; absolute brightness is not a material colour.
   - `available` (boolean), `note` (string): provenance/diagnostic.
   - `samples` (array[object], when `optics.derive.writeSpectrum`): visible-band spectrum, each entry `{energy_ev, wavelength_nm, refractive_index, extinction_k, absorption_length_mm, scatter_length_mm, mu_abs_per_mm, mu_scat_per_mm}`.
-  - `reference_deltas` (array[object], when validation refs are supplied): each entry compares the derived value at the closest sample energy to the reference (`refractive_index_delta` = derived − reference). The reference values are logged only — never used in transport.
+  - `learned_index` (object, when `optics.derive.surrogateModelPath` names a refraction model and the run is predictive): `{used, wavelength_nm, extractor_refractive_index, reason, refractive_index?, standard_error?}`. `used: true` means `samples` and `mean_refractive_index` were scaled to the learned index at `wavelength_nm`; `false` means they are the extractor's, and `reason` says why. `refractive_index` and `standard_error` are the model's own values, absent when it could not evaluate the material. Hooks see the same object on `ctx.optics`.
+  - `reference_deltas` (array[object], when validation refs are supplied; since 2026-12-26 computed after any learned index is applied): each entry compares the derived value at the closest sample energy to the reference (`refractive_index_delta` = derived − reference). The reference values are logged only — never used in transport.
 - `beams` (array[object]): `{name?, particle, energy_mev, energy_ev, direction[3], active}`.
 - `viz` (object): the sampling parameters used (`max_trajectories`, `sample_every_nth`, `max_segments_per_trajectory`, `include_non_optical`, `trajectories_path`).
 

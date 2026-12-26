@@ -72,6 +72,7 @@ from .dataset import (
     harvest_event_dataset,
     harvest_optics_samples,
     load_anchors,
+    load_sealed,
 )
 
 PLAN_SCHEMA = "trech_geant4_experiment_plan_v1"
@@ -507,7 +508,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.optics_run:
         anchors = load_anchors(Path(args.anchors)) if args.anchors else {}
         scenes = find_scene_manifests(args.optics_run)
-        samples = harvest_optics_samples(scenes, anchors=anchors)
+        samples = harvest_optics_samples(scenes, anchors=anchors, sealed=load_sealed(args.anchors))
         print(f"optics: {len(samples)} panel materials from "
               f"{len(scenes)} scene manifest(s)")
         report, recs = analyze_optics(samples, anchors, args.ridge_lambda)

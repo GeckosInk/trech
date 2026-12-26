@@ -1,6 +1,7 @@
 #pragma once
 
 #include "trech/core/Config.hpp"
+#include "trech/ml/RefractionModel.hpp"
 
 #include <array>
 #include <string>
@@ -37,6 +38,14 @@ struct DerivedOpticsReferenceDelta {
   std::string source;
 };
 
+// What a learned index with a stated error did to one material. Present only when such a
+// model is configured and loaded.
+struct LearnedIndexRecord {
+  bool consulted = false;
+  trech::ml::IndexPrediction prediction;     // .usable: whether transport uses it
+  double extractorRefractiveIndex = 0.0;     // the extractor's n at the same wavelength
+};
+
 // Per-material derivation result. Lives long enough to feed the macroscale
 // G4MaterialPropertiesTable and the viz scene manifest.
 struct DerivedOpticsResult {
@@ -62,6 +71,7 @@ struct DerivedOpticsResult {
   double meanAbsorptionLengthMm = 0.0;
   double meanScatterLengthMm = 0.0;
   std::vector<DerivedOpticsReferenceDelta> referenceDeltas;
+  LearnedIndexRecord learnedIndex;
   bool available = false;            // false means derivation skipped/failed
   std::string note;                  // human-readable provenance note
 };
@@ -79,6 +89,14 @@ class MolecularOpticsExtractor {
       const std::vector<std::string>& materialNames) const;
 
   DerivedOpticsResult deriveForMaterial(G4Material* material) const;
+
+  // Record `prediction` and, when it is usable, bring the result's refractive index to it at
+  // the prediction's wavelength. The whole n^2 - 1 curve is scaled, as if the bound electrons
+  // responded more strongly, so the extractor's relative dispersion is kept.
+  static void applyLearnedIndex(DerivedOpticsResult& result, const trech::ml::IndexPrediction& prediction);
+
+  // Compare the result as it stands with the configured references (logged only).
+  void compareWithReferences(DerivedOpticsResult& result) const;
 
   // Attach a G4MaterialPropertiesTable built from the derived samples to the
   // given G4Material.  Existing properties are overwritten.

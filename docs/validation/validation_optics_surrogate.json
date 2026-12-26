@@ -1,124 +1,860 @@
 {
   "run_dir": "build/dev/out_optics_panel",
-  "materials": 14,
   "ridge_lambda": 1.0,
-  "mae_extractor": 0.14060214981832053,
-  "mae_surrogate_loo": 0.08394358109934294,
-  "mean_abs_recovery_miss_extractor": 0.2976291701080122,
-  "mean_abs_recovery_miss_surrogate": 104.79311273633758,
-  "surrogate_improves_over_extractor": true,
+  "mae_extractor_one_out": 0.1706,
+  "mae_learned_one_out": 0.0394,
+  "mae_extractor_family_out": 0.1706,
+  "mae_learned_family_out": 0.1116,
+  "mae_extractor_sealed": 0.1847,
+  "mae_learned_sealed": 0.0132,
+  "materials": 40,
+  "extractor_rms_error": 0.19425027300624384,
+  "tests": {
+    "one_out": {
+      "mean_abs_error": {
+        "extractor": 0.17062489059182395,
+        "ridge": 0.04638934777280052,
+        "atoms": 0.0419793768709846,
+        "atoms_bonding": 0.03935522450890035,
+        "engine_choice": 0.04025610657801466
+      },
+      "mean_abs_error_organic": {
+        "extractor": 0.17802908943470655,
+        "ridge": 0.029758438340544646,
+        "atoms": 0.01919479618509903,
+        "atoms_bonding": 0.01947771383646668,
+        "engine_choice": 0.01947771383646668
+      },
+      "learned_used": 39,
+      "refused": [
+        "alumina"
+      ],
+      "within_one_error": 0.6923076923076923,
+      "within_two_errors": 0.9743589743589743,
+      "rms_errors_off": 1.2700880631154046
+    },
+    "family_out": {
+      "mean_abs_error": {
+        "extractor": 0.17062489059182395,
+        "ridge": 0.06404425681642852,
+        "atoms": 0.10680669250039085,
+        "atoms_bonding": 0.11159919390699169,
+        "engine_choice": 0.07571701553221825
+      },
+      "mean_abs_error_organic": {
+        "extractor": 0.17802908943470655,
+        "ridge": 0.036267744333558484,
+        "atoms": 0.033633485096162215,
+        "atoms_bonding": 0.0304578886442754,
+        "engine_choice": 0.04765523730027609
+      },
+      "learned_used": 30,
+      "refused": [
+        "teflon",
+        "nai",
+        "lif",
+        "caf2",
+        "chloroform",
+        "trichloroethylene",
+        "tetrachloroethylene",
+        "magnesium_oxide",
+        "alumina",
+        "potassium_iodide"
+      ],
+      "within_one_error": 0.7,
+      "within_two_errors": 0.9,
+      "rms_errors_off": 1.364574451076103
+    },
+    "sealed": {
+      "mean_abs_error": {
+        "extractor": 0.18467370180364145,
+        "ridge": 0.06413816440513198,
+        "atoms_bonding": 0.013194161499452184
+      },
+      "liquids": [
+        "pentane",
+        "aniline",
+        "carbon_tetrachloride",
+        "acetone"
+      ]
+    }
+  },
+  "error_scale": 1.364574451076103,
+  "kernel": {
+    "common": 1.0,
+    "element": 0.3,
+    "bonding": 0.06,
+    "bonding_length": 0.3
+  },
+  "noise": 0.008,
   "rows": [
     {
       "name": "air",
+      "family": "gas",
       "handbook": 1.000293,
-      "n_extractor": 1.0003830345124642,
-      "n_surrogate_loo": 1.429709059955642,
-      "err_extractor": 9.003451246414329e-05,
-      "err_surrogate": 0.4294160599556418
+      "extractor": 1.0003820939106438,
+      "one_out": {
+        "ridge": 1.4045788559958876,
+        "learned": 1.0004096566056968,
+        "standard_error": 8.416377863038688e-05,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4045788559958876,
+        "learned": 1.0004096566056968,
+        "standard_error": 8.416377863038688e-05,
+        "used": true
+      }
     },
     {
       "name": "water",
+      "family": "water",
       "handbook": 1.333,
-      "n_extractor": 1.3310295285707718,
-      "n_surrogate_loo": 1.3223008171238417,
-      "err_extractor": -0.0019704714292281267,
-      "err_surrogate": -0.01069918287615823
+      "extractor": 1.3303179526052613,
+      "one_out": {
+        "ridge": 1.3120014504796333,
+        "learned": 1.3314944116520013,
+        "standard_error": 0.07045152226754342,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.3120014504796333,
+        "learned": 1.3314944116520013,
+        "standard_error": 0.07045152226754342,
+        "used": true
+      }
     },
     {
       "name": "ethanol",
-      "handbook": 1.361,
-      "n_extractor": 1.2633408556064052,
-      "n_surrogate_loo": 1.4555894416157127,
-      "err_extractor": -0.0976591443935948,
-      "err_surrogate": 0.0945894416157127
+      "family": "oxygenated",
+      "handbook": 1.3611,
+      "extractor": 1.262761362126219,
+      "one_out": {
+        "ridge": 1.3863714823992188,
+        "learned": 1.356157834947732,
+        "standard_error": 0.017137823567522827,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.398122993380116,
+        "learned": 1.3587513719684692,
+        "standard_error": 0.023077942411752723,
+        "used": true
+      }
     },
     {
       "name": "glycerol",
-      "handbook": 1.474,
-      "n_extractor": 1.3804987792657997,
-      "n_surrogate_loo": 1.424981371706801,
-      "err_extractor": -0.09350122073420031,
-      "err_surrogate": -0.04901862829319903
+      "family": "oxygenated",
+      "handbook": 1.4746,
+      "extractor": 1.3796933565757066,
+      "one_out": {
+        "ridge": 1.4511412198560918,
+        "learned": 1.5081434920106376,
+        "standard_error": 0.04000255962102243,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4606923486271055,
+        "learned": 1.5256951935036425,
+        "standard_error": 0.05016653720153903,
+        "used": true
+      }
     },
     {
       "name": "pmma",
+      "family": "oxygenated",
       "handbook": 1.491,
-      "n_extractor": 1.3492906471627804,
-      "n_surrogate_loo": 1.4778485013983362,
-      "err_extractor": -0.14170935283721975,
-      "err_surrogate": -0.013151498601663869
+      "extractor": 1.348543956773147,
+      "one_out": {
+        "ridge": 1.4968468847035048,
+        "learned": 1.5466885670471677,
+        "standard_error": 0.03282365130466579,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4992173669954005,
+        "learned": 1.5611736964957799,
+        "standard_error": 0.04138184547979548,
+        "used": true
+      }
     },
     {
       "name": "polyethylene",
+      "family": "alkane",
       "handbook": 1.51,
-      "n_extractor": 1.3036017974543843,
-      "n_surrogate_loo": 1.5051069687617422,
-      "err_extractor": -0.2063982025456157,
-      "err_surrogate": -0.0048930312382577945
+      "extractor": 1.3029426094507555,
+      "one_out": {
+        "ridge": 1.4458002225668662,
+        "learned": 1.545798660842001,
+        "standard_error": 0.018104593539716687,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4550004878759928,
+        "learned": 1.567998980364601,
+        "standard_error": 0.027108924933478322,
+        "used": true
+      }
     },
     {
       "name": "polystyrene",
+      "family": "aromatic",
       "handbook": 1.59,
-      "n_extractor": 1.3070427172673056,
-      "n_surrogate_loo": 1.5145433816117428,
-      "err_extractor": -0.2829572827326945,
-      "err_surrogate": -0.07545661838825723
+      "extractor": 1.306377064150311,
+      "one_out": {
+        "ridge": 1.5465362364510387,
+        "learned": 1.631219770777895,
+        "standard_error": 0.023207183579380963,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5256682085670767,
+        "learned": 1.5672969662947798,
+        "standard_error": 0.03400914458014456,
+        "used": true
+      }
     },
     {
       "name": "pvc",
+      "family": "chlorinated",
       "handbook": 1.54,
-      "n_extractor": 1.3011131405912753,
-      "n_surrogate_loo": 1.466992921030562,
-      "err_extractor": -0.23888685940872478,
-      "err_surrogate": -0.07300707896943814
+      "extractor": 1.3004602907363492,
+      "one_out": {
+        "ridge": 1.4795799585795237,
+        "learned": 1.55993188593485,
+        "standard_error": 0.0379585335231547,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5115731594255033,
+        "learned": 1.532408317341374,
+        "standard_error": 0.15037366277044756,
+        "used": true
+      }
     },
     {
       "name": "teflon",
+      "family": "fluoride",
       "handbook": 1.35,
-      "n_extractor": 1.543129933324611,
-      "n_surrogate_loo": 1.4420343949700167,
-      "err_extractor": 0.19312993332461081,
-      "err_surrogate": 0.09203439497001664
+      "extractor": 1.542033471058385,
+      "one_out": {
+        "ridge": 1.431459097078759,
+        "learned": 1.586052583315638,
+        "standard_error": 0.1155635950157819,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6493971247524943,
+        "learned": 2.5102829078989566,
+        "standard_error": 1.2264738689667012,
+        "used": false
+      }
     },
     {
       "name": "silica",
+      "family": "oxide",
       "handbook": 1.458,
-      "n_extractor": 1.4237873704362647,
-      "n_surrogate_loo": 1.44358240798669,
-      "err_extractor": -0.034212629563735275,
-      "err_surrogate": -0.014417592013310054
+      "extractor": 1.4229079833679976,
+      "one_out": {
+        "ridge": 1.4542686886242406,
+        "learned": 1.4608153042484073,
+        "standard_error": 0.0876653099455366,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5819046423176002,
+        "learned": 1.4487323202544473,
+        "standard_error": 0.18472709794303457,
+        "used": true
+      }
     },
     {
       "name": "pyrex",
+      "family": "oxide",
       "handbook": 1.474,
-      "n_extractor": 1.4332282857075231,
-      "n_surrogate_loo": 1.4768443149358776,
-      "err_extractor": -0.040771714292476835,
-      "err_surrogate": 0.0028443149358776676
+      "extractor": 1.4323311702036476,
+      "one_out": {
+        "ridge": 1.4818320048181908,
+        "learned": 1.476895770757544,
+        "standard_error": 0.08227891951613793,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5759256080485124,
+        "learned": 1.4625954225982456,
+        "standard_error": 0.17825353817281261,
+        "used": true
+      }
     },
     {
       "name": "nai",
-      "handbook": 1.775,
-      "n_extractor": 1.3306236038015355,
-      "n_surrogate_loo": 1.562833381757232,
-      "err_extractor": -0.44437639619846436,
-      "err_surrogate": -0.21216661824276795
+      "family": "iodide",
+      "handbook": 1.7745,
+      "extractor": 1.3299162668931415,
+      "one_out": {
+        "ridge": 1.7338372055452171,
+        "learned": 1.9463420998827843,
+        "standard_error": 0.1514859845138651,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6932566990100224,
+        "learned": 1.585868458909727,
+        "standard_error": 0.3931339030851806,
+        "used": false
+      }
     },
     {
       "name": "lif",
-      "handbook": 1.392,
-      "n_extractor": 1.5559143247208698,
-      "n_surrogate_loo": 1.3514676422458558,
-      "err_extractor": 0.16391432472086986,
-      "err_surrogate": -0.0405323577541441
+      "family": "fluoride",
+      "handbook": 1.3915,
+      "extractor": 1.5547982150058193,
+      "one_out": {
+        "ridge": 1.3262697000945423,
+        "learned": 1.3934517447036907,
+        "standard_error": 0.1876420951456463,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6067397984349683,
+        "learned": 2.5038340647087454,
+        "standard_error": 1.4419023193780725,
+        "used": false
+      }
     },
     {
       "name": "caf2",
-      "handbook": 1.434,
-      "n_extractor": 1.4628525307625881,
-      "n_surrogate_loo": 1.4969833175363558,
-      "err_extractor": 0.028852530762588202,
-      "err_surrogate": 0.06298331753635589
+      "family": "fluoride",
+      "handbook": 1.4338,
+      "extractor": 1.4619005304568264,
+      "one_out": {
+        "ridge": 1.484955288596916,
+        "learned": 1.2487076627942286,
+        "standard_error": 0.09559742533730793,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6253016195251373,
+        "learned": 2.0556919051524662,
+        "standard_error": 0.7999353825286406,
+        "used": false
+      }
+    },
+    {
+      "name": "pentane",
+      "family": "alkane",
+      "handbook": 1.3575,
+      "extractor": 1.2173072449869964,
+      "sealed": {
+        "ridge": 1.389917727122135,
+        "learned": 1.350806130637226,
+        "standard_error": 0.013783061331474795,
+        "used": true
+      }
+    },
+    {
+      "name": "hexane",
+      "family": "alkane",
+      "handbook": 1.3727,
+      "extractor": 1.2268433549643303,
+      "one_out": {
+        "ridge": 1.4027869067702532,
+        "learned": 1.3686552151914602,
+        "standard_error": 0.015188060848256761,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.401730892124716,
+        "learned": 1.3874858467480462,
+        "standard_error": 0.019326889620898815,
+        "used": true
+      }
+    },
+    {
+      "name": "heptane",
+      "family": "alkane",
+      "handbook": 1.3855,
+      "extractor": 1.2332504558369373,
+      "one_out": {
+        "ridge": 1.4075271675664276,
+        "learned": 1.3818457535233664,
+        "standard_error": 0.01555556716119415,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4076762564911345,
+        "learned": 1.4013865255626143,
+        "standard_error": 0.019720274738444225,
+        "used": true
+      }
+    },
+    {
+      "name": "octane",
+      "family": "alkane",
+      "handbook": 1.3974,
+      "extractor": 1.2383720805273704,
+      "one_out": {
+        "ridge": 1.410996592794562,
+        "learned": 1.3921312265191106,
+        "standard_error": 0.01592407505254544,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4122714521988853,
+        "learned": 1.4126653604422286,
+        "standard_error": 0.02006850197816402,
+        "used": true
+      }
+    },
+    {
+      "name": "cyclohexane",
+      "family": "alkane",
+      "handbook": 1.42662,
+      "extractor": 1.2562510247959717,
+      "one_out": {
+        "ridge": 1.438136728147981,
+        "learned": 1.4368841276570299,
+        "standard_error": 0.01762426034889715,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4394939595096186,
+        "learned": 1.4546024527199197,
+        "standard_error": 0.020636936221635146,
+        "used": true
+      }
+    },
+    {
+      "name": "benzene",
+      "family": "aromatic",
+      "handbook": 1.5011,
+      "extractor": 1.2592572169002343,
+      "one_out": {
+        "ridge": 1.540277928779444,
+        "learned": 1.4839166089644933,
+        "standard_error": 0.017639993212610817,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5092577092464767,
+        "learned": 1.4541895535370368,
+        "standard_error": 0.02590199909828913,
+        "used": true
+      }
+    },
+    {
+      "name": "toluene",
+      "family": "aromatic",
+      "handbook": 1.4967,
+      "extractor": 1.260106598551106,
+      "one_out": {
+        "ridge": 1.522924029293767,
+        "learned": 1.4754727558302232,
+        "standard_error": 0.02070820945125297,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4978308753936491,
+        "learned": 1.4405786413901396,
+        "standard_error": 0.0234334174037653,
+        "used": true
+      }
+    },
+    {
+      "name": "xylene",
+      "family": "aromatic",
+      "handbook": 1.4996,
+      "extractor": 1.2638570341946813,
+      "one_out": {
+        "ridge": 1.5114719115123736,
+        "learned": 1.4754779118513062,
+        "standard_error": 0.017051119166284795,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.490486309830581,
+        "learned": 1.4400781533457117,
+        "standard_error": 0.02182397114466531,
+        "used": true
+      }
+    },
+    {
+      "name": "aniline",
+      "family": "aromatic",
+      "handbook": 1.5863,
+      "extractor": 1.298755224730511,
+      "sealed": {
+        "ridge": 1.4625480998182678,
+        "learned": 1.5458436949997054,
+        "standard_error": 0.026919656767777217,
+        "used": true
+      }
+    },
+    {
+      "name": "pyridine",
+      "family": "aromatic",
+      "handbook": 1.5092,
+      "extractor": 1.2831428087944037,
+      "one_out": {
+        "ridge": 1.44950472337119,
+        "learned": 1.5209599117228143,
+        "standard_error": 0.03598896862585358,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.430432407450501,
+        "learned": 1.4885044897210444,
+        "standard_error": 0.03472562378948296,
+        "used": true
+      }
+    },
+    {
+      "name": "nitrobenzene",
+      "family": "aromatic",
+      "handbook": 1.5562,
+      "extractor": 1.333350305421483,
+      "one_out": {
+        "ridge": 1.483308453589611,
+        "learned": 1.5054912048073268,
+        "standard_error": 0.045018859050493465,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.465177654076291,
+        "learned": 1.518352375891629,
+        "standard_error": 0.053460092227775764,
+        "used": true
+      }
+    },
+    {
+      "name": "carbon_tetrachloride",
+      "family": "chlorinated",
+      "handbook": 1.4601,
+      "extractor": 1.2562934090969053,
+      "sealed": {
+        "ridge": 1.4852650934017468,
+        "learned": 1.4614126842386952,
+        "standard_error": 0.05301946978612942,
+        "used": true
+      }
+    },
+    {
+      "name": "chloroform",
+      "family": "chlorinated",
+      "handbook": 1.4459,
+      "extractor": 1.2502377228977686,
+      "one_out": {
+        "ridge": 1.4776511238760013,
+        "learned": 1.4544809992211047,
+        "standard_error": 0.05471751608701477,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5134288045630184,
+        "learned": 1.3972059116570097,
+        "standard_error": 0.21870861529621569,
+        "used": false
+      }
+    },
+    {
+      "name": "dichloroethane",
+      "family": "chlorinated",
+      "handbook": 1.4422,
+      "extractor": 1.2509016065985328,
+      "one_out": {
+        "ridge": 1.4452518293164802,
+        "learned": 1.424288791967672,
+        "standard_error": 0.034021525995077,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4801930254996758,
+        "learned": 1.4083226462482086,
+        "standard_error": 0.15207395951558822,
+        "used": true
+      }
+    },
+    {
+      "name": "dichlorodiethyl_ether",
+      "family": "chlorinated",
+      "handbook": 1.451,
+      "extractor": 1.285520973709652,
+      "one_out": {
+        "ridge": 1.4539639301791065,
+        "learned": 1.4559442364600441,
+        "standard_error": 0.03503156670400289,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.477635160832422,
+        "learned": 1.4408367177705903,
+        "standard_error": 0.10962519341646937,
+        "used": true
+      }
+    },
+    {
+      "name": "chlorobenzene",
+      "family": "chlorinated",
+      "handbook": 1.5241,
+      "extractor": 1.2706496667386853,
+      "one_out": {
+        "ridge": 1.523426141132398,
+        "learned": 1.5047246971922372,
+        "standard_error": 0.031932307876416446,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5389364011815971,
+        "learned": 1.511477658387991,
+        "standard_error": 0.07193956284265567,
+        "used": true
+      }
+    },
+    {
+      "name": "trichloroethylene",
+      "family": "chlorinated",
+      "handbook": 1.4773,
+      "extractor": 1.2573024381536118,
+      "one_out": {
+        "ridge": 1.4912984260226383,
+        "learned": 1.465597358935349,
+        "standard_error": 0.0523555995609898,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.5277595628570133,
+        "learned": 1.419180116873147,
+        "standard_error": 0.2010384025310884,
+        "used": false
+      }
+    },
+    {
+      "name": "tetrachloroethylene",
+      "family": "chlorinated",
+      "handbook": 1.5053,
+      "extractor": 1.2707845485655447,
+      "one_out": {
+        "ridge": 1.5042745033065068,
+        "learned": 1.4996466584837271,
+        "standard_error": 0.06857022506499084,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.544638633908067,
+        "learned": 1.4434644434547876,
+        "standard_error": 0.23832605111165797,
+        "used": false
+      }
+    },
+    {
+      "name": "methanol",
+      "family": "oxygenated",
+      "handbook": 1.3292,
+      "extractor": 1.2650363085525447,
+      "one_out": {
+        "ridge": 1.3664011679965156,
+        "learned": 1.3339765344861336,
+        "standard_error": 0.02158683545890984,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.3785208810310874,
+        "learned": 1.3280908799480693,
+        "standard_error": 0.02490073250337431,
+        "used": true
+      }
+    },
+    {
+      "name": "propanol",
+      "family": "oxygenated",
+      "handbook": 1.3862,
+      "extractor": 1.2662381494603563,
+      "one_out": {
+        "ridge": 1.399105866569576,
+        "learned": 1.3824736994433333,
+        "standard_error": 0.01737295066171498,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.409791372607435,
+        "learned": 1.3846849887309676,
+        "standard_error": 0.02200817025262761,
+        "used": true
+      }
+    },
+    {
+      "name": "butanol",
+      "family": "oxygenated",
+      "handbook": 1.3993,
+      "extractor": 1.2675776484949632,
+      "one_out": {
+        "ridge": 1.40717404890129,
+        "learned": 1.3985061031747472,
+        "standard_error": 0.017547663119589586,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4168344236469277,
+        "learned": 1.4001535432009466,
+        "standard_error": 0.021157072607620755,
+        "used": true
+      }
+    },
+    {
+      "name": "acetone",
+      "family": "oxygenated",
+      "handbook": 1.3588,
+      "extractor": 1.2516493139710214,
+      "sealed": {
+        "ridge": 1.4340179369149137,
+        "learned": 1.354486212603955,
+        "standard_error": 0.01708068205541329,
+        "used": true
+      }
+    },
+    {
+      "name": "diethyl_ether",
+      "family": "oxygenated",
+      "handbook": 1.3526,
+      "extractor": 1.2388740132622564,
+      "one_out": {
+        "ridge": 1.4003306142211396,
+        "learned": 1.345257000946645,
+        "standard_error": 0.014913425049197475,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4094301056274148,
+        "learned": 1.347438105357416,
+        "standard_error": 0.017986539874152385,
+        "used": true
+      }
+    },
+    {
+      "name": "dimethylformamide",
+      "family": "oxygenated",
+      "handbook": 1.4305,
+      "extractor": 1.2945817886529343,
+      "one_out": {
+        "ridge": 1.3488329214128012,
+        "learned": 1.4077475854167836,
+        "standard_error": 0.03424295109108635,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.3543502684544717,
+        "learned": 1.4169063110911202,
+        "standard_error": 0.03170556404806161,
+        "used": true
+      }
+    },
+    {
+      "name": "dimethyl_sulfoxide",
+      "family": "oxygenated",
+      "handbook": 1.4783,
+      "extractor": 1.2795807113478777,
+      "one_out": {
+        "ridge": 1.4311147931485033,
+        "learned": 1.3896784878435835,
+        "standard_error": 0.0742410888202111,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4426721563357394,
+        "learned": 1.389870592385985,
+        "standard_error": 0.07617745033391472,
+        "used": true
+      }
+    },
+    {
+      "name": "triethyl_phosphate",
+      "family": "oxygenated",
+      "handbook": 1.4053,
+      "extractor": 1.3016103995944823,
+      "one_out": {
+        "ridge": 1.4407588078995013,
+        "learned": 1.3954633036995145,
+        "standard_error": 0.03614387620687158,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.4508999648882446,
+        "learned": 1.4152175243974088,
+        "standard_error": 0.04190484441681176,
+        "used": true
+      }
+    },
+    {
+      "name": "magnesium_oxide",
+      "family": "oxide",
+      "handbook": 1.7355,
+      "extractor": 1.5001426281892483,
+      "one_out": {
+        "ridge": 1.7202546781844044,
+        "learned": 1.570064019117776,
+        "standard_error": 0.18695065543846318,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.7571975233661699,
+        "learned": 1.5638243652268415,
+        "standard_error": 0.2502673505294573,
+        "used": false
+      }
+    },
+    {
+      "name": "alumina",
+      "family": "oxide",
+      "handbook": 1.7653,
+      "extractor": 1.6246676830720903,
+      "one_out": {
+        "ridge": 1.4436797717095016,
+        "learned": 1.8698970341633376,
+        "standard_error": 0.36221627483203134,
+        "used": false
+      },
+      "family_out": {
+        "ridge": 1.808144199770137,
+        "learned": 1.8003306667497885,
+        "standard_error": 0.3911006859786694,
+        "used": false
+      }
+    },
+    {
+      "name": "calcium_carbonate",
+      "family": "oxide",
+      "handbook": 1.6011,
+      "extractor": 1.459941150538077,
+      "one_out": {
+        "ridge": 1.5932500613794125,
+        "learned": 1.5703046048754317,
+        "standard_error": 0.15798916355345172,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6030340994657006,
+        "learned": 1.548550807525516,
+        "standard_error": 0.1793076312843408,
+        "used": true
+      }
+    },
+    {
+      "name": "potassium_iodide",
+      "family": "iodide",
+      "handbook": 1.677,
+      "extractor": 1.2615153560610375,
+      "one_out": {
+        "ridge": 1.6747330530960307,
+        "learned": 1.5512675023027143,
+        "standard_error": 0.08515851476424224,
+        "used": true
+      },
+      "family_out": {
+        "ridge": 1.6356988908694485,
+        "learned": 1.4305435407089182,
+        "standard_error": 0.2706374941188712,
+        "used": false
+      }
     }
   ]
 }

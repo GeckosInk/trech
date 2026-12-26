@@ -23,7 +23,7 @@ dated record below, and queue its residuals in the same change.
 - **P1** · R6 · Scenario-backed lab residuals: kernel-bound `params` (beam, geometry) still cost a process restart (Studio restarts automatically since 2026-12-05; in-process reinitialization is the item below); JS hook state and emits are scheduling-dependent with `run.threads > 1`; `--watch` checks files only before a batch (no push notification while idle), and a file the scenario reads through another channel (PubChem cache, model artifacts) is not watched or digested. ([detail](#live-lab-watch-studio-params-and-the--guard-2026-11-21))
 - **P1** · R6 · Safe in-process `trech lab` reinitialization of geometry/beam/physics/scoring patches. Since 2026-12-05 the lab announces a kernel-bound edit (`lab_patch.restart_required`, `lab_restart_required`) and Studio restarts the process with `--patches`, paying a full Geant4 initialization and losing hook state each time; a cheap beam edit (energy, particle, origin) needs no new geometry or physics and is the first case to rebuild in place. ([detail](#2026-07-15-studio-fidelity-adaptive-lab-rounds-and-liquid-pair-checkpoint), [handshake](#restart-handshake-and-per-batch-capture-2026-12-05))
 - **P2** · R1 · Track hooks: multi-worker dispatch order and per-worker guardrail counts; the track-ledger example is single-threaded only and has no preview media. ([detail](#runtime-cleanup-and-repeated-inference-work-2026-10-30))
-- **P2** · R2 · Widen the liquid-pair/evaporation training domain and close the n-pentane derived-index residual (1.218 vs 1.358) through the generic optics path. ([detail](#2026-07-15-studio-fidelity-adaptive-lab-rounds-and-liquid-pair-checkpoint))
+- **P2** · R2 · Widen the liquid-pair/evaporation training domain and close the n-pentane derived-index residual (1.218 vs 1.358) through the generic optics path. The index half landed 2026-12-26: 1.351 ± 0.014 from a model that never saw n-pentane ([record](../simulation/optics/ROADMAP.md#workstreams-rotate-through-these-each-iteration-should-push-at-least-one)). Still open: the harvested evaporation and layering panel. ([detail](#2026-07-15-studio-fidelity-adaptive-lab-rounds-and-liquid-pair-checkpoint))
 - **P3** · RX · Atomic stability research Phase A: correlated helium, deuteron interaction, relativistic/QED corrections and NIST benchmarks. ([detail](#atomic-stability-research))
 - **P3** · RX · IASF ledger, physical bases, open channels and validated transition elements; quantitative basis/model uncertainties and held-out predictive gain. ([detail](#atomic-stability-research))
 - **P3** · R7 · Relocatable/Windows research hosting for the Node launcher. ([detail](#atomic-stability-research))
@@ -389,8 +389,8 @@ dated record below, and queue its residuals in the same change.
   compact illustrative macro response surface with a harvested panel spanning polarity,
   temperature, open-surface geometry, airflow/boundary layers and multiple liquid pairs; hold out
   whole substances/pairs, calibrate uncertainty, and keep runtime reference properties forbidden.
-  Also close the current n-pentane derived-index residual (n≈1.218 vs validation-only 1.358)
-  through the generic optics training path rather than injecting the handbook value.
+  [landed 2026-12-26] The n-pentane derived-index residual (n≈1.218 vs validation-only 1.358) was
+  closed to 1.351 ± 0.014 through the generic optics training path; n-pentane is never trained on.
 - **[ ] Persist/adapt lab timing priors by stable config signature only if startup latency matters.**
   The landed planner learns the active scenario online and reacts to patches, but starts each lab
   process from the configured `run.nEvents`. A future cache must be optional, provenance-visible,

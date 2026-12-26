@@ -255,9 +255,10 @@ and `generic_surrogate_v3` set networks (DeepSets / MPNN over element blocks of 
 
 #### [`src/ml/OpticsSurrogate.cpp`](../../../src/ml/OpticsSurrogate.cpp) · [`OpticsSurrogate.hpp`](../../../include/trech/ml/OpticsSurrogate.hpp)
 
-Composition → refractive index surrogate (TorchScript `.pt` **or** ridge `.json`). Predicts `n`
-only (abs/scat carry a negative "not predicted" sentinel so the caller keeps extractor values).
-Opt-in via `optics.derive.surrogateModelPath`; leave-one-out validated, off by default.
+Composition → refractive index surrogate, three backends chosen by the file: a refraction model
+(below), a ridge `.json` or a TorchScript `.pt`. The last two answer through `predict()` and state no
+error; abs/scat carry a negative "not predicted" sentinel so the caller keeps extractor values.
+Opt-in via `optics.derive.surrogateModelPath`, off by default.
 GeantRunner permits the override only in predictive mode. The loader parses/hashes one binary
 snapshot; `contentId`/`contentSha256`/`contentSizeBytes` reset on failed reload. GeantRunner
 opens `trech::resolveArtifactPath(path, experimentPath)` ([`RunOptions.cpp`](../../../src/core/RunOptions.cpp)):
@@ -268,6 +269,24 @@ a relative path missing from the working directory is read beside the experiment
   the Python harvester); `kCompositionElements`.
 - **Tests:** [`tests/test_optics_surrogate.cpp`](../../../tests/test_optics_surrogate.cpp). Committed model:
   [`data/optics_surrogate_ridge.json`](../../../data/optics_surrogate_ridge.json).
+
+#### [`src/ml/RefractionModel.cpp`](../../../src/ml/RefractionModel.cpp) · [`RefractionModel.hpp`](../../../include/trech/ml/RefractionModel.hpp)
+
+`atomic_refraction_v1` (2026-12-26): specific refraction as a Gaussian process over Geant4's element
+mass fractions, trained by [`scripts/refraction_model.py`](../../../scripts/refraction_model.py). The file
+([`data/optics_refraction.json`](../../../data/optics_refraction.json)) holds the training materials, and the
+engine solves for the weights at load, so both sides must keep the same kernel expressions
+([`test_refraction_model.cpp`](../../../tests/test_refraction_model.cpp) pins them to 1e-9).
+
+- `IndexPrediction.usable` is the arbitration: learned where its widened standard error is below
+  `extractor_rms_error`, extractor elsewhere. Do not add a scenario switch that bypasses it.
+- Elements with atomic data that were never trained on keep their prior uncertainty; they must not be
+  dropped from the description, which made errors far too small in the first version. An element
+  outside `ATOMS` is refused by name.
+- `MolecularOpticsExtractor::applyLearnedIndex` scales `n² − 1` at 589.3 nm; `compareWithReferences`
+  must run after it (before 2026-12-26 the ridge path graded the index transport did not use).
+- The `sealed` liquids in [`optics_handbook_anchors.json`](../../../data/optics_handbook_anchors.json) are never
+  training data for any index model: `beaker_water_n_pentane` relies on n-pentane being one.
 
 #### [`src/ml/TorchScriptStub.cpp`](../../../src/ml/TorchScriptStub.cpp) · [`Stratifier.cpp`](../../../src/ml/Stratifier.cpp) · [`FeaturePipeline.cpp`](../../../src/ml/FeaturePipeline.cpp) · [`OnlineEventStats.cpp`](../../../src/ml/OnlineEventStats.cpp)
 

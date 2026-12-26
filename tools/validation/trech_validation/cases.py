@@ -2743,6 +2743,14 @@ class BeakerWaterPentaneInference(ValidationCase):
         mass = float(evaporation.get("evaporated_mass_g") or 0.0)
         vp = float(evaporation.get("predicted_vapour_pressure_kpa") or 0.0)
         required["uncertainty_disclosed"] = "fraction_uncertainty" in evaporation
+        # n-pentane is never in the index model's training set, so this grades a prediction.
+        pentane = _derived_by_name(run.viz_scene or {}).get("g4_n-pentane") or {}
+        learned = pentane.get("learned_index") or {}
+        n_delta = min((abs(float(d["refractive_index_delta"])) for d in pentane.get("reference_deltas") or []),
+                      default=None)
+        n_error = float(learned.get("standard_error") or 0.0)
+        required["learned_index_used"] = bool(learned.get("used"))
+        required["index_within_two_errors"] = n_delta is not None and n_delta <= 2.0 * n_error
         ok = all(required.values()) and 0.0 < fraction < 1.0 and mass > 0.0
         return CaseResult(
             name=self.name, description=self.description, category=self.category,
@@ -2750,9 +2758,14 @@ class BeakerWaterPentaneInference(ValidationCase):
             summary=(f"checks={sum(required.values())}/{len(required)} "
                      f"pentane_top={disposition.get('n_pentane_on_top')} "
                      f"evaporated={fraction:.1%} ({mass:.3g} g/60 min) "
-                     f"heldout_Pvap={vp:.2f} kPa"),
+                     f"heldout_Pvap={vp:.2f} kPa "
+                     f"heldout_n={float(learned.get('refractive_index') or 0.0):.4f}+-{n_error:.4f}"),
             measured={
                 **required,
+                "n_pentane_refractive_index": learned.get("refractive_index"),
+                "n_pentane_refractive_index_error": learned.get("standard_error"),
+                "n_pentane_refractive_index_delta": n_delta,
+                "n_pentane_extractor_refractive_index": learned.get("extractor_refractive_index"),
                 "measured_uncertainty_fraction": (value.get("cascade") or {}).get(
                     "measuredUncertaintyFraction"),
                 "fraction_evaporated_60min": fraction,
@@ -2769,6 +2782,7 @@ class BeakerWaterPentaneInference(ValidationCase):
                 "runtime_inputs": "Geant4 material+optics; PubChem CID+SMILES only",
                 "disposition": "immiscible, lower-density n-pentane upper layer",
                 "heldout_vapour_pressure": "within 15% of 81.98 kPa @303.15 K",
+                "heldout_refractive_index": "learned index used, within two of its errors of 1.358",
                 "evaporation": "0 < inferred fraction < 1 with mass closure at 60 min",
                 "observer_sequence": (
                     "water pour -> pentane pour -> intermix/separate -> "

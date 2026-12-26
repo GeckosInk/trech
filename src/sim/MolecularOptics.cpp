@@ -435,7 +435,33 @@ DerivedOpticsResult MolecularOpticsExtractor::deriveForMaterial(G4Material* mate
     result.meanScatterLengthMm = sumScat / n;
   }
 
-  // Validation deltas against user-supplied references (logged only).
+  compareWithReferences(result);
+
+  result.displayRgb = aggregateDisplayRgb(result.samples);
+  result.available = !result.samples.empty();
+  if (!result.available) {
+    result.note = "no visible-band samples produced";
+  } else {
+    std::ostringstream note;
+    note << "derived via G4EmCalculator photoelectric+Compton+Rayleigh over ["
+         << cfg_.kkIntegrationMinEv << " eV, " << cfg_.kkIntegrationMaxEv
+         << " eV], visible band [" << cfg_.energyMinEv << " eV, "
+         << cfg_.energyMaxEv << " eV]; n via Kramers-Kronig on extinction k";
+    if (cfg_.valenceOscillator && result.valenceResonanceEv > 0.0) {
+      note << " + f-sum valence oscillator (hbar*wp=" << result.plasmaEnergyEv
+           << " eV from " << result.valenceElectronDensityPerCm3
+           << " valence e/cm^3, E0=" << result.valenceResonanceEv << " eV)";
+    }
+    note << ".";
+    result.note = note.str();
+  }
+
+  return result;
+}
+
+void MolecularOpticsExtractor::compareWithReferences(DerivedOpticsResult& result) const {
+  result.referenceDeltas.clear();
+  const auto lname = toLowerCopy(result.materialName);
   for (const auto& ref : validationRefs_) {
     if (!ref.material.empty() && toLowerCopy(ref.material) != lname) {
       continue;
@@ -465,27 +491,46 @@ DerivedOpticsResult MolecularOpticsExtractor::deriveForMaterial(G4Material* mate
     delta.source = ref.source;
     result.referenceDeltas.push_back(delta);
   }
+}
 
-  result.displayRgb = aggregateDisplayRgb(result.samples);
-  result.available = !result.samples.empty();
-  if (!result.available) {
-    result.note = "no visible-band samples produced";
-  } else {
-    std::ostringstream note;
-    note << "derived via G4EmCalculator photoelectric+Compton+Rayleigh over ["
-         << cfg_.kkIntegrationMinEv << " eV, " << cfg_.kkIntegrationMaxEv
-         << " eV], visible band [" << cfg_.energyMinEv << " eV, "
-         << cfg_.energyMaxEv << " eV]; n via Kramers-Kronig on extinction k";
-    if (cfg_.valenceOscillator && result.valenceResonanceEv > 0.0) {
-      note << " + f-sum valence oscillator (hbar*wp=" << result.plasmaEnergyEv
-           << " eV from " << result.valenceElectronDensityPerCm3
-           << " valence e/cm^3, E0=" << result.valenceResonanceEv << " eV)";
-    }
-    note << ".";
-    result.note = note.str();
+void MolecularOpticsExtractor::applyLearnedIndex(DerivedOpticsResult& result,
+                                                 const trech::ml::IndexPrediction& prediction) {
+  auto& samples = result.samples;
+  if (samples.empty()) {
+    return;
   }
-
-  return result;
+  // The extractor's n at the prediction's wavelength, between the two samples around it (samples
+  // are in ascending energy; beyond either end the end sample stands in).
+  const double energyEv = energyEvToWavelengthNm(prediction.wavelengthNm);  // E = hc / lambda
+  const auto above = std::lower_bound(samples.begin(), samples.end(), energyEv,
+      [](const DerivedOpticsSample& s, double e) { return s.energyEv < e; });
+  double extractorN = samples.back().refractiveIndex;
+  if (above == samples.begin()) {
+    extractorN = samples.front().refractiveIndex;
+  } else if (above != samples.end()) {
+    const auto& low = *(above - 1);
+    const double t = (energyEv - low.energyEv) / (above->energyEv - low.energyEv);
+    extractorN = low.refractiveIndex + t * (above->refractiveIndex - low.refractiveIndex);
+  }
+  result.learnedIndex = {true, prediction, extractorN};
+  if (!prediction.usable) {
+    result.note += " | learned index not used: " + prediction.reason;
+    return;
+  }
+  const double learned = prediction.refractiveIndex * prediction.refractiveIndex - 1.0;
+  const double derived = extractorN * extractorN - 1.0;
+  double sum = 0.0;
+  for (auto& s : samples) {
+    const double chi = derived > 0.0 ? (s.refractiveIndex * s.refractiveIndex - 1.0) * learned / derived
+                                     : learned;
+    s.refractiveIndex = std::sqrt(1.0 + std::max(0.0, chi));
+    sum += s.refractiveIndex;
+  }
+  result.meanRefractiveIndex = sum / static_cast<double>(samples.size());
+  std::ostringstream note;
+  note << " | learned index applied at " << prediction.wavelengthNm << " nm: " << prediction.refractiveIndex
+       << " +- " << prediction.standardError << " in place of " << extractorN;
+  result.note += note.str();
 }
 
 void MolecularOpticsExtractor::attachToMaterial(G4Material* material,

@@ -436,6 +436,16 @@ def load_anchors(path: Optional[Path]) -> Dict[str, float]:
             if isinstance(v, (int, float))}
 
 
+def load_sealed(path: Optional[Path]) -> frozenset:
+    """Names of the anchors file's test materials, which no index model may train on. They must be
+    dropped, not just left without an anchor: they would then train towards the extractor's index."""
+    try:
+        doc = json.loads(Path(path).read_text()) if path else {}
+    except (OSError, json.JSONDecodeError):
+        return frozenset()  # load_anchors has already warned
+    return frozenset(str(name).lower() for name in (doc.get("sealed") or [] if isinstance(doc, dict) else []))
+
+
 def _resolve_material_mass_fractions(material_block: Dict,
                                      derived: Dict) -> Optional[Dict[str, float]]:
     """Best-effort mass-fraction recovery from a scene.materials[] entry."""
@@ -478,12 +488,13 @@ def find_scene_manifests(paths: Sequence[str]) -> List[Path]:
 
 def harvest_optics_samples(scene_paths: Sequence[Path],
                            anchors: Optional[Dict[str, float]] = None,
+                           sealed: frozenset = frozenset(),
                            ) -> List[OpticsSample]:
     """Extract (composition+density) -> (n, abs, scat) samples from scenes.
 
     When ``anchors`` provides a handbook n for a material, it overrides the
     extractor-derived n target (the residual-learning track); abs/scat always
-    stay extractor-derived.
+    stay extractor-derived. Materials named in ``sealed`` are left out.
     """
     anchors = anchors or {}
     samples: List[OpticsSample] = []
@@ -502,6 +513,8 @@ def harvest_optics_samples(scene_paths: Sequence[Path],
                 continue
             material_name = derived.get("material_name") or ""
             config_key = derived.get("config_material_key") or ""
+            if config_key.lower() in sealed or material_name.lower() in sealed:
+                continue
             # Preferred: the engine emits resolved per-element mass fractions
             # directly; fall back to the materials block / legacy table.
             mass_fractions = derived.get("element_mass_fractions") or None

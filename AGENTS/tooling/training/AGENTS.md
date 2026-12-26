@@ -330,5 +330,7 @@ independent held-out metrics; the promoted `physics_source=operator` default),
 `trech_glass.js`, whose inputs are Geant4's element number densities, and two sealed-water models for
 `glass_vessel_burst`; all distilled by `distill_glass_operators.py` from published formulas, `measured:false`),
 [`data/optics_surrogate_ridge.json`](../../../data/optics_surrogate_ridge.json),
+[`data/optics_refraction.json`](../../../data/optics_refraction.json) (index model with a stated error, 2026-12-26;
+both retrain with `scripts/validate_optics_surrogate.py --export … --export-refraction …`),
 [`data/optics_handbook_anchors.json`](../../../data/optics_handbook_anchors.json) (logged deltas only —
 never feeds the extractor), and the read-only legacy `data/pubchem/` fallback.

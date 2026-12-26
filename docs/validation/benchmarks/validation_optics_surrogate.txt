@@ -1,28 +1,58 @@
-TRECH benchmark reference: Optics Surrogate Held-Out Validation
-==============================================================
+TRECH benchmark reference: refractive index models on materials not trained on
+==============================================================================
 
-Panel materials: 14   ridge lambda: 1.0
-Leave-one-out composition(+density) -> handbook n (ridge).
-Handbook n is a validation target only; transport uses derived n.
+Trained on 40 materials. Mean |n - measured| at 589 nm.
 
-  material        handbook  extractor     d_ext  surrogate     d_sur
-  air                1.000     1.0004   +0.0001     1.4297   +0.4294
-  water              1.333     1.3310   -0.0020     1.3223   -0.0107
-  ethanol            1.361     1.2633   -0.0977     1.4556   +0.0946
-  glycerol           1.474     1.3805   -0.0935     1.4250   -0.0490
-  pmma               1.491     1.3493   -0.1417     1.4778   -0.0132
-  polyethylene       1.510     1.3036   -0.2064     1.5051   -0.0049
-  polystyrene        1.590     1.3070   -0.2830     1.5145   -0.0755
-  pvc                1.540     1.3011   -0.2389     1.4670   -0.0730
-  teflon             1.350     1.5431   +0.1931     1.4420   +0.0920
-  silica             1.458     1.4238   -0.0342     1.4436   -0.0144
-  pyrex              1.474     1.4332   -0.0408     1.4768   +0.0028
-  nai                1.775     1.3306   -0.4444     1.5628   -0.2122
-  lif                1.392     1.5559   +0.1639     1.3515   -0.0405
-  caf2               1.434     1.4629   +0.0289     1.4970   +0.0630
+  test                                extractor            ridge            atoms  atoms + bonding  engine's choice
+  each material left out                 0.1706           0.0464           0.0420           0.0394           0.0403
+  each family left out whole             0.1706           0.0640           0.1068           0.1116           0.0757
+  sealed liquids                         0.1847           0.0641                -           0.0132                -
 
-  mean |n-handbook|  extractor=0.1406  surrogate(LOO)=0.0839
-  surrogate improves over extractor: True
+  material                measured  extractor   learned    error   test
+  air                       1.0003     1.0004    1.0004   0.0001   one out
+  water                     1.3330     1.3303    1.3315   0.0705   one out
+  ethanol                   1.3611     1.2628    1.3562   0.0171   one out
+  glycerol                  1.4746     1.3797    1.5081   0.0400   one out
+  pmma                      1.4910     1.3485    1.5467   0.0328   one out
+  polyethylene              1.5100     1.3029    1.5458   0.0181   one out
+  polystyrene               1.5900     1.3064    1.6312   0.0232   one out
+  pvc                       1.5400     1.3005    1.5599   0.0380   one out
+  teflon                    1.3500     1.5420    1.5861   0.1156   one out
+  silica                    1.4580     1.4229    1.4608   0.0877   one out
+  pyrex                     1.4740     1.4323    1.4769   0.0823   one out
+  nai                       1.7745     1.3299    1.9463   0.1515   one out
+  lif                       1.3915     1.5548    1.3935   0.1876   one out
+  caf2                      1.4338     1.4619    1.2487   0.0956   one out
+  pentane                   1.3575     1.2173    1.3508   0.0138   sealed
+  hexane                    1.3727     1.2268    1.3687   0.0152   one out
+  heptane                   1.3855     1.2333    1.3818   0.0156   one out
+  octane                    1.3974     1.2384    1.3921   0.0159   one out
+  cyclohexane               1.4266     1.2563    1.4369   0.0176   one out
+  benzene                   1.5011     1.2593    1.4839   0.0176   one out
+  toluene                   1.4967     1.2601    1.4755   0.0207   one out
+  xylene                    1.4996     1.2639    1.4755   0.0171   one out
+  aniline                   1.5863     1.2988    1.5458   0.0269   sealed
+  pyridine                  1.5092     1.2831    1.5210   0.0360   one out
+  nitrobenzene              1.5562     1.3334    1.5055   0.0450   one out
+  carbon_tetrachloride      1.4601     1.2563    1.4614   0.0530   sealed
+  chloroform                1.4459     1.2502    1.4545   0.0547   one out
+  dichloroethane            1.4422     1.2509    1.4243   0.0340   one out
+  dichlorodiethyl_ether     1.4510     1.2855    1.4559   0.0350   one out
+  chlorobenzene             1.5241     1.2706    1.5047   0.0319   one out
+  trichloroethylene         1.4773     1.2573    1.4656   0.0524   one out
+  tetrachloroethylene       1.5053     1.2708    1.4996   0.0686   one out
+  methanol                  1.3292     1.2650    1.3340   0.0216   one out
+  propanol                  1.3862     1.2662    1.3825   0.0174   one out
+  butanol                   1.3993     1.2676    1.3985   0.0175   one out
+  acetone                   1.3588     1.2516    1.3545   0.0171   sealed
+  diethyl_ether             1.3526     1.2389    1.3453   0.0149   one out
+  dimethylformamide         1.4305     1.2946    1.4077   0.0342   one out
+  dimethyl_sulfoxide        1.4783     1.2796    1.3897   0.0742   one out
+  triethyl_phosphate        1.4053     1.3016    1.3955   0.0361   one out
+  magnesium_oxide           1.7355     1.5001    1.5701   0.1870   one out
+  alumina                   1.7653     1.6247    1.8699   0.3622   one out, refused
+  calcium_carbonate         1.6011     1.4599    1.5703   0.1580   one out
+  potassium_iodide          1.6770     1.2615    1.5513   0.0852   one out
 
 Regenerate:
   ./build/dev/trech run examples/scenarios/optics_training_panel/optics_training_panel.js \

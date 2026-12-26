@@ -1,20 +1,329 @@
 {
-  "_comment": "Handbook visible-band (~589 nm) refractive indices used ONLY as training/validation targets for the optics surrogate. These are measured anchors; they NEVER feed the engine's photon transport (which always uses the physics-derived n from MolecularOptics). Sources: CRC Handbook / Schott / manufacturer data; approximate. Keyed by the optics_training_panel.js config material name.",
-  "schema": "trech_optics_handbook_anchors_v1",
+  "_comment": "Measured refractive indices at 589 nm (sodium D), used ONLY as training and validation targets. They never feed photon transport directly: the engine derives n from Geant4 data, and may replace it by a model trained on these values that states its own error. Keyed by the config material names of optics_training_panel.js. 'sources' gives the reference PubChem's Hazardous Substances Data Bank section cites for each value. 'sealed' liquids are never trained on: n-pentane, and the alphabetically first liquid of each other organic family.",
+  "schema": "trech_optics_handbook_anchors_v2",
   "refractive_index_589nm": {
     "air": 1.000293,
     "water": 1.333,
-    "ethanol": 1.361,
-    "glycerol": 1.474,
+    "ethanol": 1.3611,
+    "glycerol": 1.4746,
     "pmma": 1.491,
-    "polyethylene": 1.510,
-    "polystyrene": 1.590,
-    "pvc": 1.540,
-    "teflon": 1.350,
+    "polyethylene": 1.51,
+    "polystyrene": 1.59,
+    "pvc": 1.54,
+    "teflon": 1.35,
     "silica": 1.458,
     "pyrex": 1.474,
-    "nai": 1.775,
-    "lif": 1.392,
-    "caf2": 1.434
+    "nai": 1.7745,
+    "lif": 1.3915,
+    "caf2": 1.4338,
+    "acetone": 1.3588,
+    "aniline": 1.5863,
+    "benzene": 1.5011,
+    "butanol": 1.3993,
+    "carbon_tetrachloride": 1.4601,
+    "chlorobenzene": 1.5241,
+    "chloroform": 1.4459,
+    "cyclohexane": 1.42662,
+    "dichlorodiethyl_ether": 1.451,
+    "dichloroethane": 1.4422,
+    "diethyl_ether": 1.3526,
+    "dimethylformamide": 1.4305,
+    "dimethyl_sulfoxide": 1.4783,
+    "heptane": 1.3855,
+    "hexane": 1.3727,
+    "methanol": 1.3292,
+    "nitrobenzene": 1.5562,
+    "octane": 1.3974,
+    "pentane": 1.3575,
+    "propanol": 1.3862,
+    "pyridine": 1.5092,
+    "tetrachloroethylene": 1.5053,
+    "toluene": 1.4967,
+    "trichloroethylene": 1.4773,
+    "triethyl_phosphate": 1.4053,
+    "xylene": 1.4996,
+    "magnesium_oxide": 1.7355,
+    "alumina": 1.7653,
+    "potassium_iodide": 1.677,
+    "calcium_carbonate": 1.6011
+  },
+  "families": {
+    "alkane": [
+      "pentane",
+      "hexane",
+      "heptane",
+      "octane",
+      "cyclohexane",
+      "polyethylene"
+    ],
+    "aromatic": [
+      "benzene",
+      "toluene",
+      "xylene",
+      "aniline",
+      "pyridine",
+      "nitrobenzene",
+      "polystyrene"
+    ],
+    "chlorinated": [
+      "carbon_tetrachloride",
+      "chlorobenzene",
+      "chloroform",
+      "dichlorodiethyl_ether",
+      "dichloroethane",
+      "tetrachloroethylene",
+      "trichloroethylene",
+      "pvc"
+    ],
+    "oxygenated": [
+      "ethanol",
+      "methanol",
+      "propanol",
+      "butanol",
+      "acetone",
+      "diethyl_ether",
+      "glycerol",
+      "pmma",
+      "dimethylformamide",
+      "dimethyl_sulfoxide",
+      "triethyl_phosphate"
+    ],
+    "water": [
+      "water"
+    ],
+    "fluoride": [
+      "lif",
+      "caf2",
+      "teflon"
+    ],
+    "iodide": [
+      "nai",
+      "potassium_iodide"
+    ],
+    "oxide": [
+      "silica",
+      "pyrex",
+      "magnesium_oxide",
+      "alumina",
+      "calcium_carbonate"
+    ],
+    "gas": [
+      "air"
+    ]
+  },
+  "sealed": [
+    "pentane",
+    "acetone",
+    "aniline",
+    "carbon_tetrachloride"
+  ],
+  "left_out": {
+    "sucrose": "three principal indices, the source gives one",
+    "sodium_carbonate": "three principal indices, the source gives one",
+    "boron_oxide": "the cited index is of a denser form than the 1.812 g/cm3 glass Geant4 lists"
+  },
+  "sources": {
+    "ethanol": {
+      "pubchem_cid": 702,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-246",
+      "temperature_c": 20
+    },
+    "glycerol": {
+      "pubchem_cid": 753,
+      "citation": "Lide, D.R. CRC Handbook of Chemistry and Physics 88TH Edition 2007-2008. CRC Press, Taylor & Francis, Boca Raton, FL 2007, p. 3-268",
+      "temperature_c": 20
+    },
+    "nai": {
+      "pubchem_cid": 5238,
+      "citation": "Weast, R.C. (ed.). Handbook of Chemistry and Physics. 60th ed. Boca Raton, Florida: CRC Press Inc., 1979., p. B-126"
+    },
+    "lif": {
+      "pubchem_cid": 224478,
+      "citation": "Weast, R.C. (ed.). Handbook of Chemistry and Physics. 60th ed. Boca Raton, Florida: CRC Press Inc., 1979., p. B-91"
+    },
+    "caf2": {
+      "pubchem_cid": 84512,
+      "citation": "Daubert, T.E., R.P. Danner. Physical and Thermodynamic Properties of Pure Chemicals Data Compilation. Washington, D.C.: Taylor and Francis, 1989."
+    },
+    "water": {
+      "pubchem_cid": 962,
+      "citation": "Lewis, R.J. Sr. (ed) Sax's Dangerous Properties of Industrial Materials. 11th Edition. Wiley-Interscience, Wiley & Sons, Inc. Hoboken, NJ. 2004., p. V3: 3692"
+    },
+    "acetone": {
+      "pubchem_cid": 180,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-4",
+      "temperature_c": 20
+    },
+    "aniline": {
+      "pubchem_cid": 6115,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-28",
+      "temperature_c": 20
+    },
+    "benzene": {
+      "pubchem_cid": 241,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-34",
+      "temperature_c": 20
+    },
+    "butanol": {
+      "pubchem_cid": 263,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-78",
+      "temperature_c": 20
+    },
+    "carbon_tetrachloride": {
+      "pubchem_cid": 5943,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-496",
+      "temperature_c": 20
+    },
+    "chlorobenzene": {
+      "pubchem_cid": 7964,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-98",
+      "temperature_c": 20
+    },
+    "chloroform": {
+      "pubchem_cid": 6212,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-520",
+      "temperature_c": 20
+    },
+    "cyclohexane": {
+      "pubchem_cid": 8078,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-132",
+      "temperature_c": 20
+    },
+    "dichlorodiethyl_ether": {
+      "pubchem_cid": 8115,
+      "citation": "Lide, D.R. (ed.). CRC Handbook of Chemistry and Physics. 76th ed. Boca Raton, FL: CRC Press Inc., 1995-1996., p. 3-156",
+      "temperature_c": 20
+    },
+    "dichloroethane": {
+      "pubchem_cid": 11,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-162",
+      "temperature_c": 25,
+      "note": "index at 25 C beside a density at 20 C: up to 0.003 too low"
+    },
+    "diethyl_ether": {
+      "pubchem_cid": 3283,
+      "citation": "Lide, D.R. CRC Handbook of Chemistry and Physics 86TH Edition 2005-2006. CRC Press, Taylor & Francis, Boca Raton, FL 2005, p. 3-168",
+      "temperature_c": 20
+    },
+    "dimethylformamide": {
+      "pubchem_cid": 6228,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-210",
+      "temperature_c": 20
+    },
+    "dimethyl_sulfoxide": {
+      "pubchem_cid": 679,
+      "citation": "O'Neil, M.J. (ed.). The Merck Index - An Encyclopedia of Chemicals, Drugs, and Biologicals. Cambridge, UK: Royal Society of Chemistry, 2013., p. 593",
+      "temperature_c": 20
+    },
+    "heptane": {
+      "pubchem_cid": 8900,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-290",
+      "temperature_c": 25,
+      "note": "index at 25 C beside a density at 20 C: up to 0.003 too low"
+    },
+    "hexane": {
+      "pubchem_cid": 8058,
+      "citation": "Haynes, W.M. (ed.) CRC Handbook of Chemistry and Physics. 91st ed. Boca Raton, FL: CRC Press Inc., 2010-2011, p. 3-282",
+      "temperature_c": 25,
+      "note": "index at 25 C beside a density at 20 C: up to 0.003 too low"
+    },
+    "methanol": {
+      "pubchem_cid": 887,
+      "citation": "O'Neil, M.J. (ed.). The Merck Index - An Encyclopedia of Chemicals, Drugs, and Biologicals. Cambridge, UK: Royal Society of Chemistry, 2013., p. 1106",
+      "temperature_c": 20
+    },
+    "nitrobenzene": {
+      "pubchem_cid": 7416,
+      "citation": "Lide, D.R. CRC Handbook of Chemistry and Physics 88TH Edition 2007-2008. CRC Press, Taylor & Francis, Boca Raton, FL 2007, p. 3-388",
+      "temperature_c": 20
+    },
+    "octane": {
+      "pubchem_cid": 356,
+      "citation": "Kirk-Othmer Encyclopedia of Chemical Technology. 4th ed. Volumes 1: New York, NY. John Wiley and Sons, 1991-Present., p. V22: 537 (1997)",
+      "temperature_c": 20
+    },
+    "pentane": {
+      "pubchem_cid": 8003,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 94th Edition. CRC Press LLC, Boca Raton: FL 2013-2014, p. 3-438",
+      "temperature_c": 20
+    },
+    "propanol": {
+      "pubchem_cid": 1031,
+      "citation": "Budavari, S. (ed.). The Merck Index - An Encyclopedia of Chemicals, Drugs, and Biologicals. Whitehouse Station, NJ: Merck and Co., Inc., 1996., p. 1348",
+      "temperature_c": 20
+    },
+    "pyridine": {
+      "pubchem_cid": 1049,
+      "citation": "Budavari, S. (ed.). The Merck Index - An Encyclopedia of Chemicals, Drugs, and Biologicals. Whitehouse Station, NJ: Merck and Co., Inc., 1996., p. 1370",
+      "temperature_c": 20
+    },
+    "tetrachloroethylene": {
+      "pubchem_cid": 31373,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-496",
+      "temperature_c": 20
+    },
+    "toluene": {
+      "pubchem_cid": 1140,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-514",
+      "temperature_c": 20
+    },
+    "trichloroethylene": {
+      "pubchem_cid": 6575,
+      "citation": "Haynes, W.M. (ed.). CRC Handbook of Chemistry and Physics. 95th Edition. CRC Press LLC, Boca Raton: FL 2014-2015, p. 3-520",
+      "temperature_c": 20
+    },
+    "triethyl_phosphate": {
+      "pubchem_cid": 6535,
+      "citation": "Lide, D.R. CRC Handbook of Chemistry and Physics 86TH Edition 2005-2006. CRC Press, Taylor & Francis, Boca Raton, FL 2005, p. 3-498",
+      "temperature_c": 20
+    },
+    "xylene": {
+      "pubchem_cid": 7237,
+      "citation": "O'Neil, M.J. (ed.). The Merck Index - An Encyclopedia of Chemicals, Drugs, and Biologicals. Cambridge, UK: Royal Society of Chemistry, 2013., p. 1867",
+      "temperature_c": 20,
+      "note": "mean of o-, m- and p-xylene (1.5058, 1.4973, 1.49575; CIDs 7237, 7929, 7809): the built-in material has the mixture's density"
+    },
+    "magnesium_oxide": {
+      "pubchem_cid": 14792,
+      "citation": "Haynes, W.M. (ed.) CRC Handbook of Chemistry and Physics. 91st ed. Boca Raton, FL: CRC Press Inc., 2010-2011, p. 10-241"
+    },
+    "alumina": {
+      "pubchem_cid": 9989226,
+      "citation": "Weast, R.C. (ed.) Handbook of Chemistry and Physics. 69th ed. Boca Raton, FL: CRC Press Inc., 1988-1989., p. B-68",
+      "note": "mean over the directions of a uniaxial crystal, (2*1.768 + 1.760)/3"
+    },
+    "potassium_iodide": {
+      "pubchem_cid": 4875,
+      "citation": "Weast, R.C. (ed.). Handbook of Chemistry and Physics. 60th ed. Boca Raton, Florida: CRC Press Inc., 1979., p. B-112"
+    },
+    "calcium_carbonate": {
+      "pubchem_cid": 10112,
+      "citation": "Lide, D.R. CRC Handbook of Chemistry and Physics 86TH Edition 2005-2006. CRC Press, Taylor & Francis, Boca Raton, FL 2005, p. 10-245",
+      "note": "calcite, mean over the directions of a uniaxial crystal, (2*1.6584 + 1.4864)/3"
+    },
+    "air": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "pmma": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "polyethylene": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "polystyrene": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "pvc": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "teflon": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "silica": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    },
+    "pyrex": {
+      "citation": "manufacturer or handbook value, approximate; not traced to an edition"
+    }
   }
 }

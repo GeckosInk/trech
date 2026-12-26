@@ -42,6 +42,16 @@ bool OpticsSurrogate::loadRidgeJson(const std::string& bytes) {
     note_ = std::string("ridge json parse failed: ") + e.what();
     return false;
   }
+  if (j.is_object() && j.value("model", std::string()) == RefractionModel::kModelId) {
+    try {
+      refraction_ = std::make_unique<RefractionModel>(j);
+    } catch (const std::exception& e) {
+      note_ = e.what();
+      return false;
+    }
+    note_ = "refraction model loaded (" + std::to_string(refraction_->materialCount()) + " materials)";
+    return true;
+  }
   const auto n = static_cast<std::size_t>(kInputFeatureCount);
   auto readVec = [&](const char* key, std::vector<double>& out) -> bool {
     if (!j.contains(key) || !j.at(key).is_array() ||
@@ -83,10 +93,16 @@ bool OpticsSurrogate::loadRidgeJson(const std::string& bytes) {
   return true;
 }
 
+const char* OpticsSurrogate::backend() const {
+  if (module_) return "torchscript";
+  if (refraction_) return "refraction_json";
+  return ridge_.valid ? "ridge_json" : "none";
+}
+
 bool OpticsSurrogate::load(const std::string& path) {
   const bool ok = loadImpl(path);
   if (trace::active()) {
-    mltrace::modelLoaded("optics_surrogate", path, module_ ? "torchscript" : (ridge_.valid ? "ridge_json" : "none"),
+    mltrace::modelLoaded("optics_surrogate", path, backend(),
                          ok, note_, module_ ? mltrace::describe(*module_) : nlohmann::json(nullptr));
   }
   return ok;
@@ -99,6 +115,7 @@ bool OpticsSurrogate::loadImpl(const std::string& path) {
   contentSha256_.clear();
   contentSizeBytes_ = 0;
   ridge_ = RidgeModel{};
+  refraction_.reset();
   module_.reset();
   if (modelPath_.empty()) {
     note_ = "empty modelPath";
@@ -122,7 +139,7 @@ bool OpticsSurrogate::loadImpl(const std::string& path) {
     contentSha256_ = trech::sha256Hex(bytes);
     contentSizeBytes_ = bytes.size();
   };
-  // A .json model is the LibTorch-free ridge backend; anything else is treated
+  // A .json model is one of the two LibTorch-free backends; anything else is treated
   // as a TorchScript module (only usable when Torch is built).
   if (endsWith(modelPath_, ".json")) {
     try {
@@ -150,10 +167,7 @@ bool OpticsSurrogate::loadImpl(const std::string& path) {
 }
 
 bool OpticsSurrogate::loaded() const {
-  if (ridge_.valid) {
-    return true;
-  }
-  return static_cast<bool>(module_);
+  return ridge_.valid || refraction_ || module_;
 }
 
 bool OpticsSurrogate::predict(const std::vector<float>& composition,
@@ -162,10 +176,28 @@ bool OpticsSurrogate::predict(const std::vector<float>& composition,
   if (trace::active()) {
     std::vector<double> y;
     if (ok && out) y = {(*out)[0], (*out)[1], (*out)[2]};
-    mltrace::forward("optics_surrogate", modelPath_, module_ ? "torchscript" : "ridge_json",
+    mltrace::forward("optics_surrogate", modelPath_, backend(),
                      std::vector<double>(composition.begin(), composition.end()), y, ok);
   }
   return ok;
+}
+
+IndexPrediction OpticsSurrogate::predictIndex(
+    const std::vector<std::pair<std::string, double>>& massFractions, double densityGcm3) const {
+  IndexPrediction out;
+  if (!refraction_) {
+    out.reason = "the loaded model states no error";
+    return out;
+  }
+  out = refraction_->predict(massFractions, densityGcm3);
+  if (trace::active()) {
+    std::vector<double> x;
+    for (const auto& [symbol, fraction] : massFractions) x.push_back(fraction);
+    x.push_back(densityGcm3);
+    mltrace::forward("optics_surrogate", modelPath_, backend(), x, {out.refractiveIndex, out.standardError},
+                     out.usable);
+  }
+  return out;
 }
 
 bool OpticsSurrogate::predictImpl(const std::vector<float>& composition,

@@ -60,6 +60,7 @@
 #   SKIP_MR_BRAIN   (default: 0)              set to 1 to skip the Stage-4 2D brain-image driver (needs numpy)
 #   SKIP_SURROGATE  (default: 0)              set to 1 to skip ridge re-export + surrogate demo
 #   RIDGE_MODEL     (default: data/optics_surrogate_ridge.json)  ridge model export path
+#   REFRACTION_MODEL (default: data/optics_refraction.json)  refractive-index model export path
 #   PUBCHEM_CACHE   (default: ${RUNS_DIR}/pubchem_cache) build-local PubChem cache
 #   PUBCHEM_MODE    (default: refresh) cache-only reads selected cache without network;
 #                   missing/invalid inputs fail before builds or scenario output removal
@@ -110,6 +111,7 @@ SKIP_GLASS="${SKIP_GLASS:-0}"
 SKIP_DIFFUSION_T="${SKIP_DIFFUSION_T:-0}"
 SKIP_SURROGATE="${SKIP_SURROGATE:-0}"
 RIDGE_MODEL="${RIDGE_MODEL:-data/optics_surrogate_ridge.json}"
+REFRACTION_MODEL="${REFRACTION_MODEL:-data/optics_refraction.json}"
 PUBCHEM_CACHE="${PUBCHEM_CACHE:-${RUNS_DIR}/pubchem_cache}"
 PUBCHEM_MODE="${PUBCHEM_MODE:-refresh}"
 PUBCHEM_SNAPSHOT="${PUBCHEM_SNAPSHOT:-}"
@@ -708,13 +710,13 @@ if [[ "${SKIP_SCENARIOS}" != "1" ]]; then
     --output "${RUNS_DIR}/out_optics_panel" >/dev/null 2>&1
 
   if [[ "${SKIP_SURROGATE}" != "1" && -d "${RUNS_DIR}/out_optics_panel" ]]; then
-    # (a) CI retrain/re-export: refit the ridge on the freshly-derived panel and
-    # overwrite the committed model, so `git diff ${RIDGE_MODEL}` flags drift
+    # (a) CI retrain/re-export: refit both index models on the freshly-derived panel and
+    # overwrite the committed files, so `git diff data/` flags drift
     # whenever the extractor or dataset changes (same pattern as the report).
-    echo "  - re-export ridge surrogate model -> ${RIDGE_MODEL}"
+    echo "  - re-export refractive-index models -> ${RIDGE_MODEL}, ${REFRACTION_MODEL}"
     "${PY}" "${ROOT}/scripts/validate_optics_surrogate.py" \
       --run "${RUNS_DIR}/out_optics_panel" --no-write \
-      --export "${RIDGE_MODEL}" >/dev/null 2>&1
+      --export "${RIDGE_MODEL}" --export-refraction "${REFRACTION_MODEL}" >/dev/null 2>&1
 
     # (b) end-to-end transport guard: run the opt-in surrogate demo with the
     # just-exported model so the validation case can confirm the learned n was
